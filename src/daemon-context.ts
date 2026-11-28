@@ -15,6 +15,7 @@ import type { TipService } from "./daemon-tips.ts";
 import type { Scheduler } from "./scheduler.ts";
 import type { SubagentManager } from "./daemon-subagents.ts";
 import type { ClientCommand } from "./shared.ts";
+import type { GoalIdleReminders } from "./daemon-goal-idle.ts";
 
 export interface DaemonContext {
   registry: SessionRegistry;
@@ -34,6 +35,8 @@ export interface DaemonContext {
   goals: GoalStore;
   /** Startup tips and /tip (ticket 300); absent in a context built without them. */
   tips?: TipService;
+  /** The idle goal reminder (ticket 361); absent in a context built without it. */
+  goalIdle?: GoalIdleReminders;
   /** Permission grants (docs/permissions.md). */
   grants: GrantStore;
   /** Subagents started by the toriel_agent tool (docs/design.md item 9). */

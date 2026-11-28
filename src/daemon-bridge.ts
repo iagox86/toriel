@@ -6,6 +6,7 @@
 // is a fact, not an inference (see docs/design.md, "Session bridge"). This
 // tracker holds what was handed out but not yet confirmed, and remembers which
 // sessions have been warned about running without the extension.
+import { IDLE_REMINDER_TYPE } from "./goal-idle.ts";
 export interface BridgePending {
   id: string;
   text: string;
@@ -101,6 +102,12 @@ export const LOCAL_COMMAND_TYPE = "toriel-local-command";
  */
 export const COMMAND_PROMPT_TYPE = "toriel-command-prompt";
 
+/** The line a `toriel-idle-reminder` message shows instead of its prompt (ticket 361), or undefined for any other message. */
+export function idleReminderOf(m: { customType?: string; details?: unknown } | undefined): string | undefined {
+  const label = m?.customType === IDLE_REMINDER_TYPE ? (m.details as { label?: unknown } | undefined)?.label : undefined;
+  return typeof label === "string" ? label : undefined;
+}
+
 /** What the command of a `toriel-command-prompt` message is, or undefined for any other message. */
 export function promptCommandOf(m: { customType?: string; details?: unknown } | undefined): string | undefined {
   const command = m?.customType === COMMAND_PROMPT_TYPE ? (m.details as { command?: unknown } | undefined)?.command : undefined;
@@ -109,7 +116,7 @@ export function promptCommandOf(m: { customType?: string; details?: unknown } | 
 
 /** What an inject is beyond text: its custom message type and the fields the extension puts in `details`. */
 export interface InjectKind {
-  type: typeof LOCAL_COMMAND_TYPE | typeof COMMAND_PROMPT_TYPE;
+  type: typeof LOCAL_COMMAND_TYPE | typeof COMMAND_PROMPT_TYPE | typeof IDLE_REMINDER_TYPE;
   data: Record<string, unknown>;
   label?: string;
 }
@@ -119,7 +126,7 @@ export function injectedId(event: Record<string, unknown>): string | undefined {
   const entry = event.type === "entry_appended" ? (event.entry as Record<string, unknown> | undefined) : undefined;
   const message = event.type === "message_end" ? (event.message as Record<string, unknown> | undefined) : undefined;
   const found = entry ?? message;
-  if (!found || (found.customType !== INJECT_TYPE && found.customType !== LOCAL_COMMAND_TYPE && found.customType !== COMMAND_PROMPT_TYPE)) {
+  if (!found || (found.customType !== INJECT_TYPE && found.customType !== LOCAL_COMMAND_TYPE && found.customType !== COMMAND_PROMPT_TYPE && found.customType !== IDLE_REMINDER_TYPE)) {
     return undefined;
   }
   const id = (found.details as { id?: unknown } | undefined)?.id;

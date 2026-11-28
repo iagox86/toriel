@@ -30,7 +30,9 @@ export const LOCAL_COMMAND_TYPE = "toriel-local-command";
 /** The custom message types a request may ask for (the daemon is trusted, but a typo should fail loudly, not invent a type). */
 /** A prompt a toriel command generated (/init, /continue, /mcp explore; ticket 302): `details.command` is what the user typed. */
 export const COMMAND_PROMPT_TYPE = "toriel-command-prompt";
-export const REQUEST_TYPES: ReadonlySet<string> = new Set([CUSTOM_TYPE, LOCAL_COMMAND_TYPE, COMMAND_PROMPT_TYPE]);
+/** The idle goal reminder (ticket 361): the model reads the prompt, the transcript and chat show `details.label`. */
+export const IDLE_REMINDER_TYPE = "toriel-idle-reminder";
+export const REQUEST_TYPES: ReadonlySet<string> = new Set([CUSTOM_TYPE, LOCAL_COMMAND_TYPE, COMMAND_PROMPT_TYPE, IDLE_REMINDER_TYPE]);
 
 interface Pending {
   id: string;

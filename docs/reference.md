@@ -283,6 +283,29 @@ thinking off can be long (`floorActivity` in `activity.ts`):
     cannot undo a newer request) and when you write to it (any `prompt`: a controller or chat; scheduled runs and
     session messages are not you), with no line: seeing it is not a goal change. A fork starts open. Reminders
     stop for every state but open.
+- Idle goal reminder (ticket 361; `goal-idle.ts` for the rules and timers, `daemon-goal-idle.ts` for the wiring). The
+  goal extension only reminds a session while it works, so a run that ends with the goal open would leave it idle until
+  someone looks. About 10 minutes after such a run settles (while the prompt cache is probably still warm, so the wake
+  run is cheap), the daemon sends the session a reminder: a self-contained prompt quoting the goal (a session after
+  `/clear` keeps its goal but not its conversation) that says it is from toriel, not you, and what to do when stuck.
+  It is its own custom message, `toriel-idle-reminder`: the transcript shows one line, `toriel: goal reminder after
+  10m idle`, and a published session's chat channel gets the same line, so you see what woke the agent.
+  - **When it arms.** Only when a live child settles an agent run on its own (not an abort, not an error, and not a
+    compaction ending, so a `/compact` on a quiet session starts nothing), or when a goal is set on a live, settled
+    session; only for an open goal, never for a subagent, a session open in another pi, or one with no live child (a
+    goal set on a sleeping session arms nothing).
+  - **What cancels it.** Any run starting (a prompt, chat, a schedule, a message from another session, a subagent's
+    result, `/clear`), the goal being set again, marked or cleared, the child stopping or crashing, and the session's
+    delete. Acknowledging a needs-help goal is not a goal change and arms nothing (a glance must not buy a wake-up).
+  - **Once per idle stretch.** The reminder's own run cannot arm a second one; the next real activity or goal change
+    starts a new stretch.
+  - **When it fires** it delivers only if, checked right before the delivery, the session is still live, idle (not
+    working, compacting, starting or waiting on a dialog), not parked (a reminder turn would unpark it and re-publish a
+    parked published session), within the usage budget scheduled runs respect (`scheduleUsagePause`), and its goal is
+    still open; otherwise the reminder is dropped, not retried. The timers are in memory only: a daemon restart re-arms
+    nothing, so a crash cannot wake every goal-holding session at once. Node timers pause while the machine sleeps, so
+    a reminder may fire shortly after resume. A session started before this version has the older session-bridge
+    extension, which refuses the new message type: `/reload` it.
 - Known gap: a ctrl-chord in the first second after start can be swallowed by
   pi-tui's keyboard negotiation.
 
@@ -569,6 +592,7 @@ A session's address is its UUID (pi's session id). toriel picks it before pi sta
   fleets); unset = your normal pi settings
 - `TORIEL_SETTINGS` - path of the toriel settings file, instead of `settings.yaml` in the config directory (see Settings)
 - `TORIEL_SUMMARY_MODEL` - model for /summarize and /why (overrides `summaryModel`)
+- `TORIEL_GOAL_IDLE_MS` - how long a session with an open goal sits idle before the idle goal reminder (default 10 minutes; tests)
 - `TORIEL_TIPS=0` - no startup tip and no model calls for tips (the `tips` setting does the same from the file)
 - `TORIEL_TIPS_FILE` - path of the tips backlog (default `$XDG_DATA_HOME/toriel/tips.json`)
 - `TORIEL_AUTO_NAME=0` - never name sessions automatically (the `autoName` setting does the same from the file; tests set it)
@@ -661,6 +685,7 @@ Daemon side:
 - `compact-wait.ts` (manual compaction that outlives pi's RPC timeout), `model-match.ts` / `think-match.ts` (resolve what was typed after /model and /think), `skill-notice.ts` (pure: `skillNameFromPath` - the skill name a read path loads, a normalized `.../skills/<name>/SKILL.md` whose directory name is a plausible skill name, and nothing else; the skill load notice, ticket 317)
 - `compact-wait.ts` (manual compaction that outlives pi's RPC timeout), `model-match.ts` / `think-match.ts` (resolve what was typed after /model and /think)
 - `tips.ts` / `daemon-tips.ts` / `tip-command.ts` - startup tips and /tip (ticket 300): the tip sources, checks and picking (pure); the daemon's backlog in `tips.json` and its background refill on the cheap lane; asking for one and showing it
+- `goal-idle.ts` / `daemon-goal-idle.ts` - the idle goal reminder (ticket 361): the arm and cancel rules and the once-per-stretch timers (pure); the daemon's hooks, the checks before a fire and the delivery
 - `goal-lines.ts` - goal changes as transcript rows (ticket 348): the line wording, which sessions' goals changed between two session lists, and placing the rows among a view's items by time.
 - `goals.ts` - the per-session goal (ticket 258): one text per session keyed by UUID in `goals.json` (`GOALS_FILE`), with its change history (ticket 348), kept across restarts, and the pure `goalAction`/`goalNote`/`requestGoal` all /goal handlers share. The `goal` handler in `daemon-handlers-ops.ts` answers set and done with the record after the change and clear with the record it removed (null when none), collapses the goal text to one control-free line capped at 200 characters, broadcasts the session list on a mutation (carrying a goal summary map for the sessions without a live meta), copies the goal onto a /fork, and, when the user marks a live session's goal done, says `Goal marked done by user (agent: if your goal was already marked done, ignore remaining goal reminders)` in the transcript views of the controllers - the running agent picks the goal state up at its next session start; deleting a session drops its goal. The switcher flags the goal in the row badge (`rowBadge` in `switcher.ts`), dimmed once done, and a done row shows a green check for its marker: only a waiting-on-permission `!` and a subagent's badly-ended `x` outrank it, while it outranks the streaming spinner and the other state markers (the intended order)
 - `migrate.ts` / `migrate-on-start.ts` - one-time move of state left under the project's former name (run first by `toriel.ts` and the daemon)

@@ -174,6 +174,11 @@ export class SubagentManager {
     });
   }
 
+  /** Is this session a subagent (one a toriel_agent call started)? */
+  isSubagent(s: DaemonSession): boolean {
+    return this.book.bySession(s.id) !== undefined || (s.sessionId !== undefined && this.book.byChild(s.sessionId) !== undefined) || s.nameSource === "subagent";
+  }
+
   /** A session's run settled (called from the child manager). */
   onSettled(s: DaemonSession): void {
     const settle = this.settling.get(s.id);

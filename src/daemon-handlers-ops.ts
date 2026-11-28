@@ -297,6 +297,14 @@ export function handleGoal(ctx: DaemonContext, cmd: Cmd<"goal">, res: Responder)
   }
   if (changed) {
     ctx.hub.broadcastSessions();
+    // the idle reminder (ticket 361): a set arms a live, settled session; a mark or a clear ends the wait; an ack is not a goal change
+    if (cmd.action === "set") {
+      ctx.goalIdle?.goalChanged(cmd.sessionId, "set");
+    } else if (cmd.action === "clear") {
+      ctx.goalIdle?.goalChanged(cmd.sessionId, "cleared");
+    } else if (cmd.action !== "ack") {
+      ctx.goalIdle?.goalChanged(cmd.sessionId, "marked");
+    }
   }
   res(true, undefined, record ?? null);
 }

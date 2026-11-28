@@ -21,7 +21,7 @@ import { oneLine } from "../util.ts";
 import { parseChatCommand } from "./chat-commands.ts";
 import { chatStateLabel, runChatCommand } from "./command-runner.ts";
 import { HISTORY_TURNS, quoteUser, renderHistory } from "./history.ts";
-import { promptCommandOf } from "../daemon-bridge.ts";
+import { idleReminderOf, promptCommandOf } from "../daemon-bridge.ts";
 import { parseLocalCommand } from "../local-command.ts";
 import { localCommandOf, localCommandPost } from "./local-command-post.ts";
 
@@ -934,6 +934,12 @@ export class Bridge {
 
   /** A `!command` result (the custom message toriel injects): shown as the command and its output, unless chat ran it and said so itself. */
   private async showLocalCommand(roomId: string, m: { customType?: string; details?: unknown } | undefined): Promise<void> {
+    // the idle goal reminder (ticket 361): a chat user should see what woke the agent, in one line
+    const reminder = idleReminderOf(m);
+    if (reminder !== undefined) {
+      await this.adapter.post(roomId, `⏰ ${reminder}`);
+      return;
+    }
     const command = promptCommandOf(m);
     if (command !== undefined) {
       // a prompt a toriel command generated (ticket 302): chat shows the command, as typed, never the prompt

@@ -54,6 +54,7 @@ import { AutoNamer } from "./daemon-autoname.ts";
 import { TipService } from "./daemon-tips.ts";
 import { DaemonNaming } from "./daemon-naming.ts";
 import { errText, rotateLog } from "./util.ts";
+import { GoalIdleReminders, goalIdleDelay } from "./daemon-goal-idle.ts";
 
 /** Wire the daemon's collaborators together; `shutdown` is late-bound because they need each other first. */
 /** A whole number of milliseconds from an env var; anything else (unset, negative, not a number) is undefined. */
@@ -126,23 +127,33 @@ function createContext(shutdown: () => void): DaemonContext {
   const ctx: DaemonContext = { registry, hub, children, presence, bridges, scheduler, watches: new WatchManager(scheduler, new FileWatcher()), grants, published: new PublishedStore(PUBLISHED_FILE), goals: new GoalStore(GOALS_FILE), tips: new TipService({ file: TIPS_FILE, log, busy: () => registry.all().some((s) => s.streaming) }), subagents: new SubagentManager(() => ctx, subagentLimits, subagentKeepMs(startSettings, process.env.TORIEL_SUBAGENT_KEEP_MS)), naming, shutdown };
   // a session going idle is what a waiting schedule is looking for, and what starts a gap loop's countdown
   const autoNamer = new AutoNamer(naming, { log });
-  children.onSettled = (s) => {
+  // the idle goal reminder (ticket 361): held by the same usage budget as scheduled runs; timers live in memory only
+  ctx.goalIdle = new GoalIdleReminders(() => ctx, { delayMs: goalIdleDelay(), budget: (uuid) => host.budget?.(uuid), log });
+  children.onSettled = (s, info) => {
     ctx.subagents.onSettled(s);
+    ctx.goalIdle?.onSettled(s, info);
     void autoNamer.onSettled(s);
     if (s.sessionId) {
       ctx.scheduler.runFinished(s.sessionId);
     }
     ctx.scheduler.poke();
   };
-  children.onAssistantMessage = (s, message) => ctx.subagents.onMessage(s, message);
+  children.onAssistantMessage = (s, message) => {
+    ctx.subagents.onMessage(s, message);
+    ctx.goalIdle?.noteAssistant(s, message?.stopReason);
+  };
   children.onActivity = (s) => ctx.subagents.onActivity(s);
   children.onRunStart = (s) => {
+    ctx.goalIdle?.onRunStart(s);
     if (s.sessionId && ctx.published.takeResume(s.sessionId)) {
       log(`session ${s.id} is in use again: published to chat again (it was published when parked)`);
       ctx.hub.broadcastSessions();
     }
   };
-  children.onStopped = (s, crash) => ctx.subagents.onStopped(s, crash);
+  children.onStopped = (s, crash) => {
+    ctx.goalIdle?.forget(s);
+    ctx.subagents.onStopped(s, crash);
+  };
   children.onNameObserved = (s, observed) => naming.noteObserved(s, observed);
   return ctx;
 }

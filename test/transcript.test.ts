@@ -558,3 +558,23 @@ describe("a command's generated prompt in the transcript (ticket 302)", () => {
     assert.match(text(commandPromptRow("/init", "p")), /\/init/);
   });
 });
+
+describe("the idle goal reminder in the transcript (ticket 361)", () => {
+  const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  const text = (item: Item) => strip((item.component as unknown as { render(w: number): string[] }).render(120).join("\n"));
+  const message = { role: "custom", customType: "toriel-idle-reminder", content: 'Reminder from toriel (not the user): ... "ship it".', display: true, details: { label: "goal reminder after 10m idle", id: "r1" } };
+
+  it("shows one toriel line live and on replay, never the prompt or a user message, and summarizes as the line", () => {
+    const view = newView();
+    const items: Item[] = [];
+    applyEvent(view, { type: "message_start", message }, { addItem: (i: Item) => items.push(i), tui: {} as never } as never);
+    const effects = applyEvent(view, { type: "message_end", message }, { addItem: (i: Item) => items.push(i), tui: {} as never } as never);
+    assert.equal(items.length, 1);
+    assert.equal(text(items[0] as Item).trim(), "toriel: goal reminder after 10m idle");
+    assert.equal(effects.summary, "goal reminder after 10m idle");
+    const replayed = itemsFromMessages([message], {} as never, "/w");
+    assert.equal(replayed.length, 1);
+    assert.equal(text(replayed[0] as Item).trim(), "toriel: goal reminder after 10m idle");
+    assert.equal(isInjectType("toriel-idle-reminder"), true);
+  });
+});

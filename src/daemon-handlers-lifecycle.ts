@@ -253,6 +253,9 @@ export async function handleSpawn(
  * never had one). Throws for a bare path with nothing behind it.
  */
 export async function removeSession(ctx: DaemonContext, s: DaemonSession | undefined, file: string | undefined): Promise<string | undefined> {
+  if (s) {
+    ctx.goalIdle?.forget(s);
+  }
   if (s?.child) {
     await ctx.children.deactivate(s);
   }
