@@ -44,6 +44,7 @@ import { publishInfo } from "./publish-info.ts";
 import { saveInfo, sessionInfo } from "./session-info.ts";
 import { fmtClock, fmtDuration } from "./when.ts";
 import { log } from "./log.ts";
+import { showTip } from "./tip-command.ts";
 
 const COMPACT_TIMEOUT_MS = 10 * 60_000;
 
@@ -127,6 +128,8 @@ export class SessionCommands {
       performance: (c) => this.performance(c.opts.model as string | undefined),
       comment: (c) => this.comment(c.args.join(" "), c.opts.clear === true),
       info: () => this.info(),
+      // only asks the daemon: a sleeping session is not woken
+      tip: () => showTip(this.h),
       help: () => {
         this.h.infoPanel.show(styleListing(listing(SESSION_COMMANDS)));
         this.h.tui.requestRender();

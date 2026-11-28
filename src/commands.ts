@@ -260,6 +260,11 @@ export const SWITCHER_COMMANDS = [
       cmd.argument("[state]", "on, off or toggle; leave out to show the current state");
     },
   },
+  {
+    name: "tip",
+    description: "show a tip about something toriel can do",
+    help: "Shows one tip on the status line: a command, an option, a key, a setting or an agent profile you may have forgotten. Tips do not repeat until every one has been shown. One also appears when toriel starts (the `tips` setting turns that off). The tips come from toriel's own command list, settings and README, plus a batch the cheap lane (agentLanes.cheap) writes now and then in the background; a model tip that names a command toriel does not have is dropped.\n\nExample: /tip",
+  },
   { name: "help", description: "list commands",
     help: "Lists toriel's own commands. <command> --help describes one. Anything else typed with a leading / goes to pi (skills, prompt templates, extension commands)." },
   { name: "exit", description: "leave toriel (sessions keep running)",
@@ -330,6 +335,11 @@ export const SESSION_COMMANDS = [
     name: "park",
     description: "park this session (oldest colour in the switcher until used again), stop it if idle, archive it, and go back to the list",
     help: "Marks the session parked (oldest colour in the list; hidden if it is a subagent), stops it if it is idle, and goes back to the list. A top-level session also moves to the bottom of the Archive group (created if missing) and stays there; a subagent only hides under its parent. Using it again unparks it.",
+  },
+  {
+    name: "tip",
+    description: "show a tip about something toriel can do",
+    help: "Shows one tip on the status line: a command, an option, a key, a setting or an agent profile you may have forgotten. Tips do not repeat until every one has been shown. One also appears when toriel starts (the `tips` setting turns that off). The tips come from toriel's own command list, settings and README, plus a batch the cheap lane (agentLanes.cheap) writes now and then in the background; a model tip that names a command toriel does not have is dropped.\n\nExample: /tip",
   },
   {
     name: "help",

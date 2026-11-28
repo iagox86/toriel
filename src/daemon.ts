@@ -20,7 +20,7 @@ import { buildInfo } from "./build-id.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { checkGatewaysAtStart } from "./litellm-models.ts";
 import { piAgentDir } from "./pi-dir.ts";
-import { GOALS_FILE, LITELLM_CACHE_FILE, LOG, PERMISSIONS_FILE, PID_FILE, PROFILE, PUBLISHED_FILE, SCHEDULES_FILE, SANDBOX_TMP_DIR, SHARED_DIR, SOCK, TRASH_DIR } from "./config.ts";
+import { GOALS_FILE, TIPS_FILE, LITELLM_CACHE_FILE, LOG, PERMISSIONS_FILE, PID_FILE, PROFILE, PUBLISHED_FILE, SCHEDULES_FILE, SANDBOX_TMP_DIR, SHARED_DIR, SOCK, TRASH_DIR } from "./config.ts";
 import { BridgeTracker } from "./daemon-bridge.ts";
 import { ChildManager } from "./daemon-children.ts";
 import type { DaemonContext } from "./daemon-context.ts";
@@ -51,6 +51,7 @@ import { DEFAULT_TRASH_RETENTION_DAYS, loadSettings } from "./settings.ts";
 import { ensureSettingsFile } from "./settings-file.ts";
 import { PROTOCOL, type UsageReport } from "./shared.ts";
 import { AutoNamer } from "./daemon-autoname.ts";
+import { TipService } from "./daemon-tips.ts";
 import { DaemonNaming } from "./daemon-naming.ts";
 import { errText, rotateLog } from "./util.ts";
 
@@ -122,7 +123,7 @@ function createContext(shutdown: () => void): DaemonContext {
     },
   );
   const naming = new DaemonNaming(registry, hub);
-  const ctx: DaemonContext = { registry, hub, children, presence, bridges, scheduler, watches: new WatchManager(scheduler, new FileWatcher()), grants, published: new PublishedStore(PUBLISHED_FILE), goals: new GoalStore(GOALS_FILE), subagents: new SubagentManager(() => ctx, subagentLimits, subagentKeepMs(startSettings, process.env.TORIEL_SUBAGENT_KEEP_MS)), naming, shutdown };
+  const ctx: DaemonContext = { registry, hub, children, presence, bridges, scheduler, watches: new WatchManager(scheduler, new FileWatcher()), grants, published: new PublishedStore(PUBLISHED_FILE), goals: new GoalStore(GOALS_FILE), tips: new TipService({ file: TIPS_FILE, log, busy: () => registry.all().some((s) => s.streaming) }), subagents: new SubagentManager(() => ctx, subagentLimits, subagentKeepMs(startSettings, process.env.TORIEL_SUBAGENT_KEEP_MS)), naming, shutdown };
   // a session going idle is what a waiting schedule is looking for, and what starts a gap loop's countdown
   const autoNamer = new AutoNamer(naming, { log });
   children.onSettled = (s) => {
@@ -233,6 +234,10 @@ async function main(): Promise<void> {
   // timed grants lapse by themselves (the store never matches an expired one); this only says so
   const grantKeeper = setInterval(() => announceExpired(ctx, ctx.grants.sweep()), 30_000);
   grantKeeper.unref();
+  // tips (ticket 300): a refill is never on the startup path; the first look waits two minutes, then one every half hour (each does nothing unless one is due and no session works)
+  const tipKeeper = setInterval(() => void ctx.tips?.maybeRefill(), 30 * 60_000);
+  tipKeeper.unref();
+  setTimeout(() => void ctx.tips?.maybeRefill(), 2 * 60_000).unref();
   // finished subagents leave the switcher after a grace window; the sweep reads lineage and file times, so it needs no state of its own
   const sweepSubagents = (): void => {
     ctx.subagents.sweep().catch((err: unknown) => log(`subagent sweep failed: ${errText(err)}`));

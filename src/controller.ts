@@ -96,6 +96,7 @@ import {
 import { mayWake, WakeOnType } from "./wake-on-type.ts";
 import { errText, fireAndReport } from "./util.ts";
 import { log } from "./log.ts";
+import { showTip } from "./tip-command.ts";
 
 configureEditorKeys();
 const editorTheme: EditorTheme = {
@@ -212,6 +213,8 @@ class Controller {
   /** This controller's own code and the daemon's, as last compared (on every connect). */
   private readonly build = buildInfo();
   private daemonVerdict: DaemonVerdict = { level: "ok" };
+  /** The startup tip (ticket 300) is asked for once, at the first daemon that checks out; a reconnect shows none. */
+  private tipAsked = false;
   private daemonHello?: Hello;
   private flash = "";
   private flashTimer?: ReturnType<typeof setTimeout>;
@@ -347,6 +350,9 @@ class Controller {
     this.daemonHello = hello;
     if (verdict.level !== "ok") {
       this.notify(verdict.text);
+    } else if (!this.tipAsked) {
+      this.tipAsked = true;
+      void showTip(this, true);
     }
     this.renderChrome();
   }

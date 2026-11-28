@@ -41,6 +41,7 @@ import { runPermissions } from "./permission-commands.ts";
 import { operateSchedule, showSchedules } from "./schedule-commands.ts";
 import { goalAction, requestGoal } from "./goals.ts";
 import { errText, fireAndReport } from "./util.ts";
+import { showTip } from "./tip-command.ts";
 
 const LOCK_BITS = 64 | 128; // kitty caps_lock / num_lock, reported in the modifier field
 
@@ -735,7 +736,7 @@ export class SwitcherActions {
   }
 
   /** The rest: help, listings, feedback, leaving, stopping the daemon. */
-  private miscCommands(): Pick<Record<SwitcherCommandName, CommandHandler>, "agents" | "feedback" | "mouse" | "help" | "exit" | "quit" | "kill-daemon" | "schedules" | "cancel" | "pause" | "resume" | "permissions" | "doctor" | "cd"> {
+  private miscCommands(): Pick<Record<SwitcherCommandName, CommandHandler>, "agents" | "feedback" | "mouse" | "help" | "exit" | "quit" | "kill-daemon" | "schedules" | "cancel" | "pause" | "resume" | "permissions" | "doctor" | "cd" | "tip"> {
     const leave = async () => {
       this.h.dispose();
     };
@@ -753,6 +754,7 @@ export class SwitcherActions {
       doctor: async (call) => runDoctorCommand(this.h, call),
       mouse: async (call) => this.h.setMouse(call.args[0] ?? ""),
       cd: async (call) => this.cd(call.args.join(" ")),
+      tip: async () => showTip(this.h),
       help: async () => {
         this.h.infoPanel.show(styleListing(listing(SWITCHER_COMMANDS)));
       },
