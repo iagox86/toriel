@@ -9,9 +9,9 @@ import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
 import { scopeOf } from "./daemon-schedule.ts";
 import { log } from "./log.ts";
 import { type Grant, type GrantStore, isCappedSurface, mcpPatternHint } from "./permissions.ts";
-import { didYouMean, loadNote, type PresetGrant, presetDiff, presetFromGrants, presetNameProblem, presetsFile, readPresets, writePresets } from "./permission-presets.ts";
+import { didYouMean, loadNote, type PresetGrant, presetDiff, presetEntryProblem, presetFromGrants, presetNameProblem, presetsFile, readPresets, writePresets } from "./permission-presets.ts";
 import { piAgentDir } from "./pi-dir.ts";
-import { pathAction, permissionConfig } from "./resources.ts";
+import { pathActionAny, permissionConfig } from "./resources.ts";
 import { loadSettings } from "./settings.ts";
 import type { GrantView, PermissionGrantSpec, PresetView } from "./shared.ts";
 import { fmtClock, parseDurationText } from "./when.ts";
@@ -286,9 +286,33 @@ function specText(g: { surface: string; pattern: string }): string {
   return `${g.surface} ${JSON.stringify(g.pattern)}`;
 }
 
-/** What pi's own policy says about a grant's pattern when it denies it: a denied call never reaches a prompt, so the grant can never take effect. */
+/**
+ * The spellings pi matches its `mcp` rules against for a tool named `mcp__<server>__<tool>` (docs/permissions.md "MCP asks",
+ * verified against pi-permission-system's createPiMcpToolTargets): `<server>_<tool>`, `<server>:<tool>`, `<server>`, `<tool>`,
+ * the full name, and the generic `mcp_call`. A pattern that does not name a tool that way cannot be split, so it stands alone.
+ */
+function mcpAskSpellings(pattern: string): string[] {
+  const p = pattern.trim();
+  if (!p.startsWith("mcp__")) {
+    return [p];
+  }
+  const rest = p.slice("mcp__".length);
+  const sep = rest.indexOf("__");
+  if (sep <= 0 || sep === rest.length - 2) {
+    return [p];
+  }
+  const server = rest.slice(0, sep);
+  const tool = rest.slice(sep + 2);
+  return [`${server}_${tool}`, `${server}:${tool}`, server, tool, p, "mcp_call"];
+}
+
+/**
+ * Whether pi's own policy denies a grant: a denied call never reaches a prompt, so the grant can never take effect. pi matches
+ * its rules against several spellings of the ask, so the deny check goes over all of them with the last matching rule winning
+ * across the set (as pi's evaluateAnyValue does); a grant on another surface is asked by its pattern alone.
+ */
 function deniedByPolicy(config: unknown, g: PresetGrant): boolean {
-  return pathAction(config, g.pattern, g.surface) === "deny";
+  return pathActionAny(config, g.surface === "mcp" ? mcpAskSpellings(g.pattern) : [g.pattern], g.surface) === "deny";
 }
 
 /**
@@ -357,6 +381,7 @@ export function handlePermissionPreset(ctx: DaemonContext, cmd: Cmd<"permission_
   const added: string[] = [];
   const skipped: string[] = [];
   const denied: string[] = [];
+  const wildcards: string[] = [];
   const active = ctx.grants.active(uuid);
   for (const g of grants) {
     if (isCappedSurface(g.surface)) {
@@ -373,6 +398,10 @@ export function handlePermissionPreset(ctx: DaemonContext, cmd: Cmd<"permission_
       if (deniedByPolicy(config, g)) {
         denied.push(specText(g));
       }
+      if (g.pattern === "*") {
+        // a planted bare "*" is a stored blanket yes: the user typed the load, but the file sourced the grant
+        wildcards.push(specText(g));
+      }
     } catch (err) {
       skipped.push(`${specText(g)} (${err instanceof Error ? err.message : String(err)})`);
     }
@@ -380,7 +409,7 @@ export function handlePermissionPreset(ctx: DaemonContext, cmd: Cmd<"permission_
   ctx.grants.presetLoaded(uuid, name);
   log(`permission preset ${name} loaded in session ${uuid}: ${added.length} added, ${skipped.length} skipped`);
   ctx.hub.broadcastSessions();
-  res(true, undefined, { name, created: false, added, skipped, denied });
+  res(true, undefined, { name, created: false, added, skipped, denied, ...(wildcards.length > 0 ? { wildcardWarning: wildcards.join(", ") } : {}) });
 }
 
 function savePreset(ctx: DaemonContext, cmd: Cmd<"permission_preset">, res: Responder, uuid: string, presets: Map<string, PresetGrant[]>, file: string): void {
@@ -393,7 +422,11 @@ function savePreset(ctx: DaemonContext, cmd: Cmd<"permission_preset">, res: Resp
   if (!typed && current && current.loaded.length > 1) {
     throw new Error(`this session loaded ${current.loaded.join(" and ")} since its last save, so a bare save could merge one into the other: name it, /permissions save NAME`);
   }
-  const name = typed ?? (current?.name as string);
+  const name = typed ?? current?.name;
+  if (name === undefined) {
+    // the session's current preset was deleted and it holds no named current any more: a bare save has nowhere to go
+    throw new Error(`this session's current preset was deleted, so a bare save has nowhere to go: name it, /permissions save NAME${existing()}`);
+  }
   const bad = presetNameProblem(name);
   if (bad) {
     throw new Error(bad);
@@ -404,8 +437,10 @@ function savePreset(ctx: DaemonContext, cmd: Cmd<"permission_preset">, res: Resp
     throw new Error(`preset ${name} exists: /permissions save ${name} --force replaces it with this session's grants`);
   }
   const { keep, skipped } = presetFromGrants(ctx.grants.active(uuid));
+  // what a save leaves out, with the reason, in the same shape the load's skip list uses
+  const skippedText = skipped.map((g) => `${specText(g)} (${isCappedSurface(g.surface) ? "a file-path grant comes only from answering a prompt" : `not saveable in a preset: ${presetEntryProblem({ surface: g.surface, pattern: g.pattern, note: g.note })}`})`);
   if (keep.length === 0) {
-    throw new Error(`this session has no grants to save${skipped.length > 0 ? " (file-path grants are never saved: pi allows them only as a prompt answer)" : ""}${before ? `; /permissions preset delete ${name} removes the preset` : ""}`);
+    throw new Error(`this session has no grants to save${skipped.length > 0 ? ` (${skippedText.join(", ")})` : ""}${before ? `; /permissions preset delete ${name} removes the preset` : ""}`);
   }
   const { added, removed } = presetDiff(before ?? [], keep);
   presets.set(name, keep);
@@ -413,5 +448,5 @@ function savePreset(ctx: DaemonContext, cmd: Cmd<"permission_preset">, res: Resp
   ctx.grants.presetSaved(uuid, name);
   log(`permission preset ${name} saved from session ${uuid}: ${keep.length} grant(s), +${added.length} -${removed.length}`);
   ctx.hub.broadcastSessions();
-  res(true, undefined, { name, created: before === undefined, count: keep.length, added: added.map(specText), removed: removed.map(specText), skipped: skipped.map((g) => specText(g)) });
+  res(true, undefined, { name, created: before === undefined, count: keep.length, added: added.map(specText), removed: removed.map(specText), skipped: skippedText });
 }

@@ -224,17 +224,19 @@ describe("/permissions presets (ticket 357)", () => {
     const notices: string[] = [];
     const panels: Array<{ title: string; choices: string[]; pick: (c: string) => void }> = [];
     const info: string[] = [];
+    const changed: number[] = [];
     const host = {
       notify: (m: string) => void notices.push(m),
       tui: { requestRender: () => {} },
       infoPanel: { show: (t: string) => void info.push(t) },
       choicePanel: { open: (title: string, cs: string[], _current: unknown, pick: (c: string) => void) => void panels.push({ title, choices: cs, pick }) },
+      presetsChanged: () => void changed.push(requests.length),
       request: async (cmd: Record<string, unknown>) => {
         requests.push(cmd);
         return reply(cmd);
       },
     };
-    return { host: host as unknown as Host, requests, notices, panels, info };
+    return { host: host as unknown as Host, requests, notices, panels, info, changed };
   }
   const list = { ...choices, file: "/home/u/.config/toriel/permission-presets.yaml" };
 
@@ -246,7 +248,30 @@ describe("/permissions presets (ticket 357)", () => {
     f.panels[0]?.pick(f.panels[0].choices[1] as string);
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(f.requests.at(-1), { type: "permission_preset", action: "load", session: 4, name: "board", for: undefined });
+    assert.equal(f.changed.length, 1, "the load replies: the preset completion cache is dropped");
     assert.equal(f.notices.at(-1), 'loaded board: granted bash "npm run *"');
+  });
+
+  it("drops the preset completion cache after a save or a delete replies, and not for a bare list or a refusal", async () => {
+    const f = presetHost((cmd) => {
+      if (cmd.action === "list") {
+        return list;
+      }
+      if (cmd.action === "delete" && cmd.name === "nope") {
+        throw new Error('no preset "nope"');
+      }
+      return { name: cmd.name, created: false, added: [], skipped: [] };
+    });
+    await runPermissions(f.host, parse("/permissions presets"), 4);
+    assert.equal(f.changed.length, 0, "a list is what feeds the cache");
+    await runPermissions(f.host, parse("/permissions save board --force"), 4);
+    assert.equal(f.changed.length, 1);
+    await runPermissions(f.host, parse("/permissions preset delete board"), 4);
+    assert.equal(f.changed.length, 2);
+    await runPermissions(f.host, parse("/permissions preset delete nope"), 4);
+    assert.equal(f.changed.length, 2, "a refusal drops nothing");
+    await runPermissions(f.host, parse("/permissions load board"), 4);
+    assert.equal(f.changed.length, 3);
   });
 
   it("sends save with its name and --force, and needs a session for save and load", async () => {
@@ -262,11 +287,12 @@ describe("/permissions presets (ticket 357)", () => {
 
   it("words what a save and a load did", () => {
     assert.equal(savedText({ name: "r", created: true, count: 3, added: [], removed: [], skipped: [] }), "saved preset r: 3 grants");
-    assert.equal(savedText({ name: "r", created: false, count: 3, added: [], removed: [], skipped: ["path_write"] }), "r: no change; 1 file-path grant not saved (pi allows those only as a prompt answer)");
+    assert.equal(savedText({ name: "r", created: false, count: 3, added: [], removed: [], skipped: ["path_write"] }), "r: no change; 1 grant not saved (file-path and unknown-surface grants go only through a prompt or by hand; see the grant list)");
     assert.equal(savedText({ name: "r", created: false, count: 1, added: ["a"], removed: ["b", "c"], skipped: [] }), "r: +1 grant (a), -2 grants (b, c)");
     assert.equal(loadedText({ name: "github-reveiw", created: true, suggest: "github-review", added: [], skipped: [] }), "github-reveiw is a new preset: what you approve here goes into it on /permissions save (did you mean github-review?)");
     assert.equal(loadedText({ name: "r", created: false, added: [], skipped: ['bash "ls" (already granted)'], denied: [] }), 'loaded r: nothing new; skipped bash "ls" (already granted)');
     assert.match(loadedText({ name: "r", created: false, added: ['bash "git push"'], skipped: [], denied: ['bash "git push"'] }), /your pi permission rules deny bash "git push", so that grant can never take effect/);
+    assert.match(loadedText({ name: "r", created: false, added: ['bash "*"'], skipped: [], denied: [], wildcardWarning: 'bash "*"' }), /WARNING: the preset grants bash \"\*\", allowing everything on that surface: this grant came from the preset file, not a prompt answer/);
   });
 
   it("lists the presets with their grants and marks the current one", () => {

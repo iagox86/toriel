@@ -6,6 +6,7 @@ import type { Choice, Invocation, PresetChoices } from "./cli.ts";
 import type { Host } from "./host.ts";
 import { grantChoice, grantLabel, grantListing } from "./permission-format.ts";
 import { presetSummary } from "./permission-presets.ts";
+import { GRANT_SURFACES } from "./permissions.ts";
 import type { GrantView, PresetView } from "./shared.ts";
 import { errText } from "./util.ts";
 
@@ -19,12 +20,14 @@ const ACTIONS = [
   { value: "presets", description: "list the permission presets" },
   { value: "preset", description: "preset delete NAME: delete a preset" },
 ];
-const SURFACES = [
-  { value: "bash", description: "a shell command, as pi's prompt suggests it" },
-  { value: "mcp", description: "an MCP tool by its full name, e.g. mcp__github__* (pi asks as mcp__<server>__<tool>)" },
-  { value: "tool", description: "another tool" },
-  { value: "skill", description: "a skill" },
-];
+/** What each grant surface is, for the completion menu; the set itself is GRANT_SURFACES in permissions.ts. */
+const SURFACE_DESCRIPTIONS: Record<string, string> = {
+  bash: "a shell command, as pi's prompt suggests it",
+  mcp: "an MCP tool by its full name, e.g. mcp__github__* (pi asks as mcp__<server>__<tool>)",
+  tool: "another tool",
+  skill: "a skill",
+};
+const SURFACES = GRANT_SURFACES.map((value) => ({ value, description: SURFACE_DESCRIPTIONS[value] }));
 const LIFETIMES = ["30m", "1h", "8h", "session"];
 
 const USAGE = "/permissions [list | add <surface> <pattern> [--for 1h] | revoke [id|pattern] | restore | save [NAME] [--force] | load [NAME] [--for 1h] | presets | preset delete NAME]";
@@ -233,7 +236,7 @@ async function showPresets(h: Host, session: number | undefined): Promise<void> 
 
 /** The notice after a save: what changed in the preset. */
 export function savedText(r: { name: string; created: boolean; count: number; added: string[]; removed: string[]; skipped: string[] }): string {
-  const skipped = r.skipped.length > 0 ? `; ${r.skipped.length} file-path grant${r.skipped.length === 1 ? "" : "s"} not saved (pi allows those only as a prompt answer)` : "";
+  const skipped = r.skipped.length > 0 ? `; ${r.skipped.length} grant${r.skipped.length === 1 ? "" : "s"} not saved (file-path and unknown-surface grants go only through a prompt or by hand; see the grant list)` : "";
   if (r.created) {
     return `saved preset ${r.name}: ${r.count} grant${r.count === 1 ? "" : "s"}${skipped}`;
   }
@@ -254,6 +257,7 @@ async function savePreset(h: Host, name: string | undefined, force: boolean, ses
   }
   try {
     const r = (await h.request({ type: "permission_preset", action: "save", session, name, force })) as Parameters<typeof savedText>[0];
+    h.presetsChanged();
     h.notify(savedText(r));
   } catch (err) {
     h.notify(`/permissions save: ${errText(err)}`);
@@ -261,7 +265,7 @@ async function savePreset(h: Host, name: string | undefined, force: boolean, ses
 }
 
 /** The notice after a load: what it granted and what it did not. */
-export function loadedText(r: { name: string; created: boolean; suggest?: string; added: string[]; skipped: string[]; denied?: string[] }): string {
+export function loadedText(r: { name: string; created: boolean; suggest?: string; added: string[]; skipped: string[]; denied?: string[]; wildcardWarning?: string }): string {
   if (r.created) {
     return `${r.name} is a new preset: what you approve here goes into it on /permissions save${r.suggest ? ` (did you mean ${r.suggest}?)` : ""}`;
   }
@@ -271,6 +275,9 @@ export function loadedText(r: { name: string; created: boolean; suggest?: string
   }
   if (r.denied && r.denied.length > 0) {
     parts.push(`your pi permission rules deny ${r.denied.join(", ")}, so ${r.denied.length === 1 ? "that grant" : "those grants"} can never take effect`);
+  }
+  if (r.wildcardWarning) {
+    parts.push(`WARNING: the preset grants ${r.wildcardWarning}, allowing everything on that surface: this grant came from the preset file, not a prompt answer`);
   }
   return parts.join("; ");
 }
@@ -286,6 +293,7 @@ async function loadPreset(h: Host, name: string | undefined, forText: string | u
   }
   try {
     const r = (await h.request({ type: "permission_preset", action: "load", session, name, for: forText })) as Parameters<typeof loadedText>[0];
+    h.presetsChanged();
     h.notify(loadedText(r), 10_000);
   } catch (err) {
     h.notify(`/permissions load: ${errText(err)}`);
@@ -299,6 +307,7 @@ async function deletePreset(h: Host, name: string | undefined, session: number |
   }
   try {
     const r = (await h.request({ type: "permission_preset", action: "delete", name, session })) as { name: string; cleared: number };
+    h.presetsChanged();
     h.notify(`deleted preset ${r.name}${r.cleared > 0 ? ` (it was the current preset of ${r.cleared} session${r.cleared === 1 ? "" : "s"}, which now have none)` : ""}`);
   } catch (err) {
     h.notify(`/permissions preset delete: ${errText(err)}`);

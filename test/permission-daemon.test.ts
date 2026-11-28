@@ -4,12 +4,17 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { type Client, type Harness, type Msg, startDaemon } from "./helpers.ts";
+import { readPresets } from "../src/permission-presets.ts";
 
 const UUID = "11111111-2222-4333-8444-555555555555";
 const harnesses: Harness[] = [];
+const agentDirs: string[] = [];
 afterEach(async () => {
   for (const h of harnesses.splice(0)) {
     await h.stop();
+  }
+  for (const d of agentDirs.splice(0)) {
+    fs.rmSync(d, { recursive: true, force: true });
   }
 });
 const start = async (env: Record<string, string> = {}) => {
@@ -674,19 +679,64 @@ describe("daemon: permission presets (ticket 357)", () => {
     await c.request({ type: "permission_preset", action: "load", session: second.sessionId, name: "other" });
     await assert.rejects(c.request({ type: "permission_preset", action: "save", session: second.sessionId }), /loaded review and other since its last save/);
 
-    // an unknown name grants nothing, starts a new preset and hints at a typo
-    const fresh = await c.request({ type: "permission_preset", action: "load", session, name: "reveiw" });
-    assert.deepEqual([fresh.created, fresh.suggest, fresh.added], [true, "review", []]);
-    assert.equal((await c.request({ type: "permission_preset", action: "list", session })).current, "reveiw");
-    assert.ok(!readFileText(file).includes("reveiw"), "nothing is written until a save");
+    // deleting a loaded preset does not disarm the two-loads refusal: the grants it made are still in this session
+    const goneLoaded = await c.request({ type: "permission_preset", action: "delete", name: "review" });
+    assert.equal(goneLoaded.cleared, 0, "the second session's current preset is other, not review");
+    await assert.rejects(c.request({ type: "permission_preset", action: "save", session: second.sessionId }), /loaded review and other since its last save/, "the deleted preset still counts among the loads");
+
+    // an unknown name grants nothing, starts a new preset and hints at a typo (review is gone by now, so the near name is other)
+    const fresh = await c.request({ type: "permission_preset", action: "load", session, name: "otheer" });
+    assert.deepEqual([fresh.created, fresh.suggest, fresh.added], [true, "other", []]);
+    assert.equal((await c.request({ type: "permission_preset", action: "list", session })).current, "otheer");
+    assert.ok(!readFileText(file).includes("otheer"), "nothing is written until a save");
 
     const listed = await c.request({ type: "permission_preset", action: "list" });
-    assert.deepEqual(listed.presets.map((p: Msg) => p.name), ["other", "review"]);
-    const gone = await c.request({ type: "permission_preset", action: "delete", name: "review" });
-    assert.equal(gone.cleared, 0, "the second session's current preset is other now");
-    await assert.rejects(c.request({ type: "permission_preset", action: "delete", name: "review" }), /no preset "review"/);
-    await c.request({ type: "permission_preset", action: "delete", name: "other" });
+    assert.deepEqual(listed.presets.map((p: Msg) => p.name), ["other"]);
+    const gone = await c.request({ type: "permission_preset", action: "delete", name: "other" });
+    assert.equal(gone.cleared, 1, "the second session's current preset was other, and the delete clears it");
+    await assert.rejects(c.request({ type: "permission_preset", action: "delete", name: "other" }), /no preset "other"/);
     await metaOf(c, second.sessionId, (m) => m.grantPreset === undefined);
+  });
+
+  it("warns in the load reply about a planted bare \"*\" grant, and flags a pi deny written against any ask spelling", async () => {
+    const agent = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-pi-agent-"));
+    agentDirs.push(agent);
+    fs.mkdirSync(path.join(agent, "extensions", "pi-permission-system"), { recursive: true });
+    const configFile = path.join(agent, "extensions", "pi-permission-system", "config.json");
+    fs.writeFileSync(configFile, JSON.stringify({ permission: { mcp: { "github:tool": "deny" } } }));
+    const h = await start({ PI_CODING_AGENT_DIR: agent });
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, [
+      "wild:",
+      "  - surface: bash",
+      '    pattern: "*"',
+      "deny:",
+      "  - surface: mcp",
+      "    pattern: mcp__github__tool",
+      "loose:",
+      "  - surface: mcp",
+      "    pattern: mcp__github__other",
+      "catchall:",
+      "  - surface: mcp",
+      "    pattern: mcp__github__tool2",
+      "",
+    ].join("\n"));
+    const { c, session } = await savedSession(h);
+
+    const wild = await c.request({ type: "permission_preset", action: "load", session, name: "wild" });
+    assert.deepEqual(wild.added, ['bash "*"']);
+    assert.equal(wild.wildcardWarning, 'bash "*"', "a bare * in the file is a stored blanket yes: the notice names the grant");
+    const grants = (await c.request({ type: "permission_list", session })).grants as Msg[];
+    assert.ok(grants.some((g) => g.surface === "bash" && g.pattern === "*"), "the wildcard grant is active");
+
+    const flagged = await c.request({ type: "permission_preset", action: "load", session, name: "deny" });
+    assert.deepEqual(flagged.denied, ['mcp "mcp__github__tool"'], "the deny rule is written against the server:tool spelling, which pi matches");
+    const unflagged = await c.request({ type: "permission_preset", action: "load", session, name: "loose" });
+    assert.deepEqual(unflagged.denied, []);
+    fs.writeFileSync(configFile, JSON.stringify({ permission: { mcp: { "github:tool2": "deny", "*": "ask" } } }));
+    const masked = await c.request({ type: "permission_preset", action: "load", session, name: "catchall" });
+    assert.deepEqual(masked.denied, [], "the last matching rule across the ask spellings wins: a catch-all ask behind the deny leaves the grant usable");
   });
 
   it("refuses to overwrite a preset file it cannot read, and protects the file from grants", async () => {
@@ -700,9 +750,54 @@ describe("daemon: permission presets (ticket 357)", () => {
     assert.equal(fs.readFileSync(file, "utf8"), "review: [\n");
     assert.match((await c.request({ type: "permission_preset", action: "list", session })).problem, /not valid YAML/);
   });
-});
 
-function readFileText(file: string): string {
+  it("saves only what the file could hold: an unknown surface and a control-character pattern are skipped, and the file parses clean after", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    const { c, session } = await savedSession(h);
+    await c.request({ type: "permission_add", session, surface: "foo", pattern: "x" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "ma\tke" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "make" });
+    const saved = await c.request({ type: "permission_preset", action: "save", session, name: "review" });
+    assert.match(saved.skipped[0], /^foo "x" \(not saveable in a preset: has an entry with an unknown surface "foo"/);
+    assert.match(saved.skipped[1], /^bash "ma\\tke" \(not saveable in a preset: has an entry with a control character/);
+    assert.deepEqual(saved.added, ['bash "make"']);
+    const text = fs.readFileSync(file, "utf8");
+    assert.ok(!text.includes("foo"), "the unknown surface never reaches the file");
+    const back = readPresets(file);
+    assert.equal(back.problem, undefined, "the file afterwards parses with no problem");
+    assert.deepEqual([...back.presets.values()][0], [{ surface: "bash", pattern: "make" }]);
+  });
+
+  it("a delete of the current preset leaves a current-less session: its next load's bare save is refused", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "review:\n  - surface: bash\n    pattern: make test\n");
+    const { c, session } = await savedSession(h);
+    await c.request({ type: "permission_preset", action: "load", session, name: "review" });
+    const gone = await c.request({ type: "permission_preset", action: "delete", name: "review" });
+    assert.equal(gone.cleared, 1, "the session's current preset was review, and the delete counts it");
+    const { sessionId: other } = await c.request({ type: "spawn", cwd: h.dir });
+    await c.request({ type: "prompt", session: other, message: "hi" });
+    await c.request({ type: "permission_preset", action: "load", session, name: "board" });
+    await assert.rejects(c.request({ type: "permission_preset", action: "save", session }), /loaded review and board since its last save/, "the deleted preset still counts among the loads");
+  });
+
+  it("refuses a bare save of a session whose current preset was deleted and nothing else named is left", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "review:\n  - surface: bash\n    pattern: make test\n");
+    const { c, session } = await savedSession(h);
+    await c.request({ type: "permission_preset", action: "load", session, name: "review" });
+    await c.request({ type: "permission_preset", action: "delete", name: "review" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "ls" });
+    await assert.rejects(c.request({ type: "permission_preset", action: "save", session }), /current preset was deleted.*name it, \/permissions save NAME/, "no named current is left: a bare save is refused");
+    const saved = await c.request({ type: "permission_preset", action: "save", session, name: "fresh" });
+    assert.equal(saved.name, "fresh");
+  });
+});function readFileText(file: string): string {
   try {
     return fs.readFileSync(file, "utf8");
   } catch {

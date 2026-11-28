@@ -261,12 +261,32 @@ function pathRules(config: unknown, section = "path"): Array<[string, string]> {
   });
 }
 
+/** Whether `value` matches the package's rule pattern as a glob (last match wins, `*` crosses anything, `?` one character). */
+function globMatches(pattern: string, value: string): boolean {
+  const re = new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
+  return re.test(value);
+}
+
 /** What the package's `path` rules (last match wins, `*` crosses directories) say about `file`; undefined when none matches. */
 export function pathAction(config: unknown, file: string, section = "path"): string | undefined {
   let action: string | undefined;
   for (const [pattern, a] of pathRules(config, section)) {
-    const re = new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
-    if (re.test(file)) {
+    if (globMatches(pattern, file)) {
+      action = a;
+    }
+  }
+  return action;
+}
+
+/**
+ * pathAction over several spellings of one ask: an `mcp` rule is matched by pi against all of them, and the last rule
+ * matching any of the spellings wins across the set (pi's evaluateAnyValue); a later catch-all such as `*: ask` therefore
+ * also wins over an earlier deny.
+ */
+export function pathActionAny(config: unknown, values: readonly string[], section = "path"): string | undefined {
+  let action: string | undefined;
+  for (const [pattern, a] of pathRules(config, section)) {
+    if (values.some((v) => globMatches(pattern, v))) {
       action = a;
     }
   }
@@ -315,8 +335,8 @@ function grantsFindings(agentDir: string, grantsFile: string, presets: string): 
       ),
     });
   }
-  // the presets file is checked once it exists (you use presets); before that there is nothing to tamper with that a load would not show
-  const presetsRule = existsSync(presets) ? pathRuleFinding(json, file, presets, "presets-path-rule", "the permission presets file") : undefined;
+  // the presets file is audited even before it exists: an agent that can write under the config directory can plant one, and the planted preset goes live at the first /permissions load
+  const presetsRule = pathRuleFinding(json, file, presets, "presets-path-rule", "the permission presets file");
   for (const rule of [pathRuleFinding(json, file, grantsFile, "grants-path-rule", "the permission grants file"), presetsRule]) {
     if (rule) {
       findings.push(rule);
@@ -443,8 +463,10 @@ export interface AuditOptions {
   permissionPackage?: PackageState;
   /** Where toriel keeps permission grants (default PERMISSIONS_FILE). */
   grantsFile?: string;
-  /** Where toriel keeps permission presets (default `presetsFile()`, ticket 357). */
+  /** Where toriel keeps permission presets (default `presetsFile()` of `env`; ticket 357). */
   presetsFile?: string;
+  /** The environment the presets file is derived from when `presetsFile` is not given (default process.env) - passed through, so a doctor over a test env audits that env's file. */
+  env?: NodeJS.ProcessEnv;
   /** Config allows the scope-guard check treats as deliberate and does not flag (the toriel settings' `scopeGuardAcceptedAllows`). */
   scopeGuardAcceptedAllows?: Array<{ surface: string; pattern: string }>;
 }
@@ -469,7 +491,7 @@ export function auditFindings(agentDir: string, root = PI_RESOURCES_DIR, opts: A
     if (permission) {
       out.push({ id: "permission-package", level: "recommended", message: permission, manual: "installing pi-permission-system (a package install) or repairing its config.json is yours to do; doctor does not run installs" });
     } else {
-      out.push(...grantsFindings(agentDir, opts.grantsFile ?? PERMISSIONS_FILE, opts.presetsFile ?? presetsFile()));
+      out.push(...grantsFindings(agentDir, opts.grantsFile ?? PERMISSIONS_FILE, opts.presetsFile ?? presetsFile(opts.env ?? process.env)));
       out.push(...scopeGuardFindings(permissionConfig(agentDir), opts.scopeGuardAcceptedAllows));
     }
   }

@@ -51,10 +51,12 @@ export interface NewGrant {
 
 /**
  * The preset a session is working with (ticket 357): the name it last loaded or saved, the default for a bare
- * `/permissions save`, and the distinct presets that went into its grants since then. It grants nothing.
+ * `/permissions save`, and the distinct presets that went into its grants since then. It grants nothing. `name` is
+ * absent when its current preset was deleted and nothing else is left named; the session may still hold that preset's
+ * grants, and `loaded` keeps saying so.
  */
 export interface SessionPreset {
-  name: string;
+  name?: string;
   /** Presets whose grants the session holds since its last save (the saved one counts); more than one refuses a bare save. */
   loaded: string[];
 }
@@ -66,6 +68,9 @@ interface StoreFile {
   /** Each session's current preset, by session UUID (ticket 357). */
   presets?: Record<string, SessionPreset>;
 }
+
+/** The grant surfaces pi's permission system asks about, the set /permissions add offers and a preset file entry must use (ticket 357). */
+export const GRANT_SURFACES: readonly string[] = ["bash", "mcp", "tool", "skill"];
 
 /**
  * Surfaces pi's authorizer chain cannot grant: it downgrades a link's `allow` on the
@@ -171,7 +176,7 @@ export class GrantStore {
       this.nextId = Math.max(this.nextId, g.id + 1);
     }
     for (const [session, p] of Object.entries(data.presets && typeof data.presets === "object" ? data.presets : {})) {
-      if (p && typeof p.name === "string" && Array.isArray(p.loaded)) {
+      if (p && (p.name === undefined || typeof p.name === "string") && Array.isArray(p.loaded)) {
         this.presets.set(session, { name: p.name, loaded: p.loaded.filter((x): x is string => typeof x === "string") });
       }
     }
@@ -197,16 +202,26 @@ export class GrantStore {
     this.save();
   }
 
-  /** A preset was deleted: no session has it as current any more. Returns the sessions that did. */
+  /**
+   * A preset was deleted: no session has it as current any more; the record keeps its `loaded` list (the session may still
+   * hold that preset's grants, and a bare save would silently merge them into whatever the session next loads). Returns the
+   * sessions whose current it was.
+   */
   presetGone(name: string): string[] {
-    const had = [...this.presets.entries()].filter(([, p]) => p.name === name).map(([s]) => s);
-    for (const s of had) {
-      this.presets.delete(s);
+    const had: string[] = [];
+    for (const [session, p] of this.presets) {
+      if (p.name !== name) {
+        continue;
+      }
+      had.push(session);
+      p.name = undefined;
+      if (p.loaded.length === 0) {
+        this.presets.delete(session);
+      }
     }
-    for (const p of this.presets.values()) {
-      p.loaded = p.loaded.filter((x) => x !== name);
+    if (had.length > 0) {
+      this.save();
     }
-    this.save();
     return had;
   }
 

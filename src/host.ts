@@ -62,6 +62,8 @@ export interface Host {
   syncHistory(force?: boolean): void;
   /** Ask pi for the viewed session's slash commands again (after a sleeping session was started). */
   refreshPiCommands(): void;
+  /** The permission presets changed (a save, load or delete replied): the next preset completion refetches instead of serving its cache. */
+  presetsChanged(): void;
   /** Show a sent prompt immediately in the session's transcript (and start the spinner). */
   echoPrompt(key: string, text: string, images?: ImageBlock[]): void;
   /** `wanted`, suffixed (" #2") if another session already has that name; `selfKey` is the session being renamed. */

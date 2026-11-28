@@ -7,7 +7,7 @@ import { ANSI_STYLE, applyFixes, CATALOG, type Check, collectFindings, type Doct
 import { readMcpYaml } from "../src/mcp-config.ts";
 import { loadSettings } from "../src/settings.ts";
 import { renderSettings } from "../src/settings-file.ts";
-import { GRANTS_RULE, setup as setupIn, tempHome } from "./doctor-fixture.ts";
+import { GRANTS_RULE, PRESETS_RULE, setup as setupIn, tempHome } from "./doctor-fixture.ts";
 
 let env: ReturnType<typeof tempHome>;
 beforeEach(() => {
@@ -332,7 +332,7 @@ describe("doctor checks", () => {
   });
 
   it("prints the scope-guard finding as an advisory note: the check is listed, the line is a note, the count is zero, the exit code is 0", () => {
-    const s = setup({ config: { authorizerChain: ["toriel-grants"], permission: { "*": "allow", path: { "*": "allow", [GRANTS_RULE]: "ask" } } } });
+    const s = setup({ config: { authorizerChain: ["toriel-grants"], permission: { "*": "allow", path: { "*": "allow", [GRANTS_RULE]: "ask", [PRESETS_RULE]: "ask" } } } });
     const checks = runDoctor(s.opts);
     assert.deepEqual(collectFindings(s.opts).map((f) => f.id), ["scope-guard-short-circuit"], "this scenario fires only the scope-guard finding");
     const report = renderDoctor(checks);
@@ -401,7 +401,7 @@ describe("doctor checks", () => {
 
   it("grades what it finds, and exits 1 only for a required problem", () => {
     const grants = runDoctor(setup({ config: {} }).opts);
-    assert.deepEqual(grants.filter((c) => c.state === "problem").map((c) => [c.id, c.level]), [["grants-chain", "feature"], ["grants-path-rule", "hardening"]]);
+    assert.deepEqual(grants.filter((c) => c.state === "problem").map((c) => [c.id, c.level]), [["grants-chain", "feature"], ["grants-path-rule", "hardening"], ["presets-path-rule", "hardening"]]);
     assert.equal(exitCode(grants), 0);
     const allows = runDoctor(setup({ config: { authorizerChain: ["toriel-grants"], permission: { "*": "allow", path: { "*": "allow", [GRANTS_RULE]: "ask" } } } }).opts);
     const advisory = allows.find((c) => c.id === "scope-guard-short-circuit");
@@ -801,15 +801,15 @@ describe("doctor report", () => {
     const text = renderDoctor(runDoctor(setup({ config: {} }).opts));
     assert.match(text, /^toriel doctor\n\nRequired \(toriel does not work without these\)\n {2}ok /);
     assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants are switched on[\s\S]*\[fixable: add "toriel-grants" to "authorizerChain"\]/);
-    assert.match(text, /Hardening[\s\S]*PROBLEM {2}an agent cannot edit the permission grants file/);
-    assert.match(text, /2 problems, 2 fixable automatically \(toriel doctor --fix, or \/doctor --fix\)\.$/);
+    assert.match(text, /Hardening[\s\S]*PROBLEM {2}an agent cannot edit the permission grants file[\s\S]*PROBLEM {2}an agent cannot edit the permission presets file/);
+    assert.match(text, /3 problems, 3 fixable automatically \(toriel doctor --fix, or \/doctor --fix\)\.$/);
   });
 
   it("says for every problem whether it is fixable or manual, with the reason, and counts the manual ones", () => {
     const text = renderDoctor(runDoctor({ ...setup({ noInhibit: true, config: {} }).opts }));
     assert.match(text, /systemd-inhibit is not on PATH[^\n]*\[manual: installing systemd is a system package install/);
     assert.match(text, /\[fixable: add "toriel-grants" to "authorizerChain"\]/);
-    assert.match(text, /3 problems, 2 fixable automatically \(toriel doctor --fix, or \/doctor --fix\), 1 needs you \(see "manual" above\)\.$/);
+    assert.match(text, /4 problems, 3 fixable automatically \(toriel doctor --fix, or \/doctor --fix\), 1 needs you \(see "manual" above\)\.$/);
     // every line a PROBLEM entry indents must carry one of the two labels (a skipped entry's note must not)
     let last = "";
     for (const line of text.split("\n")) {
@@ -859,7 +859,7 @@ describe("doctor report colours", () => {
     assert.equal(strip(coloured), plain);
     assert.match(coloured, /\x1b\[32mok {5}\x1b\[39m/);
     assert.match(coloured, /\x1b\[31mPROBLEM\x1b\[39m/);
-    assert.match(coloured, /\x1b\[31m2 problems\x1b\[39m, 2 fixable/);
+    assert.match(coloured, /\x1b\[31m3 problems\x1b\[39m, 3 fixable/);
   });
 
   it("colours the compact report too, with the passing checks' count dim", () => {
@@ -894,10 +894,11 @@ describe("doctor fixes", () => {
     const original = fs.readFileSync(s.config, "utf8");
     const [group] = plannedFixes(runDoctor(s.opts));
     assert.equal(group?.file, s.config);
-    assert.equal(group?.fixes.length, 2);
+    assert.equal(group?.fixes.length, 3);
     const diff = previewFixes(s.config, group?.fixes ?? []);
     assert.match(diff, /\+ {3}"authorizerChain": \[/);
     assert.match(diff, /\+ {7}"~\/\.local\/share\/toriel\/permissions\.json": "ask"/);
+    assert.match(diff, /\+ {7}"~\/\.config\/toriel\/permission-presets\.yaml": "ask"/);
     assert.doesNotMatch(diff, /\+ {7}"\*": "allow",/, "the fix no longer seeds an allow-all into a missing path section (an omitted fallback means ask)");
     assert.equal(fs.readFileSync(s.config, "utf8"), original, "previewing writes nothing");
     const backup = applyFixes(s.config, group?.fixes ?? [], new Date(2026, 10, 1, 9, 5, 7));
@@ -907,7 +908,7 @@ describe("doctor fixes", () => {
     const now = JSON.parse(fs.readFileSync(s.config, "utf8"));
     assert.deepEqual(now.authorizerChain, ["toriel-grants"]);
     assert.deepEqual(now.permission.bash, { "*": "allow", "sudo *": "ask" }, "the user's own rules are untouched");
-    assert.deepEqual(now.permission.path, { [GRANTS_RULE]: "ask" });
+    assert.deepEqual(now.permission.path, { [GRANTS_RULE]: "ask", [PRESETS_RULE]: "ask" });
     assert.deepEqual(collectFindings(s.opts).map((f) => f.id), ["scope-guard-short-circuit"], "the grants problems are gone; the \"*\": allow fallback remains, and only a person should narrow it");
     assert.deepEqual(plannedFixes(runDoctor(s.opts)), [], "and there is nothing left to fix");
   });
@@ -918,7 +919,7 @@ describe("doctor fixes", () => {
     applyFixes(s.config, group?.fixes ?? []);
     const now = JSON.parse(fs.readFileSync(s.config, "utf8"));
     assert.deepEqual(now.authorizerChain, ["model-judge", "toriel-grants"]);
-    assert.deepEqual(Object.entries(now.permission.path), [["*.env", "deny"], [GRANTS_RULE, "ask"]], "the rule moves last so it wins");
+    assert.deepEqual(Object.entries(now.permission.path), [["*.env", "deny"], [GRANTS_RULE, "ask"], [PRESETS_RULE, "ask"]], "the rule moves last so it wins, and the presets file gets its own");
     assert.deepEqual(collectFindings(s.opts), []);
   });
 

@@ -1224,6 +1224,10 @@ class Controller {
     this.renderChrome();
   }
 
+  presetsChanged(): void {
+    this.completions.presetsChanged();
+  }
+
   /** lineage.json, re-read at most every two seconds (the status line renders often). */
   private lineage(): Lineage {
     if (Date.now() - this.lineageCache.at > 2000) {

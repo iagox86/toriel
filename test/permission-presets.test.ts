@@ -61,6 +61,29 @@ describe("the permission preset file (ticket 357)", () => {
     assert.match(readPresets(file).problem ?? "", /should map preset names to lists of grants/);
   });
 
+  it("rejects an entry with an unknown surface, as the add command's surface list defines them", () => {
+    const file = path.join(tmp(), "p.yaml");
+    fs.writeFileSync(file, "review:\n  - surface: bash\n    pattern: make test\n  - surface: workflow\n    pattern: npm test\n");
+    const r = readPresets(file);
+    assert.deepEqual(r.presets.get("review"), [{ surface: "bash", pattern: "make test" }], "the valid entry is kept");
+    assert.match(r.problem ?? "", /"review" has an entry with an unknown surface "workflow" \(use one of: bash, mcp, tool, skill\)/);
+    // a file-path surface is refused as unknown: presets only hold what /permissions add could grant
+    fs.writeFileSync(file, "review:\n  - surface: path_write\n    pattern: /etc/*\n");
+    assert.match(readPresets(file).problem ?? "", /unknown surface "path_write"/);
+  });
+
+  it("rejects an entry hiding a control character in its surface, pattern or note", () => {
+    const file = path.join(tmp(), "p.yaml");
+    fs.writeFileSync(file, "c0:\n  - surface: bash\n    pattern: \"a\\x01b\"\n");
+    assert.match(readPresets(file).problem ?? "", /"c0" has an entry with a control character in its surface, pattern or note/);
+    fs.writeFileSync(file, "c1:\n  - surface: bash\n    pattern: ok\n    note: \"x\\x85y\"\n");
+    assert.match(readPresets(file).problem ?? "", /"c1" has an entry with a control character in its surface, pattern or note/);
+    fs.writeFileSync(file, "surf:\n  - surface: \"bad\\x7fname\"\n    pattern: ok\n");
+    assert.match(readPresets(file).problem ?? "", /control character/);
+    fs.writeFileSync(file, "fine:\n  - surface: bash\n    pattern: \"a b\"\n    note: ok\n");
+    assert.equal(readPresets(file).problem, undefined, "an entry with none of them reads cleanly");
+  });
+
   it("accepts plain names and refuses ones that would not survive a command line or a YAML key", () => {
     for (const ok of ["github-review", "a", "v1.2_x"]) {
       assert.equal(presetNameProblem(ok), undefined, ok);
@@ -81,6 +104,19 @@ describe("what a save captures (ticket 357)", () => {
     ]);
     assert.deepEqual(keep, [{ surface: "mcp", pattern: "mcp__github__add_issue_comment", note: "post it" }, { surface: "bash", pattern: "npm test" }]);
     assert.deepEqual(skipped.map((g) => g.id), [3]);
+  });
+
+  it("skips a grant a preset file could not hold - unknown surface or a control character - and a read of the written file finds no problem", () => {
+    const { keep, skipped } = presetFromGrants([
+      grant({ id: 1, surface: "workflow", pattern: "npm test" }),
+      grant({ id: 2, surface: "bash", pattern: "ma\tke" }),
+      grant({ id: 3, surface: "bash", pattern: "make" }),
+    ]);
+    assert.deepEqual(skipped.map((g) => g.id), [1, 2], "a save reports what it left out");
+    assert.deepEqual(keep, [{ surface: "bash", pattern: "make" }]);
+    const file = path.join(tmp(), "p.yaml");
+    writePresets(new Map([["r", keep]]), file);
+    assert.equal(readPresets(file).problem, undefined, "the file afterwards parses cleanly");
   });
 
   it("reports what a save adds and removes", () => {
@@ -138,14 +174,31 @@ describe("a session's current preset (ticket 357)", () => {
     assert.equal(s.preset(B)?.name, "review");
   });
 
-  it("is cleared from every session when its preset is deleted", () => {
+  it("clears the current name of the sessions holding it, but keeps the record and its loaded names for the bare-save refusal", () => {
     const s = store(path.join(tmp(), "permissions.json"));
     s.presetLoaded(A, "review");
     s.presetLoaded(B, "review");
     s.presetLoaded(B, "board");
     assert.deepEqual(s.presetGone("review").sort(), [A]);
-    assert.equal(s.preset(A), undefined);
-    assert.deepEqual(s.preset(B), { name: "board", loaded: ["board"] }, "and it no longer counts as loaded elsewhere");
+    assert.deepEqual(s.preset(A), { name: undefined, loaded: ["review"] }, "the session whose current it was has no named current, but the record and its loaded names stay");
+    assert.deepEqual(s.preset(B), { name: "board", loaded: ["review", "board"] }, "the deleted name is not taken out of loaded: the session still holds review's grants, so a bare save must stay refused");
+  });
+
+  it("keeps the loaded list across a restart after its current preset was deleted", () => {
+    const file = path.join(tmp(), "permissions.json");
+    const s = store(file);
+    s.presetLoaded(A, "review");
+    s.presetGone("review");
+    assert.deepEqual(store(file).preset(A), { name: undefined, loaded: ["review"] }, "the current-less record is still there after a daemon restart");
+  });
+
+  it("refuses a bare save's precondition through the kept loaded list after a delete", () => {
+    const s = store(path.join(tmp(), "permissions.json"));
+    s.presetLoaded(A, "review");
+    s.presetLoaded(A, "board");
+    s.presetGone("review");
+    // savePreset refuses a bare save when loaded holds more than one (daemon-permissions.ts); the store's part is keeping the list
+    assert.deepEqual(s.preset(A), { name: "board", loaded: ["review", "board"] });
   });
 });
 

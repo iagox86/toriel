@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseDocument, stringify } from "yaml";
 import { configDir } from "./config-dir.ts";
-import { type Grant, isCappedSurface } from "./permissions.ts";
+import { type Grant, GRANT_SURFACES, isCappedSurface } from "./permissions.ts";
 import { writeFileAtomic } from "./util.ts";
 
 /** One grant of a preset: what a session gets when the preset is loaded. */
@@ -27,6 +27,11 @@ export function presetsFile(env: NodeJS.ProcessEnv = process.env): string {
   return env.TORIEL_PERMISSION_PRESETS || path.join(configDir(env), "permission-presets.yaml");
 }
 
+/** A character the entry cannot hold: C0 controls (0x00-0x1f) and the C1 range including DEL (0x7f-0x9f). */
+function hasControlCharacter(text: string): boolean {
+  return /[\u0000-\u001f\u007f-\u009f]/.test(text);
+}
+
 /** Why `name` cannot name a preset, or undefined when it can. */
 export function presetNameProblem(name: string): string | undefined {
   return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) ? undefined : `"${name}" is not a preset name: use letters, digits, ".", "_" and "-" (up to 64, starting with a letter or digit)`;
@@ -35,6 +40,21 @@ export function presetNameProblem(name: string): string | undefined {
 /** The note `load` puts on the grants it makes when the preset entry has none; `save` does not copy it back. */
 export function loadNote(name: string): string {
   return `preset ${name}`;
+}
+
+/**
+ * Why `e` cannot be a preset file entry (or be saved into one), or undefined when it can: a preset is a stored yes, so a
+ * control character would not survive a grant line, and an entry pi never asks for must not reach one either.
+ */
+export function presetEntryProblem(e: { surface: string; pattern: string; note?: string }): string | undefined {
+  const note = e.note?.trim();
+  if (hasControlCharacter(e.surface) || hasControlCharacter(e.pattern) || (note !== undefined && hasControlCharacter(note))) {
+    return `has an entry with a control character in its surface, pattern or note`;
+  }
+  if (!GRANT_SURFACES.includes(e.surface)) {
+    return `has an entry with an unknown surface "${e.surface}" (use one of: ${GRANT_SURFACES.join(", ")})`;
+  }
+  return undefined;
 }
 
 /** Read the preset file. A missing file is no presets; a broken one says so and keeps what it could read. */
@@ -78,7 +98,15 @@ export function readPresets(file: string = presetsFile()): PresetFile {
         problems.push(`"${name}" has an entry without a surface and a pattern`);
         continue;
       }
-      grants.push({ surface: e.surface.trim(), pattern: e.pattern.trim(), ...(typeof e.note === "string" && e.note ? { note: e.note } : {}) });
+      const surface = e.surface.trim();
+      const pattern = e.pattern.trim();
+      const note = typeof e.note === "string" && e.note ? e.note : undefined;
+      const badEntry = presetEntryProblem({ surface, pattern, note });
+      if (badEntry) {
+        problems.push(`"${name}" ${badEntry}`);
+        continue;
+      }
+      grants.push({ surface, pattern, ...(note ? { note } : {}) });
     }
     presets.set(name, grants);
   }
@@ -99,13 +127,13 @@ export function writePresets(presets: ReadonlyMap<string, readonly PresetGrant[]
   writeFileAtomic(file, `${head}${body}${body ? "\n" : ""}`, 0o600);
 }
 
-/** What a save keeps of a session's grants: surface, pattern and a note of the user's own; file-path grants are skipped (pi allows them only as a prompt answer). */
+/** What a save keeps of a session's grants: surface, pattern and a note of the user's own; file-path grants are skipped (pi allows them only as a prompt answer), as are the ones a preset file could not hold (unknown surface or a control character) - the same test `readPresets` applies, so a save never writes what a load would reject. */
 export function presetFromGrants(grants: readonly Grant[]): { keep: PresetGrant[]; skipped: Grant[] } {
   const keep: PresetGrant[] = [];
   const skipped: Grant[] = [];
   const seen = new Set<string>();
   for (const g of grants) {
-    if (isCappedSurface(g.surface)) {
+    if (isCappedSurface(g.surface) || presetEntryProblem({ surface: g.surface, pattern: g.pattern, note: g.note })) {
       skipped.push(g);
       continue;
     }

@@ -92,4 +92,9 @@ export class CompletionSources {
   mcpServers(): Promise<McpServer[]> {
     return this.lookup("mcp", SHORT_MS, () => "", async (m) => parseMcpStatus(((await this.h.request({ type: "mcp_status", session: m.id })) as { text: string }).text), []);
   }
+
+  /** The presets changed (a save, load or delete of one replied): drop the cache so the next completion refetches the list and the current marker. */
+  presetsChanged(): void {
+    this.cache.delete("presets");
+  }
 }

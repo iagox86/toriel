@@ -37,7 +37,7 @@ Related: #88 (auto-deny after a timeout; not built) and #94 (agent tool `toriel_
   tool pi's MCP registers (`mcp__<server>__<tool>`, every exposure toriel uses) the suggested
   grant is `{surface: "mcp", pattern: <the full tool name>}` (`suggestValueSessionPattern` in
   `handlers/gates/tool.ts`), and the link hands the daemon only that pattern. Config rules are
-  matched against several spellings (`github_<tool>`, `github:<tool>`, `github`, `<tool>`, the full
+  matched against several spellings (`github_<tool>`, `github:<tool>`, `github`, `<tool>`, `mcp_call`, the full
   name), a grant only against the full name: `mcp__github__*` covers every github tool, `github:*`
   covers none. `/permissions add mcp` says so for a pattern without the `mcp__` prefix.
 - Not built: a `/permissions` row-action picker.
@@ -325,7 +325,9 @@ Declared once in `src/commands.ts` with help and completion like the other famil
   the first save), with a did-you-mean for a name one edit away.
 - Security: every action is a user action on the controller-only grant-change path;
   the file is in `protectedPaths()` (no grant, auto answer or allow row covers a write
-  to it) and the doctor's `presets-path-rule` asks for a `path` rule once it exists. A
+  to it) and the doctor's `presets-path-rule` asks for a `path` rule whether the
+  presets file exists yet or not, since an agent able to write under the config
+  directory can plant one and the first load goes live at once. A
   tampered preset grants nothing until loaded, and `load` lists what it granted and
   warns about grants the pi policy denies (they never reach a prompt). MCP grants
   must name the tool as pi does, `mcp__<server>__<tool>` (ticket 356).
