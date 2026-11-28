@@ -113,14 +113,14 @@ Type `/` for commands; tab completes them and their arguments, `/help` lists the
 
 - Switcher: `/new [-n name] [-m model] [-C dir] [-a agent] [prompt...]` (trailing text is sent as the new session's first message; put `--` before it when it contains a word starting with `-`), `/init`, `/agents`, `/permissions` (every session's permission grants), `/doctor`, `/cd <dir>` (where `/new`, `/init` and a typed first message start, for this window), `/detach`, `/stop`, `/delete [-y]`, `/rename`, `/group`, `/ungroup`, `/park [-u]` (mark parked - oldest colour until you use it again, stops it when idle, files a top-level session at the bottom of the Archive group, created if missing; -u only unparks),
   `/filter [-r]`, `/external [show|hide]` (sessions toriel never ran - plain pi, other instances - are hidden unless grouped; this shows them), `/comment [-c] [text]`, `/summarize`, `/restore`, `/adopt <file>`, `/feedback`, `/mouse [on|off|toggle]`, `/schedules` (every session's timed prompts), `/cancel /pause /resume <id|name>` and `/fire <schedule>` (manage a timed prompt), `/kill-daemon`, `/help`, `/exit`
-- In a session: `/help`, `/name` (show or rename; same as `/rename`), `/in`, `/at`, `/every`, `/loop`, `/cron` (timed prompts), `/watch <path> <prompt>` (a prompt when a file or directory changes; `/schedules` lists them, `/cancel /pause /resume <id|name>` and `/fire <schedule>` manage one), `/permissions` (list, add and revoke "allow for 1 hour" grants; `save` and `load` keep them as named presets in `~/.config/toriel/permission-presets.yaml`: load one, approve what the agent asks for that it lacks, then a bare `/permissions save` adds those approvals to it), `/doctor`, `/btw`, `/performance`, `/info` (a copy/pasteable card of the session: file, ids, model, context, settings, MCP names), `/comment`, `/goal` (this session's goal), `/publish [off]` (show the session in chat; only a flag, the chat bridge is a later piece), `/model`, `/think`, `/compact`, `/clear`, `/fork [-n name] [--keep-permissions]` (works while the session is running; the copy gets everything up to its last finished step), `/cd <dir>` (move this session to another directory), `/park` (park it: oldest colour until you use it again, stopped if idle, filed under Archive if top-level, then back to the list), `/rename`, `/reload`,  `/mcp` (`list`, `status`, `explore`, `add`, `remove`, `reconnect`, `login`, `logout`), `/init`, `/why`, `/abort`, `/background`, `/deny-after` (deny a permission prompt nobody answers in time; off by default), `/auto` (auto mode, shift+tab),
+- In a session: `/help`, `/name` (show or rename; same as `/rename`), `/in`, `/at`, `/every`, `/loop`, `/cron` (timed prompts), `/watch <path> <prompt>` (a prompt when a file or directory changes; `/schedules` lists them, `/cancel /pause /resume <id|name>` and `/fire <schedule>` manage one), `/permissions` (list, add and revoke "allow for 1 hour" grants; `save` and `load` keep them as named presets in `~/.config/toriel/permission-presets.yaml`: load one, approve what the agent asks for that it lacks, then a bare `/permissions save` adds those approvals to it), `/doctor`, `/btw`, `/performance`, `/info` (a copy/pasteable card of the session: file, ids, model, context, settings, MCP names), `/comment`, `/goal` (this session's goal), `/tasks` (the agent's task list for this session), `/publish` and `/unpublish` (show the session in a chat channel, or close it; see "Chat" below), `/model`, `/think`, `/provider [list|add|remove]` (the model providers in pi's `models.json`: add an OpenAI-compatible endpoint, its key asked for and its models fetched), `/login <provider>` (set a provider's API key in a masked prompt; never shown or logged), `/compact`, `/clear`, `/fork [-n name] [--keep-permissions]` (works while the session is running; the copy gets everything up to its last finished step), `/cd <dir>` (move this session to another directory), `/park` (park it: oldest colour until you use it again, stopped if idle, filed under Archive if top-level, then back to the list), `/rename`, `/reload`,  `/mcp` (`list`, `status`, `explore`, `add`, `remove`, `reconnect`, `login`, `logout`), `/init`, `/why`, `/abort`, `/background`, `/deny-after` (deny a permission prompt nobody answers in time; off by default), `/auto` (auto mode, shift+tab),
   `/feedback`, `/parent` (jump to the agent that started this subagent), `/detach` (cut that link), `/continue [text]` (carry on after an accidental esc), `/mouse [on|off|toggle]`, `/quit` (back to the switcher), `/exit`
 
 `/comment <text>` keeps a longer note to yourself about a session (why it exists, where it stands). It is not drawn in the list, but `/filter` and `ctrl-f` search it. With no text the switcher puts the current comment in the box to edit; `-c` removes it.
 
 `/mcp explore <server>` asks the session's agent to introspect one MCP server and write a skill for it. Bare `/mcp explore` does the same for every configured, connected server whose skill has gone stale, all at once: its server's tools changed after the explore that wrote the skill, or the last explore was 30 or more days ago. Servers that are not connected are skipped with a `/mcp reconnect` hint, and servers switched off in mcp.yaml (`enabled: false`) are left alone either way, as the doctor's `mcp-skill-stale` check also does when it reports stale skills from a terminal.
 
-`/goal <text>` sets what a session is working towards, in one short line: the switcher row flags it (` goal: <text>`, cut to fit, dimmed once it is done). `/goal done` marks it done as the user - the note saying so appears in the transcript view of your toriel controller, and the agent picks up the updated goal state at its next session start -, `/goal clear` forgets it, and plain `/goal` shows it. `/goal done`, `/goal clear` and `/goal get` act as that action only as the one whole word; anything else ("done with refactor") sets that as the goal text. Goals survive restarts, a `/fork` copy carries the goal it was made from, and deleting the session deletes its goal. Every change leaves a dim line in the session's transcript where it happened (`goal set: ...`, `goal done: ...`, `goal cleared: ...`), live and when the session is replayed later. A done goal is cleared when you next open the session from the switcher: opening it is the acknowledgment.
+`/goal <text>` sets what a session is working towards, in one short line: the switcher row flags it (` goal: <text>`, cut to fit, dimmed once it is done). `/goal done` marks it done as the user - the note saying so appears in the transcript view of your toriel controller, and the agent picks up the updated goal state at its next session start -, `/goal clear` forgets it, and plain `/goal` shows it. `/goal done`, `/goal clear` and `/goal get` act as that action only as the one whole word; anything else ("done with refactor") sets that as the goal text. Goals survive restarts, a `/fork` copy carries the goal it was made from, and deleting the session deletes its goal. Every change leaves a dim line in the session's transcript where it happened (`goal set: ...`, `goal done: ...`, `goal cleared: ...`), live and when the session is replayed later. A done goal is cleared when you next open the session from the switcher: opening it is the acknowledgment. The agent sees the goal too: it gets a `toriel_goal` tool to mark the goal done once it is achieved (the line then says it was the agent), and while it works it is reminded of an open goal every few tool calls and once more before a run ends with the goal still open.
 
 `/btw <question>` asks a copy of the session (it has read the whole conversation, but has no tools) a side question in the background while you keep working. The answer opens in a panel: `c` copies it, `s` saves it to `~/.local/share/toriel/btw/`, any other key closes. The session never sees the question or the answer.
 
@@ -143,6 +143,37 @@ in pi, add `/path/to/toriel/pi/extensions/toriel-presence.ts` to the `extensions
 list in pi's own `settings.json` (toriel does not load it itself: it is only for
 pi processes toriel did not start); continuing one in toriel forks it.
 
+### MCP servers
+
+toriel owns the MCP config: every server is in `~/.config/toriel/mcp.yaml` (pi's own
+`mcp.json` is not used), and `/mcp add`, `/mcp remove` and `/mcp list` edit and show it. A
+server's tools are deferred by default: the agent finds them with `tool_search` when it needs
+them and calls them directly, so the system prompt stays the same size whatever you connect.
+`exposure: direct` declares a server's tools up front (agent profiles' servers always are),
+and pi's codemode tool is off unless the `codemode` setting turns it on. `/mcp explore`
+writes a skill per server (above) and the doctor says when one has gone stale. Details:
+"MCP servers" in [docs/reference.md](docs/reference.md).
+
+### Background commands
+
+An agent can start a long shell command with `run_in_background` and carry on; it is told
+when the command exits. `toriel_job` lists, reads, stops and waits for those jobs, and a wait
+is one call that blocks until the job ends, so an agent never pays to poll. A foreground
+command that only sleeps (`sleep 90`) is refused with a pointer to `wait`. `ctrl-b` moves the
+command the agent is waiting on to the background. Limits and details: "Background commands"
+in [docs/reference.md](docs/reference.md).
+
+### Chat
+
+With the optional Chatto bridge set up (the `chatto:` setting; `toriel doctor` checks it and
+asks the chat server), `/publish` gives a session a channel of its own: its replies follow
+there, its permission prompts and questions can be answered there, and what you write there
+is a prompt to it (a sleeping session is woken). Writing in the inbox channel, or in a new
+channel in the bridge's room group, starts a session. `!help` in chat lists what chat can do
+(`!list`, `!status`, `!model`, `!!command` runs a shell command like `!command` in a session, ...).
+`/unpublish` closes the channel again, and nothing is published unless you ask. Setup and
+behaviour: "Chat bridge" in [docs/reference.md](docs/reference.md).
+
 ## Settings
 
 `~/.config/toriel/settings.yaml` (all keys optional). The first time the daemon starts it writes
@@ -158,13 +189,13 @@ version is still read; `toriel doctor --fix` converts it. Full list and semantic
 
 ### Sandboxing agent commands (optional)
 
-`"sandbox": "bwrap"` runs every bash command of a directory-scoped session (any agent-profile
+`sandbox: bwrap` runs every bash command of a directory-scoped session (any agent-profile
 session) in a [bubblewrap](https://github.com/containers/bubblewrap) sandbox: the filesystem is
 read-only except the session's working directory, a few cache directories and the shared
 directory `~/.local/share/toriel/shared`, so a program an agent runs cannot write elsewhere
 even where the permission system would have let the write through. It needs `bwrap` installed
-and working (`toriel doctor` runs it once to check). It is on by default now (set
-`"sandbox": "off"` to turn it off) and applies to
+and working (`toriel doctor` runs it once to check). It is on by default (set
+`sandbox: off` to turn it off) and applies to
 sessions started after you set it. Details and limits: "Command sandbox" in
 [docs/reference.md](docs/reference.md).
 
@@ -195,8 +226,8 @@ Layout:
 - `toriel.ts` - entry point (runs the startup checks, then loads everything else); `bin/toriel` - the launcher
 - `src/` - daemon and controller source (see "Code layout" in docs/reference.md)
 - `test/` - tests and the fake-pi fixture
-- `pi/` - what toriel loads into the pi sessions it starts (extensions: session bridge, messaging tool, usage, cache warning; the messaging skill) plus the theme and the opt-in presence extension
+- `pi/` - what toriel loads into the pi sessions it starts (extensions: the session bridge, the messaging, subagent, schedule, goal, task-list, plan-mode, background-job and usage tools, MCP and cache-warning helpers, file tools, permission grants; the messaging skill) plus the theme and the opt-in presence extension; "Code layout" in docs/reference.md lists each file
 - `docs/` - `reference.md` (keys, semantics, env), `design.md` (architecture, findings, backlog),
-  `updates.md` (updating pi and its packages),
+  `updates.md` (updating pi and its packages), `permissions.md` (grants and presets),
   `requirements.md`, `permission-dialogs.md`
 - `AGENTS.md` - instructions for coding agents working in this repo
