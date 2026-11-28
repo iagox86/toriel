@@ -49,11 +49,28 @@ export interface NewGrant {
   note?: string;
 }
 
+/**
+ * The preset a session is working with (ticket 357): the name it last loaded or saved, the default for a bare
+ * `/permissions save`, and the distinct presets that went into its grants since then. It grants nothing. `name` is
+ * absent when its current preset was deleted and nothing else is left named; the session may still hold that preset's
+ * grants, and `loaded` keeps saying so.
+ */
+export interface SessionPreset {
+  name?: string;
+  /** Presets whose grants the session holds since its last save (the saved one counts); more than one refuses a bare save. */
+  loaded: string[];
+}
+
 interface StoreFile {
   version: 1;
   nextId: number;
   grants: Grant[];
+  /** Each session's current preset, by session UUID (ticket 357). */
+  presets?: Record<string, SessionPreset>;
 }
+
+/** The grant surfaces pi's permission system asks about, the set /permissions add offers and a preset file entry must use (ticket 357). */
+export const GRANT_SURFACES: readonly string[] = ["bash", "mcp", "tool", "skill"];
 
 /**
  * Surfaces pi's authorizer chain cannot grant: it downgrades a link's `allow` on the
@@ -68,6 +85,21 @@ export function cappedReason(surface: string): string | undefined {
   return isCappedSurface(surface)
     ? `pi does not let a grant cover "${surface}" (file-path) requests, so one is only made by answering a file-path prompt with a toriel "allow ..." row (tab on it edits the pattern); /permissions add cannot`
     : undefined;
+}
+
+/**
+ * Why a hand-written `mcp` grant would never match, or undefined when it can (ticket 356). pi asks about an MCP tool as the
+ * single pattern `mcp__<server>__<tool>` (its full tool name, `-` in the server name turned into `_`), and the grants link is
+ * handed only that pattern; pi's config rules also match spellings such as `github:*` or `github_get_*`, but a grant does not.
+ */
+export function mcpPatternHint(surface: string, pattern: string): string | undefined {
+  const p = pattern.trim();
+  if (surface.trim() !== "mcp" || p === "*" || p.startsWith("mcp__") || p.startsWith("mcp_*") || p.startsWith("mcp*")) {
+    return undefined;
+  }
+  const colon = /^([A-Za-z0-9_-]+):(.*)$/.exec(p);
+  const guess = colon ? `mcp__${(colon[1] as string).replace(/-/g, "_")}__${colon[2] || "*"}` : undefined;
+  return `pi asks about MCP tools by their full name, mcp__<server>__<tool>, so "${p}" will never match one${guess ? ` - did you mean "${guess}"?` : ""}`;
 }
 
 /** The grant pi would record for an ask, as the link reported it, waiting for the dialog that follows. */
@@ -121,6 +153,7 @@ export class GrantStore {
   private readonly grants = new Map<number, Grant>();
   /** Ids read from the file and not yet restored. */
   private readonly dormant = new Set<number>();
+  private readonly presets = new Map<string, SessionPreset>();
   private nextId = 1;
 
   constructor(file: string, now: () => number = Date.now, limits: GrantLimits = DEFAULT_GRANT_LIMITS) {
@@ -142,7 +175,54 @@ export class GrantStore {
       this.dormant.add(g.id);
       this.nextId = Math.max(this.nextId, g.id + 1);
     }
+    for (const [session, p] of Object.entries(data.presets && typeof data.presets === "object" ? data.presets : {})) {
+      if (p && (p.name === undefined || typeof p.name === "string") && Array.isArray(p.loaded)) {
+        this.presets.set(session, { name: p.name, loaded: p.loaded.filter((x): x is string => typeof x === "string") });
+      }
+    }
     this.save();
+  }
+
+  /** The preset a session is working with, if any (ticket 357). */
+  preset(session: string): SessionPreset | undefined {
+    const p = this.presets.get(session);
+    return p ? { name: p.name, loaded: [...p.loaded] } : undefined;
+  }
+
+  /** The session loaded `name`: it becomes current, and joins the presets loaded since the last save. */
+  presetLoaded(session: string, name: string): void {
+    const loaded = this.presets.get(session)?.loaded ?? [];
+    this.presets.set(session, { name, loaded: loaded.includes(name) ? loaded : [...loaded, name] });
+    this.save();
+  }
+
+  /** The session saved its grants as `name`: that is now current and all its grants are that preset's. */
+  presetSaved(session: string, name: string): void {
+    this.presets.set(session, { name, loaded: [name] });
+    this.save();
+  }
+
+  /**
+   * A preset was deleted: no session has it as current any more; the record keeps its `loaded` list (the session may still
+   * hold that preset's grants, and a bare save would silently merge them into whatever the session next loads). Returns the
+   * sessions whose current it was.
+   */
+  presetGone(name: string): string[] {
+    const had: string[] = [];
+    for (const [session, p] of this.presets) {
+      if (p.name !== name) {
+        continue;
+      }
+      had.push(session);
+      p.name = undefined;
+      if (p.loaded.length === 0) {
+        this.presets.delete(session);
+      }
+    }
+    if (had.length > 0) {
+      this.save();
+    }
+    return had;
   }
 
   /** Live grants (expired ones are not listed), oldest first. */
@@ -236,7 +316,12 @@ export class GrantStore {
       this.grants.set(copy.id, copy);
       copies.push(copy);
     }
-    if (copies.length > 0) {
+    // the copy works on the same preset, so a save from it updates that preset (ticket 357)
+    const preset = this.presets.get(from);
+    if (preset) {
+      this.presets.set(to, { name: preset.name, loaded: [...preset.loaded] });
+    }
+    if (copies.length > 0 || preset) {
       this.save();
     }
     return copies;
@@ -260,7 +345,7 @@ export class GrantStore {
       this.grants.delete(g.id);
       this.dormant.delete(g.id);
     }
-    if (gone.length > 0) {
+    if (this.presets.delete(session) || gone.length > 0) {
       this.save();
     }
     return gone;
@@ -319,7 +404,7 @@ export class GrantStore {
   }
 
   private save(): void {
-    const data: StoreFile = { version: 1, nextId: this.nextId, grants: [...this.grants.values()].sort((a, b) => a.id - b.id) };
+    const data: StoreFile = { version: 1, nextId: this.nextId, grants: [...this.grants.values()].sort((a, b) => a.id - b.id), ...(this.presets.size > 0 ? { presets: Object.fromEntries(this.presets) } : {}) };
     writeJsonAtomic(this.file, data, 0o600);
   }
 }

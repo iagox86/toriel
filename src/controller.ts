@@ -274,6 +274,7 @@ class Controller {
           thinkingLevels: () => this.completions.thinkingLevels(),
           groups: () => this.switching.groups.groups,
           mcpServers: () => this.completions.mcpServers(),
+          presets: () => this.completions.presets(),
           agents: () => loadAgents(process.cwd()).agents,
         },
       })),
@@ -1221,6 +1222,10 @@ class Controller {
   forgetLineage(): void {
     this.lineageCache = { at: 0, data: {} };
     this.renderChrome();
+  }
+
+  presetsChanged(): void {
+    this.completions.presetsChanged();
   }
 
   /** lineage.json, re-read at most every two seconds (the status line renders often). */

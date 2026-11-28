@@ -189,8 +189,8 @@ function sessionSegments(inp: StatusInputs): Segment[] {
   if (meta?.schedules && meta.nextFire !== undefined) {
     out.push({ text: accent(`sched ${meta.schedules}, next ${fmtNext(meta.nextFire, new Date())}`), drop: 2 });
   }
-  if (meta?.grants) {
-    out.push({ text: accent(`permissions ${meta.grants}${meta.nextGrantExpiry === undefined ? "" : `, next ends ${fmtNext(meta.nextGrantExpiry, new Date())}`}`), drop: 2 });
+  if (meta?.grants || meta?.grantPreset) {
+    out.push({ text: accent(`permissions ${meta.grants ?? 0}${meta.grantPreset ? ` (${meta.grantPreset})` : ""}${meta.nextGrantExpiry === undefined ? "" : `, next ends ${fmtNext(meta.nextGrantExpiry, new Date())}`}`), drop: 2 });
   }
   if (meta?.grantsSaved) {
     out.push({ text: attention(`${meta.grantsSaved} saved permission${meta.grantsSaved === 1 ? "" : "s"} off (/permissions restore)`), drop: 1 });

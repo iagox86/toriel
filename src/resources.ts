@@ -7,6 +7,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "
 import { join } from "node:path";
 import type { PackageState } from "./bundled-packages.ts";
 import { PERMISSIONS_FILE } from "./config.ts";
+import { presetsFile } from "./permission-presets.ts";
 import { errText } from "./util.ts";
 
 export const PI_RESOURCES_DIR = join(import.meta.dirname, "..", "pi");
@@ -260,12 +261,32 @@ function pathRules(config: unknown, section = "path"): Array<[string, string]> {
   });
 }
 
+/** Whether `value` matches the package's rule pattern as a glob (last match wins, `*` crosses anything, `?` one character). */
+function globMatches(pattern: string, value: string): boolean {
+  const re = new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
+  return re.test(value);
+}
+
 /** What the package's `path` rules (last match wins, `*` crosses directories) say about `file`; undefined when none matches. */
 export function pathAction(config: unknown, file: string, section = "path"): string | undefined {
   let action: string | undefined;
   for (const [pattern, a] of pathRules(config, section)) {
-    const re = new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`);
-    if (re.test(file)) {
+    if (globMatches(pattern, file)) {
+      action = a;
+    }
+  }
+  return action;
+}
+
+/**
+ * pathAction over several spellings of one ask: an `mcp` rule is matched by pi against all of them, and the last rule
+ * matching any of the spellings wins across the set (pi's evaluateAnyValue); a later catch-all such as `*: ask` therefore
+ * also wins over an earlier deny.
+ */
+export function pathActionAny(config: unknown, values: readonly string[], section = "path"): string | undefined {
+  let action: string | undefined;
+  for (const [pattern, a] of pathRules(config, section)) {
+    if (values.some((v) => globMatches(pattern, v))) {
       action = a;
     }
   }
@@ -288,7 +309,7 @@ export function shownPath(file: string): string {
  * and a `path` rule makes writes to the grants file ask, since the file is a stored "yes". Each
  * finding carries a fix `toriel doctor --fix` can apply when the config has the usual shape.
  */
-function grantsFindings(agentDir: string, grantsFile: string): Finding[] {
+function grantsFindings(agentDir: string, grantsFile: string, presets: string): Finding[] {
   const file = join(agentDir, "extensions", PERMISSION_PACKAGE, "config.json");
   let json: unknown;
   try {
@@ -314,24 +335,39 @@ function grantsFindings(agentDir: string, grantsFile: string): Finding[] {
       ),
     });
   }
-  const action = pathAction(json, grantsFile);
+  // the presets file is audited even before it exists: an agent that can write under the config directory can plant one, and the planted preset goes live at the first /permissions load
+  const presetsRule = pathRuleFinding(json, file, presets, "presets-path-rule", "the permission presets file");
+  for (const rule of [pathRuleFinding(json, file, grantsFile, "grants-path-rule", "the permission grants file"), presetsRule]) {
+    if (rule) {
+      findings.push(rule);
+    }
+  }
+  return findings;
+}
+
+/**
+ * A file that is a stored "yes" (the grants file, the permission presets) needs a `path` rule that makes writes to it ask, and no
+ * `external_directory_write` allow that lets a command write it unasked (ticket 218). The finding, with its fix, or undefined.
+ */
+function pathRuleFinding(json: Record<string, unknown>, file: string, target: string, id: string, what: string): Finding | undefined {
+  const action = pathAction(json, target);
   const pathOpen = action !== "ask" && action !== "deny";
   // ticket 218: a bash command that writes the file is an external_directory_write ask, not a path ask, so a rule that allows the file
   // there lets a command through unasked even with the path rule in place
-  const outside = ["external_directory_write", "external_directory"].filter((section) => pathAction(json, grantsFile, section) === "allow");
+  const outside = ["external_directory_write", "external_directory"].filter((section) => pathAction(json, target, section) === "allow");
   if (pathOpen || outside.length > 0) {
-    const shown = shownPath(grantsFile);
+    const shown = shownPath(target);
     const permission = json.permission;
     const sectionOk = (name: string): boolean => !isObject(permission) || permission[name] === undefined || isObject(permission[name]);
     const fixable = (permission === undefined || isObject(permission)) && sectionOk("path") && sectionOk("external_directory_write");
-    const what = [
+    const fixText = [
       ...(pathOpen ? [`add "${shown}": "ask" to the "permission" > "path" rules`] : []),
       ...(outside.length > 0 ? [`make ${outside.map((o) => `"${o}"`).join(" and ")} stop allowing it (a command that writes it is asked about there, not under "path"): add "${shown}": "ask" to "external_directory_write"`] : []),
     ].join(", and ");
-    findings.push({
-      id: "grants-path-rule",
+    return {
+      id,
       level: "hardening",
-      message: `nothing stops an agent editing the permission grants file${pathOpen ? "" : " from a bash command"}: ${what} in ${file} (last matching rule wins: put it after any catch-all allow entry)`,
+      message: `nothing stops an agent editing ${what}${pathOpen ? "" : " from a bash command"}: ${fixText} in ${file} (last matching rule wins: put it after any catch-all allow entry)`,
       ...resolution(
         fixable
           ? {
@@ -341,7 +377,7 @@ function grantsFindings(agentDir: string, grantsFile: string): Finding[] {
                 const perm = isObject(c.permission) ? c.permission : {};
                 const withRule = (name: string): Record<string, unknown> => {
                   const section = isObject(perm[name]) ? (perm[name] as Record<string, unknown>) : {};
-                  const others = Object.entries(section).filter(([key]) => key !== shown && key !== grantsFile);
+                  const others = Object.entries(section).filter(([key]) => key !== shown && key !== target);
                   return { ...Object.fromEntries(others), [shown]: "ask" };
                 };
                 return { ...c, permission: { ...perm, ...(pathOpen ? { path: withRule("path") } : {}), ...(outside.length > 0 ? { external_directory_write: withRule("external_directory_write") } : {}) } };
@@ -350,13 +386,13 @@ function grantsFindings(agentDir: string, grantsFile: string): Finding[] {
           : undefined,
         '"permission" or its "path" or "external_directory_write" rules in that file are not objects, so an automatic edit could clobber what they hold; fix it by hand',
       ),
-    });
+    };
   }
-  return findings;
+  return undefined;
 }
 
 /** The permission package's config parsed, or undefined when it is missing or broken (permissionSystemProblem reports that). */
-function permissionConfig(agentDir: string): unknown {
+export function permissionConfig(agentDir: string): unknown {
   try {
     return JSON.parse(readFileSync(join(agentDir, "extensions", PERMISSION_PACKAGE, "config.json"), "utf8"));
   } catch {
@@ -427,6 +463,10 @@ export interface AuditOptions {
   permissionPackage?: PackageState;
   /** Where toriel keeps permission grants (default PERMISSIONS_FILE). */
   grantsFile?: string;
+  /** Where toriel keeps permission presets (default `presetsFile()` of `env`; ticket 357). */
+  presetsFile?: string;
+  /** The environment the presets file is derived from when `presetsFile` is not given (default process.env) - passed through, so a doctor over a test env audits that env's file. */
+  env?: NodeJS.ProcessEnv;
   /** Config allows the scope-guard check treats as deliberate and does not flag (the toriel settings' `scopeGuardAcceptedAllows`). */
   scopeGuardAcceptedAllows?: Array<{ surface: string; pattern: string }>;
 }
@@ -451,7 +491,7 @@ export function auditFindings(agentDir: string, root = PI_RESOURCES_DIR, opts: A
     if (permission) {
       out.push({ id: "permission-package", level: "recommended", message: permission, manual: "installing pi-permission-system (a package install) or repairing its config.json is yours to do; doctor does not run installs" });
     } else {
-      out.push(...grantsFindings(agentDir, opts.grantsFile ?? PERMISSIONS_FILE));
+      out.push(...grantsFindings(agentDir, opts.grantsFile ?? PERMISSIONS_FILE, opts.presetsFile ?? presetsFile(opts.env ?? process.env)));
       out.push(...scopeGuardFindings(permissionConfig(agentDir), opts.scopeGuardAcceptedAllows));
     }
   }

@@ -45,7 +45,7 @@ import {
 import { handleMessage } from "./daemon-handlers-messages.ts";
 import { handleFeedbackSnapshot } from "./daemon-feedback.ts";
 import { handleAgentSpawn, handleAgentsOp } from "./daemon-subagents.ts";
-import { handlePermissionAdd, handlePermissionCheck, handlePermissionList, handlePermissionRestore, handlePermissionRevoke } from "./daemon-permissions.ts";
+import { handlePermissionAdd, handlePermissionCheck, handlePermissionList, handlePermissionPreset, handlePermissionRestore, handlePermissionRevoke } from "./daemon-permissions.ts";
 import { handleResolve } from "./daemon-resolve.ts";
 import { handleScheduleAdd, handleScheduleList, handleScheduleOp, handleWatchAdd } from "./daemon-schedule.ts";
 import { BRIDGE_NOTICE_PREFIX, type ClientCommand } from "./shared.ts";
@@ -148,6 +148,8 @@ export async function dispatch(ctx: DaemonContext, cmd: ClientCommand, socket: n
       return handlePermissionRevoke(ctx, cmd, res);
     case "permission_restore":
       return handlePermissionRestore(ctx, cmd, res);
+    case "permission_preset":
+      return handlePermissionPreset(ctx, cmd, res);
     case "resolve":
       return handleResolve(ctx, cmd, res);
     case "mcp_status":

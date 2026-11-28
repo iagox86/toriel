@@ -1722,3 +1722,19 @@ Parked:
 
 One goal text per session UUID (goals.json, `GOALS_FILE`): set, marked done or cleared with `/goal` and the daemon's `goal` command, flagged on the switcher row (` goal: <text>`, dimmed once done, a done row's green check), copied by /fork, deleted with the session. The user-done note reaches only the controllers' transcript views, not the pi child's context.
 - Parked: delivering that note into the pi child's context (plausibly via a session bridge message), so a running agent hears it directly instead of picking the goal state up at its next session start.
+
+## Permission presets: what the review rounds changed and left behind (tickets 356/357; built 2026-11-28)
+
+Three review rounds on top of the built feature: the doctor's `presets-path-rule` is unconditional (an agent that can write under the config directory can plant `permission-presets.yaml`, and a planted preset goes live at the first `load`, so being silent must not depend on the file existing); the doctor audit resolves the presets file from the env it is given, so tests and `--fix` runs never look at the developer's real config; save and read share one entry-validity predicate (`presetEntryProblem`: only the four grant surfaces, no C0/C1 control characters in surface, pattern or note) so a save can no longer write an entry that makes the file refuse everything until it is hand-edited; deleting a preset keeps each session's `loaded` history (the record's current name is cleared, so a bare save is still refused and says so, and a delete-then-reload can no longer silently merge the deleted preset's grants into another); the load notice warns about a bare `*` pattern coming from the file; the MCP deny warning checks every spelling pi matches (`mcpAskSpellings` + `pathActionAny`, including `mcp_call`); the presets completion cache is dropped after every save, load and delete.
+
+Parked:
+- `protectedPaths()` matches only literal paths: a relative `TORIEL_PERMISSION_PRESETS` or a symlinked `~/.config/toriel` (stow) is caught only tail-wise. The same gap already exists for the grants file and mcp.yaml; fix all of them in one change.
+- The deny warning cannot catch a deny rule written against a dashed server name (`danger-srv:...`): only the sanitized spelling is derivable from a grant, and guessing dashed forms would warn falsely.
+- `load` treats a dialog grant as already granted whatever its expiry (a 5-minute dialog grant stays 5 minutes after a `load` without `--for`), and a timed grant is stored in a preset without its expiry, so loading it back makes it permanent - documented, but a save notice could say it.
+- Hand edits (comments, formatting) in `permission-presets.yaml` are lost on save (`writePresets` rewrites the file); either preserve them through the YAML Document, like the mcp-exposure fix does, or say so in the save notice.
+- A grant the user saved with the note "preset NAME" is treated as made-by-load and dropped by the next save; provenance should be a field, not note text.
+- A grant whose note carries a control character is skipped whole, where dropping just the note would do; only matters if notes hold newlines.
+- Test gaps: no YAML round-trips for `*`-leading, `#`, quoted or multi-line patterns; no daemon tests for `load` hitting the per-session cap or skipping a file-path grant; fork/subagent preset inheritance is only unit-tested at `copySession`.
+- Wording nits: the save skip reason reuses the reader's "has an entry with" phrasing (daemon-permissions.ts); the delete notice says sessions "now have none" though they keep their loaded history; the switcher help describes save/load, which refuse there.
+- test/permission-daemon.test.ts starts one more session than one delete test uses (slows it only).
+- The doctor's `audit` test helper still sets `process.env.HOME`, because `~`-expansion in `shownPath` reads the process home (pre-existing).

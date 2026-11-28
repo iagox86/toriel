@@ -10,7 +10,7 @@ import { type ClientCommand, LineSplitter } from "./shared.ts";
 import { errText } from "./util.ts";
 
 /** Commands that change permission grants: only a connection that has already announced itself as a controller may send them. */
-const GRANT_CHANGES: ReadonlySet<string> = new Set(["permission_add", "permission_revoke", "permission_restore"]);
+const GRANT_CHANGES: ReadonlySet<string> = new Set(["permission_add", "permission_revoke", "permission_restore", "permission_preset"]);
 
 /** A new controller's initial sync: its own session view, then the transcript of every live child. */
 function syncController(ctx: DaemonContext, socket: net.Socket): void {

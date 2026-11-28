@@ -33,8 +33,14 @@ Related: #88 (auto-deny after a timeout; not built) and #94 (agent tool `toriel_
 - Verified end to end against the real package (real daemon, real pi child, real model):
   the first `sudo -V` ask produced a dialog carrying `toriel.grants`, `permission_add` stored
   a one-hour grant, and the same ask in the next turn ran with no dialog.
-- Not built: hand-written wide patterns (`git *`), mcp/non-bash dialog verification (the
-  payload shape is read from source, not observed), a `/permissions` row-action picker.
+- MCP asks (ticket 356, read from the 42.0.0 source, not yet observed in a live session): for a
+  tool pi's MCP registers (`mcp__<server>__<tool>`, every exposure toriel uses) the suggested
+  grant is `{surface: "mcp", pattern: <the full tool name>}` (`suggestValueSessionPattern` in
+  `handlers/gates/tool.ts`), and the link hands the daemon only that pattern. Config rules are
+  matched against several spellings (`github_<tool>`, `github:<tool>`, `github`, `<tool>`, `mcp_call`, the full
+  name), a grant only against the full name: `mcp__github__*` covers every github tool, `github:*`
+  covers none. `/permissions add mcp` says so for a pattern without the `mcp__` prefix.
+- Not built: a `/permissions` row-action picker.
 
 ## What pi gives us, and what it does not
 
@@ -293,6 +299,39 @@ Declared once in `src/commands.ts` with help and completion like the other famil
 - Reuse: `pickSchedule`-style pick list, `fmtDuration`/`parseDurationText` from
   `when.ts`, the info-panel listing.
 
+### Presets (ticket 357, as built)
+
+```
+/permissions save [NAME] [--force]   keep this session's active grants as a preset
+/permissions load [NAME] [--for 1h]  grant a preset to this session (bare: pick list)
+/permissions presets                 list them, the session's current one marked
+/permissions preset delete [NAME]    delete one (bare: pick list)
+```
+
+- Storage: `~/.config/toriel/permission-presets.yaml`, 0600, atomic writes, one
+  `{surface, pattern, note?}` line per grant. Configuration you can edit and sync
+  (fits the ticket 318 split). No shipped presets, no project-local presets.
+- Grow-as-you-go: load a preset, let the agent work, approve what it asks for that the
+  preset lacks (the notice adds `/permissions save adds it to NAME`), then a bare
+  `/permissions save` writes the session's active grants back to the current preset
+  and reports `+N` / `-N`. A revoked grant drops out; a timed one goes in without
+  its expiry; file-path grants are never saved.
+- The current preset is kept per session UUID in `permissions.json` beside the grants
+  (it grants nothing, so it is not dormant), and copied with the grants by
+  `/fork --keep-permissions` and to subagents. A bare save is refused with no current
+  preset and after two different loads since the last save; `--force` is needed only
+  to replace a preset that is not the session's current one.
+- An unknown name on `load` starts a new preset (nothing granted, nothing written until
+  the first save), with a did-you-mean for a name one edit away.
+- Security: every action is a user action on the controller-only grant-change path;
+  the file is in `protectedPaths()` (no grant, auto answer or allow row covers a write
+  to it) and the doctor's `presets-path-rule` asks for a `path` rule whether the
+  presets file exists yet or not, since an agent able to write under the config
+  directory can plant one and the first load goes live at once. A
+  tampered preset grants nothing until loaded, and `load` lists what it granted and
+  warns about grants the pi policy denies (they never reach a prompt). MCP grants
+  must name the tool as pi does, `mcp__<server>__<tool>` (ticket 356).
+
 ## Permission dialog layout (#82, tickets 194, 195)
 
 A recognised permission prompt (a `select` titled "Permission Required" with a plain "Yes" and
@@ -466,7 +505,7 @@ Items not covered are marked.
 
 - `--permit "<surface> <pattern>"` on schedules, for unattended runs (pairs with #88).
 - A `/permissions` picker with row actions.
-- Wider hand-written patterns; per-project scope as an explicit opt-in.
+- Per-project scope as an explicit opt-in.
 - If path-surface grants ever matter, revisit carrying a patched fork (pi's `git:`
   sources can be pinned by commit); not needed for v1.
 
