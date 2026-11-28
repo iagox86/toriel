@@ -52,7 +52,10 @@ describe("daemon: permission grants", () => {
     assert.match(added.echo, /^granted bash "git status" until /);
     assert.equal(added.grant.dormant, false);
     assert.equal(added.grant.session, uuid);
-    await c.request({ type: "permission_add", session, surface: "mcp", pattern: "exa:*", source: "dialog" });
+    const typed = await c.request({ type: "permission_add", session, surface: "mcp", pattern: "exa:*", source: "command", for: "1m" });
+    assert.match(typed.echo, /note: pi asks about MCP tools by their full name.*did you mean "mcp__exa__\*"/, "a typed pattern pi never asks with is flagged (ticket 356)");
+    const fromDialog = await c.request({ type: "permission_add", session, surface: "mcp", pattern: "exa:*", source: "dialog" });
+    assert.doesNotMatch(fromDialog.echo, /note:/, "what pi suggested is never flagged");
     const { grants } = await c.request({ type: "permission_list", session });
     assert.deepEqual(grants.map((g: Msg) => [g.id, g.surface, g.pattern, g.source, g.expiresAt === null]), [[1, "bash", "git status", "command", false], [2, "mcp", "exa:*", "dialog", true]]);
     const meta = await (async () => {

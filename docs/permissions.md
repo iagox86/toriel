@@ -33,8 +33,14 @@ Related: #88 (auto-deny after a timeout; not built) and #94 (agent tool `toriel_
 - Verified end to end against the real package (real daemon, real pi child, real model):
   the first `sudo -V` ask produced a dialog carrying `toriel.grants`, `permission_add` stored
   a one-hour grant, and the same ask in the next turn ran with no dialog.
-- Not built: hand-written wide patterns (`git *`), mcp/non-bash dialog verification (the
-  payload shape is read from source, not observed), a `/permissions` row-action picker.
+- MCP asks (ticket 356, read from the 42.0.0 source, not yet observed in a live session): for a
+  tool pi's MCP registers (`mcp__<server>__<tool>`, every exposure toriel uses) the suggested
+  grant is `{surface: "mcp", pattern: <the full tool name>}` (`suggestValueSessionPattern` in
+  `handlers/gates/tool.ts`), and the link hands the daemon only that pattern. Config rules are
+  matched against several spellings (`github_<tool>`, `github:<tool>`, `github`, `<tool>`, the full
+  name), a grant only against the full name: `mcp__github__*` covers every github tool, `github:*`
+  covers none. `/permissions add mcp` says so for a pattern without the `mcp__` prefix.
+- Not built: a `/permissions` row-action picker.
 
 ## What pi gives us, and what it does not
 

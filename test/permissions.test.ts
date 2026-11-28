@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { answerablePrompt, exemptPaths, protectedPaths, touchesProtected } from "../src/daemon-permissions.ts";
 import { MCP_EXPLORE_RECORDS_FILE, MCP_SUMMARIES_FILE } from "../src/config.ts";
-import { cappedReason, GrantStore, isCappedSurface } from "../src/permissions.ts";
+import { cappedReason, coversPattern, GrantStore, isCappedSurface, mcpPatternHint } from "../src/permissions.ts";
 
 const HOUR = 3_600_000;
 const T0 = Date.UTC(2026, 10, 1, 12, 0, 0);
@@ -517,5 +517,25 @@ describe("touchesProtected: the agent-maintained memory carve-out (ticket 246)",
     const ask = (title: string) => request("path_write", title);
     assert.equal(answerablePrompt(s, A, ask("x"), "/home/me/.pi/agent/pi-hermes-memory/skills/x/SKILL.md", PROTECTED, EXEMPT)?.length, 1, "a hermes skill is covered");
     assert.equal(answerablePrompt(s, A, ask("x"), "/home/me/.pi/agent/settings.json", PROTECTED, EXEMPT), undefined, "pi's own settings.json is not");
+  });
+});
+
+describe("MCP grant patterns (ticket 356)", () => {
+  it("a grant on the full tool name covers pi's MCP ask; the config-rule spellings do not", () => {
+    const asked = "mcp__github__pull_request_review_write";
+    assert.equal(coversPattern("mcp__github__*", asked), true);
+    assert.equal(coversPattern("mcp__github__pull_request_*", asked), true);
+    assert.equal(coversPattern("mcp__github__get_*", asked), false);
+    assert.equal(coversPattern("github:*", asked), false);
+    assert.equal(coversPattern("github_*", asked), false);
+  });
+
+  it("warns about a typed mcp pattern that can never match, and suggests the full-name spelling", () => {
+    assert.match(mcpPatternHint("mcp", "github:*") ?? "", /never match one - did you mean "mcp__github__\*"\?/);
+    assert.match(mcpPatternHint("mcp", "my-docs:search") ?? "", /did you mean "mcp__my_docs__search"/);
+    assert.match(mcpPatternHint("mcp", "github_get_*") ?? "", /never match one$/);
+    assert.equal(mcpPatternHint("mcp", "mcp__github__*"), undefined);
+    assert.equal(mcpPatternHint("mcp", "*"), undefined);
+    assert.equal(mcpPatternHint("bash", "github:*"), undefined);
   });
 });

@@ -16,7 +16,7 @@ const ACTIONS = [
 ];
 const SURFACES = [
   { value: "bash", description: "a shell command, as pi's prompt suggests it" },
-  { value: "mcp", description: "an MCP tool, e.g. exa:*" },
+  { value: "mcp", description: "an MCP tool by its full name, e.g. mcp__github__* (pi asks as mcp__<server>__<tool>)" },
   { value: "tool", description: "another tool" },
   { value: "skill", description: "a skill" },
 ];

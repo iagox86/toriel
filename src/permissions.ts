@@ -70,6 +70,21 @@ export function cappedReason(surface: string): string | undefined {
     : undefined;
 }
 
+/**
+ * Why a hand-written `mcp` grant would never match, or undefined when it can (ticket 356). pi asks about an MCP tool as the
+ * single pattern `mcp__<server>__<tool>` (its full tool name, `-` in the server name turned into `_`), and the grants link is
+ * handed only that pattern; pi's config rules also match spellings such as `github:*` or `github_get_*`, but a grant does not.
+ */
+export function mcpPatternHint(surface: string, pattern: string): string | undefined {
+  const p = pattern.trim();
+  if (surface.trim() !== "mcp" || p === "*" || p.startsWith("mcp__") || p.startsWith("mcp_*") || p.startsWith("mcp*")) {
+    return undefined;
+  }
+  const colon = /^([A-Za-z0-9_-]+):(.*)$/.exec(p);
+  const guess = colon ? `mcp__${(colon[1] as string).replace(/-/g, "_")}__${colon[2] || "*"}` : undefined;
+  return `pi asks about MCP tools by their full name, mcp__<server>__<tool>, so "${p}" will never match one${guess ? ` - did you mean "${guess}"?` : ""}`;
+}
+
 /** The grant pi would record for an ask, as the link reported it, waiting for the dialog that follows. */
 export interface Suggestion {
   grants: GrantSpec[];

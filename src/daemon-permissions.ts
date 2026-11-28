@@ -8,7 +8,7 @@ import { mcpYamlFile } from "./config-dir.ts";
 import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
 import { scopeOf } from "./daemon-schedule.ts";
 import { log } from "./log.ts";
-import { type Grant, type GrantStore, isCappedSurface } from "./permissions.ts";
+import { type Grant, type GrantStore, isCappedSurface, mcpPatternHint } from "./permissions.ts";
 import { piAgentDir } from "./pi-dir.ts";
 import { loadSettings } from "./settings.ts";
 import type { GrantView, PermissionGrantSpec } from "./shared.ts";
@@ -205,7 +205,9 @@ export function handlePermissionAdd(ctx: DaemonContext, cmd: Cmd<"permission_add
   const now = new Date();
   log(`permission grant #${g.id} (${g.source}) for session ${uuid}: ${g.surface} ${JSON.stringify(g.pattern)}${g.expiresAt === null ? "" : ` until ${fmtClock(g.expiresAt, now)}`}`);
   ctx.hub.broadcastSessions();
-  res(true, undefined, { grant: viewOfGrant(ctx, g), echo: `granted ${g.surface} ${JSON.stringify(g.pattern)} ${g.expiresAt === null ? "until revoked" : `until ${fmtClock(g.expiresAt, now)}`}` });
+  // a pattern pi suggested always fits; a typed one may be in a shape pi never asks with (ticket 356)
+  const hint = g.source === "dialog" ? undefined : mcpPatternHint(g.surface, g.pattern);
+  res(true, undefined, { grant: viewOfGrant(ctx, g), echo: `granted ${g.surface} ${JSON.stringify(g.pattern)} ${g.expiresAt === null ? "until revoked" : `until ${fmtClock(g.expiresAt, now)}`}${hint ? `; note: ${hint}` : ""}` });
 }
 
 /** The grants `ref` names within `scope`; throws on no match or an ambiguous pattern. */
