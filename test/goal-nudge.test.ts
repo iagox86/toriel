@@ -61,7 +61,7 @@ describe("GoalNudges", () => {
       assert.equal(none.afterToolCall("bash"), undefined);
     }
     const done = g();
-    done.setGoal({ text: GOAL, done: true });
+    done.setGoal({ text: GOAL, state: "done" });
     assert.equal(done.afterToolCall("bash"), undefined);
     const open = g();
     open.setGoal({ text: GOAL });
@@ -115,5 +115,23 @@ describe("GoalNudges", () => {
     }
     assert.equal(n.afterToolCall("bash"), undefined, "MID_RUN_CALLS calls are still owed after the announce");
     assert.match(n.afterToolCall("bash") ?? "", /"ship the fix"/, "the cadence restarts from the announce");
+  });
+});
+
+describe("goal reminders and the stuck states (tickets 355, 360)", () => {
+  it("only an open goal is reminded of: one that needs help or failed is not", () => {
+    for (const state of ["needs-help", "failed", "done"]) {
+      const n = new GoalNudges();
+      n.setGoal({ text: GOAL, state });
+      assert.equal(n.afterToolCall("bash"), undefined, state);
+    }
+    const open = new GoalNudges();
+    open.setGoal({ text: GOAL, state: "open" });
+    assert.ok(open.afterToolCall("bash"), "open is reminded");
+  });
+
+  it("the end-of-run reminder says what to do when stuck; the mid-run one does not", () => {
+    assert.match(reminderText(GOAL, true), /needs_help[\s\S]*failed/);
+    assert.doesNotMatch(reminderText(GOAL), /needs_help/);
   });
 });

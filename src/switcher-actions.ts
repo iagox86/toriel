@@ -240,10 +240,13 @@ export class SwitcherActions {
     }
     // also for a view that already existed: live events build a view without ever requesting a history (controller.ts), so its goal rows were never placed
     this.h.goalLines(s.key);
-    // opening the session is the acknowledgment of its finished goal (ticket 350): only this explicit open clears it, never an agent
-    // turn, a scheduled prompt or a daemon event; the clear leaves its "goal cleared" line (ticket 348)
-    if (s.goalDone && s.sessionId !== undefined) {
-      this.fire(this.h.request({ type: "goal", action: "clear", sessionId: s.sessionId }, 5000), "clearing the finished goal");
+    // opening the session is the acknowledgment of its finished goal (ticket 350), and of a failed one (ticket 355): only this explicit
+    // open clears it, never an agent turn, a scheduled prompt or a daemon event; the clear leaves its "goal cleared" line (ticket 348).
+    // A goal that needs help goes back to open (ticket 360), only if it is still the request this row showed (its stamp)
+    if ((s.goalState === "done" || s.goalState === "failed") && s.sessionId !== undefined) {
+      this.fire(this.h.request({ type: "goal", action: "clear", sessionId: s.sessionId }, 5000), `clearing the ${s.goalState === "done" ? "finished" : "failed"} goal`);
+    } else if (s.goalState === "needs-help" && s.sessionId !== undefined) {
+      this.fire(this.h.request({ type: "goal", action: "ack", sessionId: s.sessionId, ...(s.goalAt !== undefined ? { at: s.goalAt } : {}) }, 5000), "acknowledging the goal's help request");
     }
     this.close();
     this.h.rebuildChat();

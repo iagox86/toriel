@@ -8,9 +8,23 @@ import { END_OF_RUN_CALLS, MID_RUN_CALLS } from "./task-nudge.ts";
 
 export const TOOL_NAME = "toriel_goal";
 
-/** The reminder text: names the goal, so the model can act on it or mark it done. */
-export function reminderText(goal: string): string {
-  return `Reminder: your goal is "${goal}". Act on it, or if it is achieved, mark it done now with ${TOOL_NAME}. If the goal was already marked done, ignore this reminder.`;
+/** The reminder text: names the goal, so the model can act on it or mark it done. The end-of-run one also says what to do when it is stuck (tickets 355, 360). */
+export function reminderText(goal: string, endOfRun = false): string {
+  const stuck = endOfRun
+    ? ` If you cannot go on without the user, say in your reply what you need, then mark the goal needs_help with ${TOOL_NAME}; if it cannot be achieved at all, tell the user why, then mark it failed.`
+    : "";
+  return `Reminder: your goal is "${goal}". Act on it, or if it is achieved, mark it done now with ${TOOL_NAME}.${stuck} If the goal was already marked done, ignore this reminder.`;
+}
+
+/** A goal record as the daemon answers it, as far as the reminders care: the text, and where it stands (absent = open). */
+export interface GoalLike {
+  text: string;
+  state?: string;
+}
+
+/** Only an open goal is reminded of: done and failed are over, and one that needs help waits on the user (tickets 355, 360). */
+export function isOpen(goal: GoalLike | null | undefined): goal is GoalLike {
+  return goal !== null && goal !== undefined && (goal.state === undefined || goal.state === "open");
 }
 
 export class GoalNudges {
@@ -22,11 +36,11 @@ export class GoalNudges {
   private endOfRunAsked = false;
 
   /**
-   * What the daemon says the session's goal is: active when there is one that is not done. A text that becomes non-null (a
+   * What the daemon says the session's goal is: active when there is one that is open. A text that becomes non-null (a
    * goal set, or a refetch delivering a different one) re-arms the immediate reminder; the same text again is not news.
    */
-  setGoal(goal: { text: string; done?: boolean } | null | undefined): void {
-    const text = goal && !goal.done ? goal.text : undefined;
+  setGoal(goal: GoalLike | null | undefined): void {
+    const text = isOpen(goal) ? goal.text : undefined;
     const changed = text !== undefined && text !== this.goal;
     this.goal = text;
     this.active = text !== undefined;
@@ -38,7 +52,7 @@ export class GoalNudges {
     }
   }
 
-  /** The model marked the goal done (toriel_goal): no more reminders this run. */
+  /** The model marked the goal (toriel_goal: done, failed or needs help): no more reminders this run. */
   markedDone(): void {
     this.active = false;
     this.goal = undefined;
@@ -83,6 +97,6 @@ export class GoalNudges {
       return undefined;
     }
     this.endOfRunAsked = true;
-    return reminderText(this.goal as string);
+    return reminderText(this.goal as string, true);
   }
 }

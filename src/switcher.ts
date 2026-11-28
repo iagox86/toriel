@@ -12,6 +12,7 @@ import { fmtTokens, oneLine } from "./format.ts";
 import { fmtClockShort } from "./when.ts";
 import { groupTldr } from "./session-list.ts";
 import { childNote, visibleRows, WAITING_NOTE } from "./session-tree.ts";
+import type { GoalState } from "./goals.ts";
 import {
   attention,
   byAge,
@@ -32,8 +33,8 @@ export function scheduleBadge(s: Pick<SwitcherSession, "schedules" | "nextFire">
   return ` @${fmtClockShort(s.nextFire, now)}${(s.schedules ?? 0) > 1 ? ` x${s.schedules}` : ""}`;
 }
 
-/** The text after a row's name: the schedule clock, then " chat", then the goal last (` goal: ` and its text, dimmed once done; ticket 258) - the goal badge is last so a colour it ends with never affects what follows. */
-export function rowBadge(s: Pick<SwitcherSession, "schedules" | "nextFire" | "published" | "goal" | "goalDone">, now: Date): string {
+/** The text after a row's name: the schedule clock, then " chat", then the goal last (` goal: ` and its text, dimmed once done or failed; ticket 258) - the goal badge is last so a colour it ends with never affects what follows. */
+export function rowBadge(s: Pick<SwitcherSession, "schedules" | "nextFire" | "published" | "goal" | "goalState">, now: Date): string {
   // a leading space and an ASCII prefix, no glyph: ambiguous-width glyphs break the width math the row does on its badge (see scheduleBadge)
   let badge = scheduleBadge(s, now);
   if (s.published) {
@@ -41,9 +42,30 @@ export function rowBadge(s: Pick<SwitcherSession, "schedules" | "nextFire" | "pu
   }
   if (s.goal) {
     const flagged = ` goal: ${truncateToWidth(s.goal, 14)}`;
-    badge += s.goalDone ? dim(flagged) : flagged;
+    badge += s.goalState === "done" || s.goalState === "failed" ? dim(flagged) : flagged;
   }
   return badge;
+}
+
+/**
+ * The one-column marker before a row's name, by priority (tickets 324, 350, 355, 360): a prompt waiting on the user ("!") first,
+ * then something that ended badly (a red "x": a failed subagent, or a goal the agent gave up on), then a goal that needs the
+ * user's help (an amber "?"), then a done goal (a green check), then the session's activity.
+ */
+export function rowMarker(s: Pick<SwitcherSession, "note" | "descendantsWaiting" | "subagentFail" | "goalState" | "state" | "starting">, now = Date.now()): string {
+  if (s.note === WAITING_NOTE || s.descendantsWaiting) {
+    return attention("!");
+  }
+  if (s.subagentFail || s.goalState === "failed") {
+    return attention("x");
+  }
+  if (s.goalState === "needs-help") {
+    return streamingStyle("?");
+  }
+  if (s.goalState === "done") {
+    return success("\u2713");
+  }
+  return s.state === "streaming" || s.starting ? streamingStyle(spinnerFrame(now)) : MARKERS[s.state];
 }
 
 export type SessionState = "streaming" | "idle" | "inactive" | "dead" | "compacting";
@@ -70,9 +92,10 @@ export interface SwitcherSession {
   /** Published to chat (ticket 269): the row says so. */
   published?: boolean;
   nextFire?: number;
-  /** The session's goal (ticket 258), flagged in the badge, dimmed while goalDone. */
+  /** The session's goal (ticket 258), flagged in the badge, dimmed once done or failed; its state (tickets 355, 360) also picks the row's marker, and its stamp is what opening the row acknowledges. */
   goal?: string;
-  goalDone?: boolean;
+  goalState?: GoalState;
+  goalAt?: number;
   /** The /comment text: not drawn, only searched by the filter. */
   comment?: string;
   /** Preformatted age of the last request/response, e.g. "30s", "2h". */
@@ -427,7 +450,7 @@ export class Switcher extends Container implements Focusable {
       }
       const s = row.s;
       const isSel = s.key === this.selectedKey;
-      const marker = s.note === WAITING_NOTE || s.descendantsWaiting ? attention("!") : s.subagentFail ? attention("x") : s.goalDone ? success("\u2713") : s.state === "streaming" || s.starting ? streamingStyle(spinnerFrame(Date.now())) : MARKERS[s.state];
+      const marker = rowMarker(s);
       const markerText = isSel ? marker : dim(marker);
       const displayName = this.treePrefix(s) + (s.muted ? `[pi] ${oneLine(s.name)}` : oneLine(s.name));
       const badge = rowBadge(s, new Date());

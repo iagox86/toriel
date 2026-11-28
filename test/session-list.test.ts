@@ -102,19 +102,19 @@ describe("buildSessionList", () => {
   });
 
   it("carries the goal from a live meta, and from the broadcast map for a row without one (ticket 258)", () => {
-    const live = build({ daemon: [meta({ sessionFile: "/a.jsonl", sessionId: "uuid-/a.jsonl", goal: "ship the release", goalDone: true })] })[0];
+    const live = build({ daemon: [meta({ sessionFile: "/a.jsonl", sessionId: "uuid-/a.jsonl", goal: "ship the release", goalState: "done" })] })[0];
     assert.equal(live.goal, "ship the release");
-    assert.equal(live.goalDone, true);
+    assert.equal(live.goalState, "done");
     // asleep since a daemon restart: only the file and the sessions map are left, so the row reads there
     const asleep = build({
       files: [local("/a.jsonl")],
-      goals: { "uuid-/a.jsonl": { text: "outlive the restart", done: false, at: 1 } },
+      goals: { "uuid-/a.jsonl": { text: "outlive the restart", state: "open", at: 1 } },
     })[0];
     assert.equal(asleep.state, "inactive");
     assert.equal(asleep.goal, "outlive the restart");
-    assert.equal(asleep.goalDone, undefined);
-    const doneRow = build({ files: [local("/a.jsonl")], goals: { "uuid-/a.jsonl": { text: "outlive the restart", done: true, at: 1 } } })[0];
-    assert.equal(doneRow.goalDone, true);
+    assert.equal(asleep.goalState, "open");
+    const doneRow = build({ files: [local("/a.jsonl")], goals: { "uuid-/a.jsonl": { text: "outlive the restart", state: "done", at: 1 } } })[0];
+    assert.equal(doneRow.goalState, "done");
   });
 
   it("marks a crashed child dead with a respawn note", () => {

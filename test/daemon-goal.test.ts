@@ -43,8 +43,8 @@ describe("daemon: goal (ticket 258)", () => {
     await assert.rejects(c.request({ type: "goal", action: "set", sessionId: uuid, text: "   " }), /set needs a text/);
     const rec = await c.request({ type: "goal", action: "set", sessionId: uuid, text: "fix the flaky build" });
     assert.equal(rec.text, "fix the flaky build");
-    assert.equal(rec.done, undefined);
-    await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: Msg) => x.id === session && x.goal === "fix the flaky build" && x.goalDone === undefined));
+    assert.equal(rec.state, undefined);
+    await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: Msg) => x.id === session && x.goal === "fix the flaky build" && (x.goalState === undefined || x.goalState === "open")));
     assert.deepEqual(JSON.parse(fs.readFileSync(GOAL_FILE(harness), "utf8")).goals[uuid].text, "fix the flaky build");
 
     assert.deepEqual(await c.request({ type: "goal", action: "get", sessionId: uuid }), rec);
@@ -52,22 +52,22 @@ describe("daemon: goal (ticket 258)", () => {
     // the agent marking done: its reply says so, no user-done notice is left in the transcript
     const done = await c.request({ type: "goal", action: "done", sessionId: uuid, by: "agent" });
     assert.equal(done.text, "fix the flaky build");
-    assert.equal(done.done, true);
-    assert.equal(done.doneBy, "agent");
-    assert.equal(typeof done.doneAt, "number");
-    await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: Msg) => x.id === session && x.goalDone === true));
+    assert.equal(done.state, "done");
+    assert.equal(done.stateBy, "agent");
+    assert.equal(typeof done.stateAt, "number");
+    await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: Msg) => x.id === session && x.goalState === "done"));
     assert.equal(c.messages.some((m) => m.type === "notice" && m.text === GOAL_DONE_NOTICE), false, "an agent-done says nothing");
     // clear answers with the goal it removed (ticket 258), and with null once there is none left
-    assert.deepEqual(await c.request({ type: "goal", action: "clear", sessionId: uuid }), { text: rec.text, setAt: rec.setAt, done: true, doneAt: done.doneAt, doneBy: "agent" });
+    assert.deepEqual(await c.request({ type: "goal", action: "clear", sessionId: uuid }), { text: rec.text, setAt: rec.setAt, state: "done", stateAt: done.stateAt, stateBy: "agent" });
     assert.deepEqual(await c.request({ type: "goal", action: "clear", sessionId: uuid }), null);
-    await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: Msg) => x.id === session && x.goal === undefined && x.goalDone === undefined));
+    await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: Msg) => x.id === session && x.goal === undefined && x.goalState === undefined));
   });
 
   it("marks done by the user leaves the durable notice in the live session's transcript", async () => {
     harness = await startDaemon();
     const { c, session, uuid } = await liveSession(harness);
     await c.request({ type: "goal", action: "set", sessionId: uuid, text: "ship the release" });
-    assert.equal((await c.request({ type: "goal", action: "done", sessionId: uuid, by: "user" })).done, true);
+    assert.equal((await c.request({ type: "goal", action: "done", sessionId: uuid, by: "user" })).state, "done");
     await c.waitFor((m) => m.type === "notice" && m.session === session && m.text === GOAL_DONE_NOTICE && m.durable === true);
   });
 
@@ -102,12 +102,12 @@ describe("daemon: goal (ticket 258)", () => {
     const c2 = await again.connect();
     const got = await c2.request({ type: "goal", action: "get", sessionId: uuid });
     assert.equal(got.text, "outlive the restart");
-    assert.equal(got.done, true);
-    assert.equal(got.doneBy, "user");
+    assert.equal(got.state, "done");
+    assert.equal(got.stateBy, "user");
     assert.equal(got.setAt, set.setAt, "the store reloads");
     c2.send({ type: "list" });
     const list = await c2.waitFor((m) => m.type === "sessions" && m.goals && m.goals[uuid]);
-    assert.deepEqual(list.goals[uuid], { text: "outlive the restart", done: true, at: got.doneAt }, "the session list carries the goal for a session with no live meta");
+    assert.deepEqual(list.goals[uuid], { text: "outlive the restart", state: "done", at: got.stateAt }, "the session list carries the goal for a session with no live meta");
     // the old state dir can only be removed once daemon 2 is done with it: its goals.load() runs after the socket binds, so an early rmSync once raced the read away
     fs.rmSync(first.dir, { recursive: true, force: true });
   });
@@ -131,9 +131,9 @@ describe("daemon: goal (ticket 258)", () => {
     const forked = await c.request({ type: "adopt", path: file, cwd: harness.dir, fork: true });
     const copy = await c.request({ type: "goal", action: "get", sessionId: forked.sessionUuid });
     assert.equal(copy.text, "keep at it");
-    assert.equal(copy.done, true);
-    assert.equal(copy.doneBy, "agent");
-    await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: Msg) => x.sessionId === forked.sessionUuid && x.goal === "keep at it" && x.goalDone === true));
+    assert.equal(copy.state, "done");
+    assert.equal(copy.stateBy, "agent");
+    await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: Msg) => x.sessionId === forked.sessionUuid && x.goal === "keep at it" && x.goalState === "done"));
   });
 });
 
@@ -147,15 +147,15 @@ describe("the goal on a switcher row (ticket 258)", () => {
     assert.ok(long.startsWith(" goal: "), "the badge still starts with the prefix");
     assert.match(long, /\.\.\.$/);
     assert.doesNotMatch(long, /chars/);
-    assert.equal(plain(rowBadge({ goal: "fix the build", goalDone: true }, now)), " goal: fix the build");
-    assert.notEqual(rowBadge({ goal: "fix the build", goalDone: true }, now), plain(rowBadge({ goal: "fix the build", goalDone: true }, now)), "a done goal's badge carries its own dim styling, not the row's");
+    assert.equal(plain(rowBadge({ goal: "fix the build", goalState: "done" }, now)), " goal: fix the build");
+    assert.notEqual(rowBadge({ goal: "fix the build", goalState: "done" }, now), plain(rowBadge({ goal: "fix the build", goalState: "done" }, now)), "a done goal's badge carries its own dim styling, not the row's");
     assert.doesNotMatch(rowBadge({ goal: "fix the build" }, now), /^\x1b\[/);
   });
 
   it("the goal badge comes last, after the schedule clock and ' chat' (its colour never reaches what follows)", () => {
     const now = new Date();
     assert.equal(plain(rowBadge({ goal: "x", published: true }, now)), " chat goal: x");
-    const badge = rowBadge({ goal: "x", goalDone: true, published: true }, now);
+    const badge = rowBadge({ goal: "x", goalState: "done", published: true }, now);
     assert.ok(badge.startsWith(" chat\x1b["), "' chat' is plain, then the goal badge with its own dim styling");
     assert.match(plain(badge), /^ chat goal: x$/);
   });
@@ -283,7 +283,7 @@ describe("goal history and clear-on-open (tickets 348, 350)", () => {
     const set = await c.request({ type: "goal", action: "set", sessionId: uuid, text: "ship it" });
     await c.waitFor((m) => m.type === "sessions" && m.goals?.[uuid]?.at === set.setAt);
     const done = await c.request({ type: "goal", action: "done", sessionId: uuid, by: "agent" });
-    await c.waitFor((m) => m.type === "sessions" && m.goals?.[uuid]?.at === done.doneAt && m.goals[uuid].done === true);
+    await c.waitFor((m) => m.type === "sessions" && m.goals?.[uuid]?.at === done.stateAt && m.goals[uuid].state === "done");
     await c.request({ type: "goal", action: "clear", sessionId: uuid });
     const log = await c.request({ type: "goal", action: "history", sessionId: uuid });
     assert.deepEqual(
@@ -298,7 +298,8 @@ describe("goal history and clear-on-open (tickets 348, 350)", () => {
   });
 
   /** A switcher over one sleeping session row; `asked` records what the daemon was asked. */
-  const opener = (goalDone: boolean) => {
+  const opener = (goalDone: boolean | "failed" | "needs-help") => {
+    const goalState = goalDone === true ? "done" : goalDone === false ? "open" : goalDone;
     const asked: Msg[] = [];
     const host = {
       tui: { requestRender() {}, setLayoutRoot() {}, terminal: { rows: 30 } },
@@ -322,7 +323,7 @@ describe("goal history and clear-on-open (tickets 348, 350)", () => {
       metaForPath: () => undefined,
     };
     const actions = new SwitcherActions(host as never);
-    const row = { key: "/nowhere/s.jsonl", sessionId: "uuid-1", name: "s", state: "inactive", goal: "ship it", goalDone } as never;
+    const row = { key: "/nowhere/s.jsonl", sessionId: "uuid-1", name: "s", state: "inactive", goal: "ship it", goalState, goalAt: 77 } as never;
     return { actions, row, asked, host };
   };
 
@@ -334,10 +335,65 @@ describe("goal history and clear-on-open (tickets 348, 350)", () => {
     assert.deepEqual(asked, [{ type: "goal", action: "clear", sessionId: "uuid-1" }]);
   });
 
+  it("opening a session clears a failed goal like a done one (ticket 355)", async () => {
+    const { actions, row, asked } = opener("failed");
+    await actions.enter(row);
+    await until(() => asked.length > 0);
+    assert.deepEqual(asked, [{ type: "goal", action: "clear", sessionId: "uuid-1" }]);
+  });
+
+  it("opening a session whose goal needs help acknowledges that request, naming the stamp the row showed (ticket 360)", async () => {
+    const { actions, row, asked } = opener("needs-help");
+    await actions.enter(row);
+    await until(() => asked.length > 0);
+    assert.deepEqual(asked, [{ type: "goal", action: "ack", sessionId: "uuid-1", at: 77 }]);
+  });
+
   it("opening a session whose goal is still open leaves the goal alone", async () => {
     const { actions, row, asked } = opener(false);
     await actions.enter(row);
     await new Promise((r) => setTimeout(r, 20));
     assert.deepEqual(asked, []);
+  });
+});
+
+describe("daemon: failed and needs-help goals (tickets 355, 360)", () => {
+  it("an agent fails a goal only with a reason; the row says failed and the history keeps why", async () => {
+    harness = await startDaemon();
+    const { c, session, uuid } = await liveSession(harness);
+    await c.request({ type: "goal", action: "set", sessionId: uuid, text: "ship it" });
+    await assert.rejects(c.request({ type: "goal", action: "fail", by: "agent", sessionId: uuid }), /needs a reason/);
+    const rec = await c.request({ type: "goal", action: "fail", by: "agent", sessionId: uuid, reason: "the API was removed\nupstream" });
+    assert.equal(rec.state, "failed");
+    assert.equal(rec.reason, "the API was removed upstream", "one line");
+    await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: Msg) => x.id === session && x.goalState === "failed" && typeof x.goalAt === "number"));
+    const log = await c.request({ type: "goal", action: "history", sessionId: uuid });
+    assert.deepEqual({ kind: log.at(-1).kind, by: log.at(-1).by, reason: log.at(-1).reason }, { kind: "failed", by: "agent", reason: "the API was removed upstream" });
+    await assert.rejects(c.request({ type: "goal", action: "needs_help", by: "agent", sessionId: uuid, reason: "help" }), /already failed/, "an agent cannot reopen a failed goal");
+  });
+
+  it("only the agent asks for help, with a reason; the user may fail a goal without one", async () => {
+    harness = await startDaemon();
+    const { c, uuid } = await liveSession(harness);
+    await c.request({ type: "goal", action: "set", sessionId: uuid, text: "fix the build" });
+    await assert.rejects(c.request({ type: "goal", action: "needs_help", by: "user", sessionId: uuid, reason: "x" }), /only the agent/);
+    await assert.rejects(c.request({ type: "goal", action: "needs_help", by: "agent", sessionId: uuid }), /needs a reason/);
+    assert.equal((await c.request({ type: "goal", action: "fail", by: "user", sessionId: uuid })).state, "failed");
+  });
+
+  it("an ack with a stale stamp is ignored, the one the row showed opens the goal again, and a prompt answers it too", async () => {
+    harness = await startDaemon();
+    const { c, session, uuid } = await liveSession(harness);
+    await c.request({ type: "goal", action: "set", sessionId: uuid, text: "fix the build" });
+    const asked = await c.request({ type: "goal", action: "needs_help", by: "agent", sessionId: uuid, reason: "which branch?" });
+    assert.equal(await c.request({ type: "goal", action: "ack", sessionId: uuid, at: asked.stateAt - 1 }), null, "stale: nothing changes");
+    assert.equal((await c.request({ type: "goal", action: "get", sessionId: uuid })).state, "needs-help");
+    assert.equal((await c.request({ type: "goal", action: "ack", sessionId: uuid, at: asked.stateAt })).state, "open");
+    await c.request({ type: "goal", action: "needs_help", by: "agent", sessionId: uuid, reason: "and which remote?" });
+    await c.request({ type: "prompt", session, message: "main, origin" });
+    await c.waitFor(isSettled);
+    assert.equal((await c.request({ type: "goal", action: "get", sessionId: uuid })).state, "open", "the user's prompt answered it");
+    const kinds = (await c.request({ type: "goal", action: "history", sessionId: uuid })).map((e: Msg) => e.kind);
+    assert.deepEqual(kinds, ["set", "needs-help", "needs-help"], "acknowledging leaves no line");
   });
 });

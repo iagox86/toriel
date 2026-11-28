@@ -69,12 +69,13 @@ const goalSpec = (scope: "session" | "switcher") =>
     name: "goal",
     description: scope === "session" ? "set, show, mark done or clear this session's goal" : "set, show, mark done or clear the highlighted session's goal",
     needsSession: scope === "switcher",
-    help: `A goal is one short line saying what a session is working towards: the switcher row flags it (dimmed once it is done), and the agent can read or mark it through toriel's goal command from pi. It is kept across restarts, deleted with the session, and a fork copies it.
+    help: `A goal is one short line saying what a session is working towards: the switcher row flags it (dimmed once it is done or failed), and the agent can read or mark it through its toriel_goal tool: done, failed (it cannot be achieved, with why: a red x on the row) or needs help (it cannot go on without you, with what it needs: an amber ? on the row, back to open once you open the session or write to it). It is kept across restarts, deleted with the session, and a fork copies it.
 
-Actions (typed after /goal; done, clear and get act as the action only as the one whole word):
+Actions (typed after /goal; done, failed, clear and get act as the action only as the one whole word):
   <text>       set it (replaces an earlier goal)
   set <text>   the same, for a goal that starts with an action word ("set done" sets the word)
   done         mark it done as the user (an agent picks up the goal state at its next session start)
+  failed       give it up as the user (the row shows a red x until you open the session)
   clear        forget it
   get          show it (the default; plain /goal does this too)
 
@@ -88,9 +89,9 @@ Examples:
   /goal done with the refactor  (a goal whose text is that sentence, not a mark-done)
   /goal clear`,
     build: (cmd: Command) => {
-      cmd.argument("[action]", "done, clear or get, as the one whole word, marks, forgets or shows; anything else (and text after it) is the goal to set (leave all out to show it)").argument("[text...]", "rest of the goal text after the first word");
+      cmd.argument("[action]", "done, failed, clear or get, as the one whole word, marks, gives up, forgets or shows; anything else (and text after it) is the goal to set (leave all out to show it)").argument("[text...]", "rest of the goal text after the first word");
     },
-    complete: async (typed: string) => (typed.trim().includes(" ") ? [] : matching(["set", "done", "clear", "get"], typed)),
+    complete: async (typed: string) => (typed.trim().includes(" ") ? [] : matching(["set", "done", "failed", "clear", "get"], typed)),
   }) satisfies CommandSpec;
 
 /** /doctor is the same command in a session and in the switcher. */

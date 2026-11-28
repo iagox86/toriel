@@ -25,6 +25,9 @@ import { promptCommandOf } from "../daemon-bridge.ts";
 import { parseLocalCommand } from "../local-command.ts";
 import { localCommandOf, localCommandPost } from "./local-command-post.ts";
 
+/** The mark a goal line gets in chat (ticket 349; failed 355, needs help 360): the same signals as the switcher row. */
+const GOAL_MARK: Partial<Record<GoalEvent["kind"], string>> = { done: "✅", failed: "❌", "needs-help": "❓" };
+
 interface ChannelRecord {
   roomId: string;
   rootId?: string;
@@ -572,7 +575,7 @@ export class Bridge {
         const since = this.goalPosted.get(uuid) ?? this.goalsSince;
         const fresh = (Array.isArray(events) ? events : []).filter((e) => e.at > since);
         for (const e of fresh) {
-          await this.adapter.post(rec.roomId, `${e.kind === "done" ? "✅" : "ℹ"} ${goalLineText(e)}`);
+          await this.adapter.post(rec.roomId, `${GOAL_MARK[e.kind] ?? "ℹ"} ${goalLineText(e)}`);
           this.goalPosted.set(uuid, e.at);
         }
       } catch (err) {

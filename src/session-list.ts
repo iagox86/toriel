@@ -123,7 +123,8 @@ export function buildSessionList(inp: ListInputs): SwitcherSession[] {
       published: meta?.published,
       nextFire: meta?.nextFire,
       goal: meta?.goal ?? goalFallback?.text,
-      goalDone: meta?.goalDone ?? (goalFallback?.done === true ? true : undefined),
+      goalState: meta?.goal !== undefined ? meta.goalState : goalFallback?.state,
+      goalAt: meta?.goal !== undefined ? meta.goalAt : goalFallback?.at,
       comment: sessionId ? inp.groups.comments?.[sessionId] : undefined,
       age: fmtAge(modified > 0 ? inp.now - modified : 0),
       // parked sessions take the oldest colour whatever their real age

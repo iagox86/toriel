@@ -750,7 +750,7 @@ class Controller {
       this.rebuildChat();
     }
     const newest = events.at(-1);
-    if (announce && key === this.viewing && newest?.kind === "done" && newest.by === "agent" && !before.some((e) => e.kind === "done" && e.at === newest.at)) {
+    if (announce && key === this.viewing && newest?.by === "agent" && newest.kind !== "set" && newest.kind !== "cleared" && !before.some((e) => e.kind === newest.kind && e.at === newest.at)) {
       this.notify(goalLineText(newest));
     }
   }

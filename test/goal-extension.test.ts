@@ -19,7 +19,7 @@ const ext = await import("../pi/extensions/toriel-goal.ts");
 const { END_OF_RUN_CALLS, MID_RUN_CALLS } = await import("../pi/extensions/lib/goal-nudge.ts");
 
 /** The goal record the fake daemon answers with; null when the session has none. */
-type Rec = { text?: string; setAt?: number; done?: boolean; doneBy?: string } | null;
+type Rec = { text?: string; setAt?: number; state?: string; stateBy?: string } | null;
 
 /** A daemon stand-in for the goal command: answers each command with `record` as the response's data. */
 function fakeGoalDaemon(record: Rec, fail = false): Promise<{ seen: Array<Record<string, unknown>>; close(): void; say(rec: Rec): void }> {
@@ -80,7 +80,7 @@ describe("toriel_goal tool", () => {
   });
 
   it("marks the goal done in its own session, marked as the agent's", async () => {
-    const d = await fakeGoalDaemon({ text: "fix the flaky build", setAt: 1, done: true, doneBy: "agent" });
+    const d = await fakeGoalDaemon({ text: "fix the flaky build", setAt: 1, state: "done", stateBy: "agent" });
     try {
       const out = await registered()[0]?.execute("t1", {}, undefined, undefined, {});
       assert.match(out?.content[0]?.text ?? "", /Goal marked done: fix the flaky build/);
@@ -90,11 +90,39 @@ describe("toriel_goal tool", () => {
     }
   });
 
+  it("marks the goal failed or needing help with the reason, each as its own daemon action (tickets 355, 360)", async () => {
+    const d = await fakeGoalDaemon({ text: "fix the flaky build", setAt: 1, state: "failed", stateBy: "agent" });
+    try {
+      const tool = registered()[0];
+      const failed = await tool?.execute("t1", { status: "failed", reason: "the test server is gone" }, undefined, undefined, {});
+      assert.match(failed?.content[0]?.text ?? "", /^Goal marked failed: fix the flaky build - the test server is gone$/);
+      assert.deepEqual({ ...d.seen[0], id: undefined }, { type: "goal", action: "fail", by: "agent", sessionId: process.env.TORIEL_SESSION_ID, reason: "the test server is gone", id: undefined });
+      await tool?.execute("t2", { status: "needs_help", reason: "which branch?" }, undefined, undefined, {});
+      assert.equal(d.seen[1]?.action, "needs_help");
+    } finally {
+      d.close();
+    }
+  });
+
+  it("refuses failed or needs_help without a reason, and an unknown status, without asking the daemon", async () => {
+    const d = await fakeGoalDaemon({ text: "g", setAt: 1 });
+    try {
+      const tool = registered()[0];
+      for (const params of [{ status: "failed" }, { status: "needs_help", reason: "  " }, { status: "maybe" }]) {
+        const out = await tool?.execute("t", params, undefined, undefined, {});
+        assert.deepEqual(out?.details, { error: true }, JSON.stringify(params));
+      }
+      assert.deepEqual(d.seen, []);
+    } finally {
+      d.close();
+    }
+  });
+
   it("says there is nothing to mark when the session has no goal, and errors it", async () => {
     const d = await fakeGoalDaemon(null);
     try {
       const out = await registered()[0]?.execute("t1", {}, undefined, undefined, {});
-      assert.match(out?.content[0]?.text ?? "", /^There is no goal set for this session; nothing was marked\.$/);
+      assert.match(out?.content[0]?.text ?? "", /^There is no goal set for this session \(or toriel's daemon is older than this tool: restart it\); nothing was marked\.$/);
       assert.deepEqual(out?.details, { error: true });
     } finally {
       d.close();
@@ -274,7 +302,7 @@ describe("goal reminders (the hooked flow)", () => {
       for (let i = 0; i < END_OF_RUN_CALLS; i++) {
         call(ps);
       }
-      d.say({ ...OPEN, done: true }); // the goal was marked done while the run worked
+      d.say({ ...OPEN, state: "done" }); // the goal was marked done while the run worked
       assert.equal(await ps.fire("agent_before_settle", {}), undefined);
       assert.equal(call(ps), undefined, "the reminders stop with it");
       d.say(null);

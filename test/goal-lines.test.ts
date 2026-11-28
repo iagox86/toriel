@@ -1,7 +1,7 @@
 // Goal changes as transcript lines (ticket 348): the wording, what counts as a change, and where a line goes among the items.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { GoalEvent } from "../src/goals.ts";
+import type { GoalEvent, GoalSummary } from "../src/goals.ts";
 import { changedGoals, goalLineText, placeGoalLines, sameGoalEvents } from "../src/goal-lines.ts";
 
 describe("goal lines (ticket 348)", () => {
@@ -13,8 +13,8 @@ describe("goal lines (ticket 348)", () => {
   });
 
   it("counts a new goal, a re-set of the same text, a done and a cleared goal as changes, and nothing else", () => {
-    const prev = { a: { text: "x", done: false, at: 1 }, b: { text: "y", done: false, at: 1 }, c: { text: "z", done: false, at: 1 }, d: { text: "w", done: false, at: 1 } };
-    const next = { a: { text: "x", done: false, at: 1 }, b: { text: "y", done: false, at: 5 }, c: { text: "z", done: true, at: 6 }, e: { text: "new", done: false, at: 7 } };
+    const prev: Record<string, GoalSummary> = { a: { text: "x", state: "open", at: 1 }, b: { text: "y", state: "open", at: 1 }, c: { text: "z", state: "open", at: 1 }, d: { text: "w", state: "open", at: 1 } };
+    const next: Record<string, GoalSummary> = { a: { text: "x", state: "open", at: 1 }, b: { text: "y", state: "open", at: 5 }, c: { text: "z", state: "done", at: 6 }, e: { text: "new", state: "open", at: 7 } };
     assert.deepEqual(changedGoals(prev, next).sort(), ["b", "c", "d", "e"]);
     assert.deepEqual(changedGoals(next, next), []);
   });
@@ -42,5 +42,20 @@ describe("goal lines (ticket 348)", () => {
     assert.equal(sameGoalEvents(a, [{ kind: "done", text: "g", at: 2, by: "agent" }, { kind: "set", text: "g", at: 1 }]), false);
     assert.equal(sameGoalEvents(a, [{ kind: "set", text: "g", at: 1 }]), false);
     assert.equal(sameGoalEvents([], []), true);
+  });
+});
+
+describe("goal lines for failed and needs help (tickets 355, 360)", () => {
+  it("words them with the reason, and says when the agent gave up", () => {
+    assert.equal(goalLineText({ kind: "failed", text: "ship it", at: 1, by: "agent", reason: "the API is gone" }), "goal failed: ship it - the API is gone (marked by the agent)");
+    assert.equal(goalLineText({ kind: "failed", text: "ship it", at: 1, by: "user" }), "goal failed: ship it");
+    assert.equal(goalLineText({ kind: "needs-help", text: "fix the build", at: 1, by: "agent", reason: "blocked on missing test data" }), "goal needs help: fix the build - blocked on missing test data");
+  });
+
+  it("sees a state-only flip as a change, and a different reason as a different event list", () => {
+    const prev: Record<string, GoalSummary> = { a: { text: "x", state: "needs-help", at: 5 } };
+    assert.deepEqual(changedGoals(prev, { a: { text: "x", state: "open", at: 5 } }), ["a"], "same stamp, new state");
+    const e: GoalEvent = { kind: "needs-help", text: "x", at: 1, by: "agent", reason: "a" };
+    assert.equal(sameGoalEvents([e], [{ ...e, reason: "b" }]), false);
   });
 });

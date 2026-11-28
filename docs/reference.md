@@ -255,7 +255,7 @@ thinking off can be long (`floorActivity` in `activity.ts`):
   nothing and does not count; `/clear` resets it; re-reads and reads of other files say nothing. The note also
   reads under the collapsed tool run, not only when expanded (`inlineNote` in `tool-run.ts`, ticket 347), and a
   file replay finds the loads itself by the same rule and the same once-per-file dedupe (`itemsFromMessages`).
-- Goal lines (ticket 348): `GoalStore` keeps each session's goal events (set, done with who, cleared; the newest
+- Goal lines (ticket 348): `GoalStore` keeps each session's goal events (set, done, failed and needs help with who and why, cleared; the newest
   50, kept after a clear, copied on /fork, dropped with the session) and the `goal` command's `history` action
   answers them. The controller lays one dim row per event (`goal set: <text>`, `goal done: <text>`, `goal
   cleared: <text>`) among a view's items by time (`goal-lines.ts`; items carry `at`, their message's time on
@@ -265,6 +265,24 @@ thinking off can be long (`floorActivity` in `activity.ts`):
 - Opening a session from the switcher (enter, right arrow, `/parent`) clears its done goal as the user (ticket
   350): the check and the dimmed badge go, and a `goal cleared` line is left. Agent turns, scheduled prompts and
   daemon events never clear it.
+- Goal states (tickets 355, 360). A goal is open, needs help, done or failed (`GoalRecord.state` with `stateAt`,
+  `stateBy` and `reason`; one state everywhere: `GoalSummary.state`, `SessionMeta.goalState`/`goalAt`; protocol 26;
+  a goals.json from before keeps reading, `done: true` as done). The agent's `toriel_goal` takes `status`: `done`
+  (the default), `needs_help` with a reason (it cannot go on without you; it is told to say what it needs in its
+  reply first, and never to use it to stop reminders) or `failed` with a reason (the goal cannot be achieved,
+  not merely blocked; it says why first). Each is its own daemon action (`done`, `needs_help`, `fail`), so a daemon
+  that does not know one answers null instead of marking done. The agent cannot ask for help on, or fail, a goal
+  that is already done or failed, and cannot clear one; `/goal failed` fails it as the user (no reason needed).
+  - **Rows.** One marker column, by priority: `!` (a prompt waits on you), a red `x` (a subagent that ended badly,
+    or a failed goal), an amber `?` (needs help), the green check (done), then the session's activity
+    (`rowMarker` in `switcher.ts`). A done or failed goal's badge is dimmed.
+  - **Lines.** `goal failed: <text> - <reason> (marked by the agent)`, `goal needs help: <text> - <reason>`, in the
+    transcript and once in a published session's chat channel (with a red cross and a question mark there).
+  - **Acknowledging.** Opening the session clears a failed goal like a done one. A goal that needs help goes back to
+    open when you open the session (`ack` with the stamp the row showed, so a stale row or a second controller
+    cannot undo a newer request) and when you write to it (any `prompt`: a controller or chat; scheduled runs and
+    session messages are not you), with no line: seeing it is not a goal change. A fork starts open. Reminders
+    stop for every state but open.
 - Known gap: a ctrl-chord in the first second after start can be swallowed by
   pi-tui's keyboard negotiation.
 

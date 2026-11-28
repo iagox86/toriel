@@ -4,7 +4,7 @@ import { autoOn, type DaemonSession, type SessionRegistry } from "./daemon-sessi
 import type { GrantStore } from "./permissions.ts";
 import type { Presence } from "./presence.ts";
 import type { PublishedStore } from "./published.ts";
-import type { GoalStore } from "./goals.ts";
+import { type GoalStore, goalStamp, stateOf } from "./goals.ts";
 import { scheduleStripLines } from "./schedule-format.ts";
 import type { Scheduler } from "./scheduler.ts";
 import type { SubagentBook } from "./subagents.ts";
@@ -43,7 +43,8 @@ function metaFor(s: DaemonSession, socket: net.Socket, presence: Presence, usage
     chatChannel: isPublished && s.sessionId ? published?.channels[s.sessionId] : undefined,
     chatServer: isPublished ? published?.server : undefined,
     goal: goal?.text,
-    goalDone: goal?.done === true ? true : undefined,
+    goalState: goal ? stateOf(goal) : undefined,
+    goalAt: goal ? goalStamp(goal) : undefined,
     settingsMtime: s.child ? s.settingsMtime : undefined,
     settingsProblem: s.child ? s.settingsProblem : undefined,
     sessionBridge: s.child ? s.sessionBridge : undefined,

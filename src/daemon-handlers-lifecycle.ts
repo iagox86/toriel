@@ -75,6 +75,12 @@ export async function handlePrompt(
   if (s.starting) {
     await s.starting;
   }
+  // a prompt is a person writing to the session (a controller or chat; scheduled runs and session messages never come this way): it
+  // answers a goal that needs help (ticket 360), also for a user who was already looking at the session and so never "opened" it
+  if (s.sessionId && ctx.goals.acknowledge(s.sessionId)) {
+    log(`session ${s.id}: goal's help request answered by a prompt`);
+    ctx.hub.broadcastSessions();
+  }
   if (s.held) {
     // a generated prompt held mid-compaction stays one (its images guard is the live path's: command refused with images)
     s.held.push({ text: cmd.message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}) });
