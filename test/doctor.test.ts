@@ -297,6 +297,13 @@ describe("doctor checks", () => {
       { ...setup({ mcpExtra: { busy: { command: "x" } } }).opts, mcpUsage: () => ({ sessions: 20, byServer: { busy: 10 }, declared: {} }) },
       { ...setup({}).opts, cacheReport: () => ({ byModel: { "litellm/local-model": { longSessions: 5, cachedCalls: 0 } } }) },
       staleSkill().opts,
+      (() => {
+        // a presets file in use, with no rule making writes to it ask (ticket 357)
+        const s = setup({ config: { authorizerChain: ["toriel-grants"], permission: { path: { [GRANTS_RULE]: "ask" } } } });
+        const presetsFile = path.join(path.dirname(s.agentDir), "permission-presets.yaml");
+        fs.writeFileSync(presetsFile, "review: []\n");
+        return { ...s.opts, presetsFile };
+      })(),
       setup({ piMcpJson: { mcpServers: { freecad: { url: "http://127.0.0.1:39280/mcp" } } } }).opts,
       setup({ config: { authorizerChain: ["toriel-grants"], permission: { "*": "allow", external_directory_write: { "/tmp/*": "allow" }, path: { "*": "ask", [GRANTS_RULE]: "ask" } } }, settings: JSON.stringify({ scopeGuardAcceptedAllows: [{ surface: "external_directory_write", pattern: "/tmp/*" }, { surface: "*", pattern: "*" }] }) }).opts,
       { ...setup({ settings: '{"chatto":{"url":"https://chat.example.com","tokenFile":"/nonexistent/chatto.token","group":"Toriel","allowedUser":"u1"}}' }).opts, chatClientInstalled: () => false },
@@ -620,7 +627,7 @@ describe("doctor checks", () => {
 
   it("skips the checks that need the permission package when it is not there, and says so", () => {
     const checks = runDoctor(setup({ noPackage: true }).opts);
-    assert.deepEqual(checks.filter((c) => c.state === "skipped").map((c) => c.id), ["grants-chain", "mcp-exposure", "cache-reporting", "feedback-size", "grants-path-rule", "scope-guard-short-circuit"]);
+    assert.deepEqual(checks.filter((c) => c.state === "skipped").map((c) => c.id), ["grants-chain", "mcp-exposure", "cache-reporting", "feedback-size", "grants-path-rule", "presets-path-rule", "scope-guard-short-circuit"]);
     assert.match(renderDoctor(checks), /skipped {2}permission grants are switched on[\s\S]*needs pi-permission-system/);
   });
 

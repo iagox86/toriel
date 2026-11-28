@@ -4,7 +4,7 @@ import { parseCommandLine } from "../src/cli.ts";
 import { SESSION_COMMANDS, SWITCHER_COMMANDS } from "../src/commands.ts";
 import type { Host } from "../src/host.ts";
 import { durationWords, grantChoice, grantLabel, grantListing } from "../src/permission-format.ts";
-import { permissionCompletions, runPermissions } from "../src/permission-commands.ts";
+import { loadedText, permissionCompletions, presetListing, runPermissions, savedText } from "../src/permission-commands.ts";
 import type { GrantView } from "../src/shared.ts";
 
 const NOW = new Date(2026, 10, 1, 12, 0, 0);
@@ -67,7 +67,7 @@ describe("/permissions parsing", () => {
 
 describe("/permissions completion", () => {
   it("completes the action, then the surface after add, then the lifetime after --for", () => {
-    assert.deepEqual(permissionCompletions("").map((c) => (typeof c === "string" ? c : c.value)), ["list", "add", "revoke", "restore"]);
+    assert.deepEqual(permissionCompletions("").map((c) => (typeof c === "string" ? c : c.value)), ["list", "add", "revoke", "restore", "save", "load", "presets", "preset"]);
     assert.deepEqual(permissionCompletions("re").map((c) => (typeof c === "string" ? c : c.value)), ["revoke", "restore"]);
     assert.deepEqual(permissionCompletions("add b").map((c) => (typeof c === "string" ? c : c.value)), ["add bash"]);
     assert.deepEqual(permissionCompletions("add bash git --for ").map((c) => (typeof c === "string" ? c : c.value)), ["add bash git --for 30m", "add bash git --for 1h", "add bash git --for 8h", "add bash git --for session"]);
@@ -182,5 +182,98 @@ describe("grant formatting", () => {
     assert.equal(durationWords("30m"), "30 minutes");
     assert.equal(durationWords("2d"), "2 days");
     assert.equal(durationWords("1h30m"), "1h30m");
+  });
+});
+
+describe("/permissions presets (ticket 357)", () => {
+  const values = (cs: ReturnType<typeof permissionCompletions>) => cs.map((c) => (typeof c === "string" ? c : c.value));
+  const notes = (cs: ReturnType<typeof permissionCompletions>) => cs.map((c) => (typeof c === "string" ? "" : (c.description ?? "")));
+  const choices = {
+    current: "review",
+    presets: [
+      { name: "board", grants: [{ surface: "bash", pattern: "npm run *" }] },
+      { name: "review", grants: [{ surface: "mcp", pattern: "mcp__github__add_issue_comment" }, { surface: "mcp", pattern: "mcp__github__pull_request_review_write" }] },
+      { name: "release", grants: [] },
+    ],
+  };
+
+  it("completes preset names after load, the current one first and marked, filtered by prefix", () => {
+    assert.deepEqual(values(permissionCompletions("load ", choices)), ["load review", "load board", "load release"]);
+    assert.match(notes(permissionCompletions("load ", choices))[0] as string, /^\(current\) 2 grants: mcp__github__add_issue_comment/);
+    assert.deepEqual(values(permissionCompletions("load re", choices)), ["load review", "load release"]);
+    assert.deepEqual(values(permissionCompletions("load ", { presets: [] })), []);
+    assert.deepEqual(values(permissionCompletions("load ")), [], "no list fetched: nothing offered");
+  });
+
+  it("says in the save dropdown what a save will do", () => {
+    const cs = permissionCompletions("save ", choices);
+    assert.deepEqual(values(cs), ["save review", "save board", "save release"]);
+    assert.equal(notes(cs)[0], "(current: adds this session's new grants)");
+    assert.match(notes(cs)[1] as string, /^\(exists: replaces it, needs --force\)/);
+    assert.deepEqual(values(permissionCompletions("save --force b", choices)), ["save --force board"]);
+  });
+
+  it("completes preset delete and its names", () => {
+    assert.deepEqual(values(permissionCompletions("preset ", choices)), ["preset delete "]);
+    assert.deepEqual(values(permissionCompletions("preset delete b", choices)), ["preset delete board"]);
+    assert.deepEqual(values(permissionCompletions("pre", choices)), ["presets", "preset"]);
+  });
+
+  function presetHost(reply: (cmd: Record<string, unknown>) => unknown) {
+    const requests: Array<Record<string, unknown>> = [];
+    const notices: string[] = [];
+    const panels: Array<{ title: string; choices: string[]; pick: (c: string) => void }> = [];
+    const info: string[] = [];
+    const host = {
+      notify: (m: string) => void notices.push(m),
+      tui: { requestRender: () => {} },
+      infoPanel: { show: (t: string) => void info.push(t) },
+      choicePanel: { open: (title: string, cs: string[], _current: unknown, pick: (c: string) => void) => void panels.push({ title, choices: cs, pick }) },
+      request: async (cmd: Record<string, unknown>) => {
+        requests.push(cmd);
+        return reply(cmd);
+      },
+    };
+    return { host: host as unknown as Host, requests, notices, panels, info };
+  }
+  const list = { ...choices, file: "/home/u/.config/toriel/permission-presets.yaml" };
+
+  it("a bare load opens a pick list of the presets, current first; picking one loads it", async () => {
+    const f = presetHost((cmd) => (cmd.action === "list" ? list : { name: cmd.name, created: false, added: ['bash "npm run *"'], skipped: [] }));
+    await runPermissions(f.host, parse("/permissions load"), 4);
+    assert.equal(f.panels[0]?.title, "Load which permission preset?");
+    assert.match(f.panels[0]?.choices[0] ?? "", /^review \(current\) {2}2 grants/);
+    f.panels[0]?.pick(f.panels[0].choices[1] as string);
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(f.requests.at(-1), { type: "permission_preset", action: "load", session: 4, name: "board", for: undefined });
+    assert.equal(f.notices.at(-1), 'loaded board: granted bash "npm run *"');
+  });
+
+  it("sends save with its name and --force, and needs a session for save and load", async () => {
+    const f = presetHost(() => ({ name: "board", created: false, count: 2, added: ['mcp "x"'], removed: [], skipped: [] }));
+    await runPermissions(f.host, parse("/permissions save board --force"), 4);
+    assert.deepEqual(f.requests[0], { type: "permission_preset", action: "save", session: 4, name: "board", force: true });
+    assert.equal(f.notices[0], 'board: +1 grant (mcp "x")');
+    await runPermissions(f.host, parse("/permissions save", "switcher"), undefined);
+    assert.match(f.notices.at(-1) ?? "", /open the session first/);
+    await runPermissions(f.host, parse("/permissions preset remove x"), 4);
+    assert.match(f.notices.at(-1) ?? "", /the action is delete/);
+  });
+
+  it("words what a save and a load did", () => {
+    assert.equal(savedText({ name: "r", created: true, count: 3, added: [], removed: [], skipped: [] }), "saved preset r: 3 grants");
+    assert.equal(savedText({ name: "r", created: false, count: 3, added: [], removed: [], skipped: ["path_write"] }), "r: no change; 1 file-path grant not saved (pi allows those only as a prompt answer)");
+    assert.equal(savedText({ name: "r", created: false, count: 1, added: ["a"], removed: ["b", "c"], skipped: [] }), "r: +1 grant (a), -2 grants (b, c)");
+    assert.equal(loadedText({ name: "github-reveiw", created: true, suggest: "github-review", added: [], skipped: [] }), "github-reveiw is a new preset: what you approve here goes into it on /permissions save (did you mean github-review?)");
+    assert.equal(loadedText({ name: "r", created: false, added: [], skipped: ['bash "ls" (already granted)'], denied: [] }), 'loaded r: nothing new; skipped bash "ls" (already granted)');
+    assert.match(loadedText({ name: "r", created: false, added: ['bash "git push"'], skipped: [], denied: ['bash "git push"'] }), /your pi permission rules deny bash "git push", so that grant can never take effect/);
+  });
+
+  it("lists the presets with their grants and marks the current one", () => {
+    const text = presetListing({ ...list, presets: [...list.presets] });
+    assert.match(text, /^Permission presets \(\/home\/u\/\.config\/toriel\/permission-presets\.yaml\)/);
+    assert.match(text, /\nreview \(current\)\n {2}mcp "mcp__github__add_issue_comment"\n/);
+    assert.match(text, /\nrelease\n {2}\(no grants\)/);
+    assert.match(presetListing({ presets: [], file: "/f" }), /No presets yet/);
   });
 });

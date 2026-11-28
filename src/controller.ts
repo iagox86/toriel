@@ -274,6 +274,7 @@ class Controller {
           thinkingLevels: () => this.completions.thinkingLevels(),
           groups: () => this.switching.groups.groups,
           mcpServers: () => this.completions.mcpServers(),
+          presets: () => this.completions.presets(),
           agents: () => loadAgents(process.cwd()).agents,
         },
       })),

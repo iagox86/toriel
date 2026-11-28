@@ -12,6 +12,11 @@ describe("status line: permissions", () => {
     assert.match(render(meta({ grants: 1 })), /permissions 1(?!,)/);
   });
 
+  it("names the session's current permission preset (ticket 357), also before it has grants", () => {
+    assert.match(render(meta({ grants: 5, grantPreset: "review" })), /permissions 5 \(review\)/);
+    assert.match(render(meta({ grantPreset: "review" })), /permissions 0 \(review\)/);
+  });
+
   it("warns when saved permissions are waiting to be turned on, and says how", () => {
     assert.match(render(meta({ grantsSaved: 1 })), /1 saved permission off \(\/permissions restore\)/);
     assert.match(render(meta({ grantsSaved: 3 })), /3 saved permissions off/);

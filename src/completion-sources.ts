@@ -3,6 +3,7 @@
 // answer is kept briefly, per session.
 import type { Host } from "./host.ts";
 import { type McpServer, parseMcpStatus } from "./mcp.ts";
+import type { PresetChoices } from "./cli.ts";
 import type { SessionMeta } from "./shared.ts";
 
 const SHORT_MS = 10_000;
@@ -67,6 +68,24 @@ export class CompletionSources {
   /** Thinking levels the viewed session's model supports; keyed by model too, since /model changes them. */
   thinkingLevels(): Promise<string[]> {
     return this.lookup("think", LONG_MS, (m) => m.model, async (m) => ((await this.h.request({ type: "think", session: m.id })) as { levels: string[] }).levels, []);
+  }
+
+  /** Permission presets, with the viewed session's current one (a sleeping session too: the daemon only reads its file and its grants). */
+  async presets(): Promise<PresetChoices> {
+    const meta = this.h.switching.isOpen || !this.h.viewing ? undefined : this.h.metaForPath(this.h.viewing);
+    const key = String(meta?.id ?? "switcher");
+    const hit = this.cache.get("presets");
+    if (hit && hit.key === key && Date.now() - hit.at < SHORT_MS) {
+      return hit.value as PresetChoices;
+    }
+    try {
+      const r = (await this.h.request({ type: "permission_preset", action: "list", session: meta?.id })) as PresetChoices;
+      const value = { presets: r.presets, current: r.current };
+      this.cache.set("presets", { key, at: Date.now(), value });
+      return value;
+    } catch {
+      return { presets: [] };
+    }
   }
 
   /** MCP servers of the viewed session. */

@@ -38,7 +38,7 @@ export const AUTO_DISMISSED_NOTICE = "dismissed automatically";
 /** How the notice for a skill the agent read begins (ticket 317): a controller docks the durable one under the read call. */
 export const SKILL_LOADED_NOTICE = "skill loaded(";
 
-export const PROTOCOL = 23; // 23: the goal command's `history` action (a session's goal events, kept after a clear) and GoalSummary.at, ticket 348; 22: the goal command (SessionMeta.goal/goalDone, the sessions broadcast's `goals` map, and clear answering the removed goal record; ticket 258); 21: notice's optional toolCallId (a skill load note docks under that call by id), ticket 317; 20: SessionMeta.subagent.note (why a subagent ended early, or anything else the parent should know; the switcher shows it on a limit/failed/stopped row, ticket 324); 19: chat_status's optional `problem` and `session`, and SessionMeta.chatProblem (what went wrong in the chat bridge, shown in the status line and as a durable notice, ticket 283); 18: the read_history command (a session's conversation as a digest, for the chat bridge to show a published session's past, ticket 279); 17: observe_dialogs, the ui_resolved message, and the optional `source` of ui_response and prompt (any controller can watch and answer a dialog, the first answer wins, ticket 270); 16: the publish command and SessionMeta.published/chatUp (a session shown in chat, ticket 269); 15: auto_mode/plan_mode's optional `quiet` and the mode_notice command (the shift+tab cycle announces only the mode it settles on, ticket 236); 14: spawn's optional `model` (a new session starts on that model, /new -m, ticket 247); 13: the feedback_snapshot command (the daemon's state for a /feedback bundle, ticket 239); 12: the plan_mode command and SessionMeta.plan/tasks (a read-only session until the user approves a plan, ticket 229; the agent's task list, ticket 228); 11: the deny_after command (deny a permission prompt nobody answers in time, ticket 88); 10: the auto_mode command and SessionMeta.auto/autoUntil (a session that allows its permission prompts except the sketchy ones, ticket 213); 9: watch_add's optional `by` ("agent": a file trigger an agent made through toriel_watch_create, held to the agent limits); 8: permission_check's optional `probe` (answer from the grants without remembering a suggestion for a dialog; the reply says `expiresAt`), for the toriel_permission_check tool; 7: spawn's optional `wake` (start a sleeping session because the user typed a command into it; answers `woke: false` with a reason instead of starting a file another pi may have open); 6: 6: rename and adopt answer with the applied `name` and `nameVerified` (the daemon makes names unique); 5: file-path prompts carry grant rows, and permission_add's `dialog` (4: the watch_add command (file-trigger schedules); 3: agent_spawn's optional cwd; 2: the `cd` command and adopt's `keepPermissions`)
+export const PROTOCOL = 24; // 24: the permission_preset command and SessionMeta.grantPreset (permission presets, ticket 357); 23: the goal command's `history` action (a session's goal events, kept after a clear) and GoalSummary.at, ticket 348; 22: the goal command (SessionMeta.goal/goalDone, the sessions broadcast's `goals` map, and clear answering the removed goal record; ticket 258); 21: notice's optional toolCallId (a skill load note docks under that call by id), ticket 317; 20: SessionMeta.subagent.note (why a subagent ended early, or anything else the parent should know; the switcher shows it on a limit/failed/stopped row, ticket 324); 19: chat_status's optional `problem` and `session`, and SessionMeta.chatProblem (what went wrong in the chat bridge, shown in the status line and as a durable notice, ticket 283); 18: the read_history command (a session's conversation as a digest, for the chat bridge to show a published session's past, ticket 279); 17: observe_dialogs, the ui_resolved message, and the optional `source` of ui_response and prompt (any controller can watch and answer a dialog, the first answer wins, ticket 270); 16: the publish command and SessionMeta.published/chatUp (a session shown in chat, ticket 269); 15: auto_mode/plan_mode's optional `quiet` and the mode_notice command (the shift+tab cycle announces only the mode it settles on, ticket 236); 14: spawn's optional `model` (a new session starts on that model, /new -m, ticket 247); 13: the feedback_snapshot command (the daemon's state for a /feedback bundle, ticket 239); 12: the plan_mode command and SessionMeta.plan/tasks (a read-only session until the user approves a plan, ticket 229; the agent's task list, ticket 228); 11: the deny_after command (deny a permission prompt nobody answers in time, ticket 88); 10: the auto_mode command and SessionMeta.auto/autoUntil (a session that allows its permission prompts except the sketchy ones, ticket 213); 9: watch_add's optional `by` ("agent": a file trigger an agent made through toriel_watch_create, held to the agent limits); 8: permission_check's optional `probe` (answer from the grants without remembering a suggestion for a dialog; the reply says `expiresAt`), for the toriel_permission_check tool; 7: spawn's optional `wake` (start a sleeping session because the user typed a command into it; answers `woke: false` with a reason instead of starting a file another pi may have open); 6: 6: rename and adopt answer with the applied `name` and `nameVerified` (the daemon makes names unique); 5: file-path prompts carry grant rows, and permission_add's `dialog` (4: the watch_add command (file-trigger schedules); 3: agent_spawn's optional cwd; 2: the `cd` command and adopt's `keepPermissions`)
 /** Which toriel code a process runs (build-id.ts). */
 export interface BuildInfo {
   /** Hash of the source; the only thing compared. */
@@ -161,6 +161,8 @@ export interface SessionMeta {
   autoUntil?: number;
   nextGrantExpiry?: number;
   grantsSaved?: number;
+  /** The permission preset the session is working with (ticket 357): the one it last loaded or saved, which a bare /permissions save updates. */
+  grantPreset?: string;
   /** Subagent spawns this session asked for that wait for a free slot (ticket 345): they have no session yet, so the row counts them. */
   spawnsQueued?: number;
   /** The session's child is being started (a prompt, message or schedule woke it; ticket 352): busy before it is active. */
@@ -328,6 +330,12 @@ type ClientCommandBody =
   | { type: "permission_revoke"; id?: string; session?: number; uuid?: string; ref?: string; all?: boolean }
   /** Activate the grants a session had saved before the daemon restarted. */
   | { type: "permission_restore"; id?: string; session?: number; uuid?: string }
+  /**
+   * Permission presets (ticket 357), kept in ~/.config/toriel/permission-presets.yaml. `list` answers {presets: PresetView[], current?, problem?};
+   * `save` writes the session's active grants as `name` (or its current preset when `name` is left out); `load` grants a preset to the
+   * session (an unknown name grants nothing and starts a new preset); `delete` removes one. A user action: only a controller may send it.
+   */
+  | { type: "permission_preset"; id?: string; action: "list" | "save" | "load" | "delete"; session?: number; uuid?: string; name?: string; force?: boolean; for?: string }
   /** Find a session from a UUID, UUID prefix, `#number` or name; the response is {uuid, name, file, id?} (id = daemon number when the daemon holds it). */
   | { type: "resolve"; id?: string; query: string }
   /** Show a session in chat (`on` omitted: toggle) or stop showing it; keyed by UUID, so a sleeping session can be published. Answers `{ published }`. */
@@ -399,6 +407,12 @@ type ClientCommandBody =
 export interface PermissionGrantSpec {
   surface: string;
   pattern: string;
+}
+
+/** A permission preset as controllers see it (ticket 357). */
+export interface PresetView {
+  name: string;
+  grants: Array<{ surface: string; pattern: string; note?: string }>;
 }
 
 /** A permission grant as controllers see it. */

@@ -1,0 +1,173 @@
+// Permission presets (ticket 357): named sets of grants kept in ~/.config/toriel/permission-presets.yaml, so a session with a
+// known job (a code reviewer that posts to GitHub) can start with the few writes it needs. The file is configuration you can
+// edit by hand and sync; it is protected like the grants file (protectedPaths), and a preset grants nothing until the user
+// loads it. Pure apart from reading and writing the file.
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { parseDocument, stringify } from "yaml";
+import { configDir } from "./config-dir.ts";
+import { type Grant, isCappedSurface } from "./permissions.ts";
+import { writeFileAtomic } from "./util.ts";
+
+/** One grant of a preset: what a session gets when the preset is loaded. */
+export interface PresetGrant {
+  surface: string;
+  pattern: string;
+  note?: string;
+}
+
+export interface PresetFile {
+  presets: Map<string, PresetGrant[]>;
+  /** What is wrong with the file (it still loads what it can), or undefined. */
+  problem?: string;
+}
+
+/** Where the presets live: beside settings.yaml; TORIEL_PERMISSION_PRESETS overrides it. */
+export function presetsFile(env: NodeJS.ProcessEnv = process.env): string {
+  return env.TORIEL_PERMISSION_PRESETS || path.join(configDir(env), "permission-presets.yaml");
+}
+
+/** Why `name` cannot name a preset, or undefined when it can. */
+export function presetNameProblem(name: string): string | undefined {
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) ? undefined : `"${name}" is not a preset name: use letters, digits, ".", "_" and "-" (up to 64, starting with a letter or digit)`;
+}
+
+/** The note `load` puts on the grants it makes when the preset entry has none; `save` does not copy it back. */
+export function loadNote(name: string): string {
+  return `preset ${name}`;
+}
+
+/** Read the preset file. A missing file is no presets; a broken one says so and keeps what it could read. */
+export function readPresets(file: string = presetsFile()): PresetFile {
+  let raw: string;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return { presets: new Map() };
+    }
+    return { presets: new Map(), problem: `cannot read ${file}: ${(err as Error).message}` };
+  }
+  const doc = parseDocument(raw);
+  if (doc.errors.length > 0) {
+    return { presets: new Map(), problem: `${file} is not valid YAML: ${doc.errors[0]?.message.split("\n")[0] ?? "parse error"}` };
+  }
+  const data: unknown = doc.toJS();
+  if (data === null || data === undefined) {
+    return { presets: new Map() };
+  }
+  if (typeof data !== "object" || Array.isArray(data)) {
+    return { presets: new Map(), problem: `${file} should map preset names to lists of grants` };
+  }
+  const presets = new Map<string, PresetGrant[]>();
+  const problems: string[] = [];
+  for (const [name, list] of Object.entries(data as Record<string, unknown>)) {
+    const bad = presetNameProblem(name);
+    if (bad) {
+      problems.push(bad);
+      continue;
+    }
+    if (!Array.isArray(list)) {
+      problems.push(`"${name}" should be a list of grants`);
+      continue;
+    }
+    const grants: PresetGrant[] = [];
+    for (const g of list) {
+      const e = g as Partial<PresetGrant> | null;
+      if (!e || typeof e.surface !== "string" || typeof e.pattern !== "string" || !e.surface.trim() || !e.pattern.trim()) {
+        problems.push(`"${name}" has an entry without a surface and a pattern`);
+        continue;
+      }
+      grants.push({ surface: e.surface.trim(), pattern: e.pattern.trim(), ...(typeof e.note === "string" && e.note ? { note: e.note } : {}) });
+    }
+    presets.set(name, grants);
+  }
+  return { presets, problem: problems.length > 0 ? `${file}: ${problems.join("; ")}` : undefined };
+}
+
+/** Write the presets (sorted by name, one flow-style line per grant), 0600, atomically. */
+export function writePresets(presets: ReadonlyMap<string, readonly PresetGrant[]>, file: string = presetsFile()): void {
+  const names = [...presets.keys()].sort();
+  const body = names
+    .map((name) => {
+      const grants = presets.get(name) ?? [];
+      const lines = grants.map((g) => `  - ${stringify({ surface: g.surface, pattern: g.pattern, ...(g.note ? { note: g.note } : {}) }, { collectionStyle: "flow", lineWidth: 0 }).trim()}`);
+      return `${stringify(name).trim()}:${lines.length > 0 ? `\n${lines.join("\n")}` : " []"}`;
+    })
+    .join("\n");
+  const head = "# toriel permission presets: /permissions save NAME writes one, /permissions load NAME grants it to a session.\n# Each entry is a grant: surface (bash, mcp, tool, skill) and pattern (a glob; MCP tools are mcp__<server>__<tool>).\n";
+  writeFileAtomic(file, `${head}${body}${body ? "\n" : ""}`, 0o600);
+}
+
+/** What a save keeps of a session's grants: surface, pattern and a note of the user's own; file-path grants are skipped (pi allows them only as a prompt answer). */
+export function presetFromGrants(grants: readonly Grant[]): { keep: PresetGrant[]; skipped: Grant[] } {
+  const keep: PresetGrant[] = [];
+  const skipped: Grant[] = [];
+  const seen = new Set<string>();
+  for (const g of grants) {
+    if (isCappedSurface(g.surface)) {
+      skipped.push(g);
+      continue;
+    }
+    const key = `${g.surface}\0${g.pattern}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    const note = g.note && !/^preset \S+$/.test(g.note) ? g.note : undefined;
+    keep.push({ surface: g.surface, pattern: g.pattern, ...(note ? { note } : {}) });
+  }
+  return { keep, skipped };
+}
+
+/** The grants `next` adds to `before` and the ones it drops, by surface and pattern. */
+export function presetDiff(before: readonly PresetGrant[], next: readonly PresetGrant[]): { added: PresetGrant[]; removed: PresetGrant[] } {
+  const key = (g: PresetGrant) => `${g.surface}\0${g.pattern}`;
+  const had = new Set(before.map(key));
+  const has = new Set(next.map(key));
+  return { added: next.filter((g) => !had.has(key(g))), removed: before.filter((g) => !has.has(key(g))) };
+}
+
+/** An existing name one edit (insert, delete, substitute, or swap two neighbours) away from `name`, for a typo hint. */
+export function didYouMean(name: string, names: Iterable<string>): string | undefined {
+  for (const n of names) {
+    if (n !== name && oneEditApart(name.toLowerCase(), n.toLowerCase())) {
+      return n;
+    }
+  }
+  return undefined;
+}
+
+function oneEditApart(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (Math.abs(a.length - b.length) > 1) {
+    return false;
+  }
+  if (a.length === b.length) {
+    const diff = [...a].flatMap((c, i) => (c === b[i] ? [] : [i]));
+    if (diff.length === 1) {
+      return true;
+    }
+    const [i, j] = diff;
+    return diff.length === 2 && j === (i as number) + 1 && a[i as number] === b[j] && a[j] === b[i as number];
+  }
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  for (let i = 0; i < long.length; i++) {
+    if (long.slice(0, i) + long.slice(i + 1) === short) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** A preset's grants as one short line, cut to `width`: `3 grants: mcp__github__add_issue_comment, ...`. */
+export function presetSummary(grants: readonly PresetGrant[], width = 70): string {
+  const head = `${grants.length} grant${grants.length === 1 ? "" : "s"}`;
+  if (grants.length === 0) {
+    return head;
+  }
+  const line = `${head}: ${grants.map((g) => (g.surface === "mcp" || g.surface === "bash" ? g.pattern : `${g.surface} ${g.pattern}`)).join(", ")}`;
+  return line.length <= width ? line : `${line.slice(0, Math.max(0, width - 3))}...`;
+}

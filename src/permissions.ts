@@ -49,10 +49,22 @@ export interface NewGrant {
   note?: string;
 }
 
+/**
+ * The preset a session is working with (ticket 357): the name it last loaded or saved, the default for a bare
+ * `/permissions save`, and the distinct presets that went into its grants since then. It grants nothing.
+ */
+export interface SessionPreset {
+  name: string;
+  /** Presets whose grants the session holds since its last save (the saved one counts); more than one refuses a bare save. */
+  loaded: string[];
+}
+
 interface StoreFile {
   version: 1;
   nextId: number;
   grants: Grant[];
+  /** Each session's current preset, by session UUID (ticket 357). */
+  presets?: Record<string, SessionPreset>;
 }
 
 /**
@@ -136,6 +148,7 @@ export class GrantStore {
   private readonly grants = new Map<number, Grant>();
   /** Ids read from the file and not yet restored. */
   private readonly dormant = new Set<number>();
+  private readonly presets = new Map<string, SessionPreset>();
   private nextId = 1;
 
   constructor(file: string, now: () => number = Date.now, limits: GrantLimits = DEFAULT_GRANT_LIMITS) {
@@ -157,7 +170,44 @@ export class GrantStore {
       this.dormant.add(g.id);
       this.nextId = Math.max(this.nextId, g.id + 1);
     }
+    for (const [session, p] of Object.entries(data.presets && typeof data.presets === "object" ? data.presets : {})) {
+      if (p && typeof p.name === "string" && Array.isArray(p.loaded)) {
+        this.presets.set(session, { name: p.name, loaded: p.loaded.filter((x): x is string => typeof x === "string") });
+      }
+    }
     this.save();
+  }
+
+  /** The preset a session is working with, if any (ticket 357). */
+  preset(session: string): SessionPreset | undefined {
+    const p = this.presets.get(session);
+    return p ? { name: p.name, loaded: [...p.loaded] } : undefined;
+  }
+
+  /** The session loaded `name`: it becomes current, and joins the presets loaded since the last save. */
+  presetLoaded(session: string, name: string): void {
+    const loaded = this.presets.get(session)?.loaded ?? [];
+    this.presets.set(session, { name, loaded: loaded.includes(name) ? loaded : [...loaded, name] });
+    this.save();
+  }
+
+  /** The session saved its grants as `name`: that is now current and all its grants are that preset's. */
+  presetSaved(session: string, name: string): void {
+    this.presets.set(session, { name, loaded: [name] });
+    this.save();
+  }
+
+  /** A preset was deleted: no session has it as current any more. Returns the sessions that did. */
+  presetGone(name: string): string[] {
+    const had = [...this.presets.entries()].filter(([, p]) => p.name === name).map(([s]) => s);
+    for (const s of had) {
+      this.presets.delete(s);
+    }
+    for (const p of this.presets.values()) {
+      p.loaded = p.loaded.filter((x) => x !== name);
+    }
+    this.save();
+    return had;
   }
 
   /** Live grants (expired ones are not listed), oldest first. */
@@ -251,7 +301,12 @@ export class GrantStore {
       this.grants.set(copy.id, copy);
       copies.push(copy);
     }
-    if (copies.length > 0) {
+    // the copy works on the same preset, so a save from it updates that preset (ticket 357)
+    const preset = this.presets.get(from);
+    if (preset) {
+      this.presets.set(to, { name: preset.name, loaded: [...preset.loaded] });
+    }
+    if (copies.length > 0 || preset) {
       this.save();
     }
     return copies;
@@ -275,7 +330,7 @@ export class GrantStore {
       this.grants.delete(g.id);
       this.dormant.delete(g.id);
     }
-    if (gone.length > 0) {
+    if (this.presets.delete(session) || gone.length > 0) {
       this.save();
     }
     return gone;
@@ -334,7 +389,7 @@ export class GrantStore {
   }
 
   private save(): void {
-    const data: StoreFile = { version: 1, nextId: this.nextId, grants: [...this.grants.values()].sort((a, b) => a.id - b.id) };
+    const data: StoreFile = { version: 1, nextId: this.nextId, grants: [...this.grants.values()].sort((a, b) => a.id - b.id), ...(this.presets.size > 0 ? { presets: Object.fromEntries(this.presets) } : {}) };
     writeJsonAtomic(this.file, data, 0o600);
   }
 }

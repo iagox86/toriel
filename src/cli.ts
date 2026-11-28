@@ -4,6 +4,13 @@
 // works from that, so adding a command needs no parsing code.
 import { Command, CommanderError } from "commander";
 import type { McpServer } from "./mcp.ts";
+import type { PresetView } from "./shared.ts";
+
+/** The permission presets and the viewed session's current one, for tab completion (ticket 357). */
+export interface PresetChoices {
+  presets: PresetView[];
+  current?: string;
+}
 import { errText } from "./util.ts";
 
 /** Live data an argument completer may draw on. */
@@ -18,6 +25,8 @@ export interface CompletionSources {
   mcpServers(): Promise<McpServer[]>;
   /** Agent profiles usable for a new session: name and one-line description. */
   agents(): Array<{ name: string; description: string }>;
+  /** Permission presets, with the viewed session's current one (ticket 357). */
+  presets?(): Promise<PresetChoices>;
 }
 
 /** A completion with a note shown beside it in the popup; a bare string has none. */
