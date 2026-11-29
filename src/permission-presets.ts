@@ -2,6 +2,7 @@
 // known job (a code reviewer that posts to GitHub) can start with the few writes it needs. The file is configuration you can
 // edit by hand and sync; it is protected like the grants file (protectedPaths), and a preset grants nothing until the user
 // loads it. Pure apart from reading and writing the file.
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseDocument, stringify } from "yaml";
@@ -218,4 +219,98 @@ export function presetSummary(grants: readonly PresetGrant[], width = 70): strin
   }
   const line = `${head}: ${grants.map((g) => (g.surface === "mcp" || g.surface === "bash" ? g.pattern : `${g.surface} ${g.pattern}`)).join(", ")}`;
   return line.length <= width ? line : `${line.slice(0, Math.max(0, width - 3))}...`;
+}
+
+/** The file's bytes as a short hash, or "" when there is none: how the book tells an edit made outside toriel from its own writes. */
+function fileHash(file: string): string {
+  try {
+    return createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The presets as the daemon holds them (by-reference presets, Ron 2026-11-29): read from the file once when the daemon starts and
+ * when the user asks for a reload, changed only by user commands, and written by the daemon alone. A session bound to a preset gets
+ * its grants live from here, so a save reaches every session on it at once. An edit to the file made outside toriel is never picked
+ * up silently - that would let an agent that slipped a line into the file grant it to every bound session there and then: a write
+ * refuses while the file differs from what the book last read or wrote, and `reload` (a user command) reads it and says what changed.
+ */
+export class PresetBook {
+  readonly file: string;
+  private presets = new Map<string, PresetGrant[]>();
+  private problemText: string | undefined;
+  private hash = "";
+
+  constructor(file: string = presetsFile()) {
+    this.file = file;
+  }
+
+  /** Read the file (daemon start, or the user's reload); returns what changed per preset. */
+  load(): { added: Map<string, PresetGrant[]>; removed: Map<string, PresetGrant[]> } {
+    const before = this.presets;
+    const r = readPresets(this.file);
+    this.presets = r.presets;
+    this.problemText = r.problem;
+    this.hash = fileHash(this.file);
+    const added = new Map<string, PresetGrant[]>();
+    const removed = new Map<string, PresetGrant[]>();
+    for (const name of new Set([...before.keys(), ...this.presets.keys()])) {
+      const d = presetDiff(before.get(name) ?? [], this.presets.get(name) ?? []);
+      if (d.added.length > 0) {
+        added.set(name, d.added);
+      }
+      if (d.removed.length > 0) {
+        removed.set(name, d.removed);
+      }
+    }
+    return { added, removed };
+  }
+
+  /** Why the file could not be read in full, if it could not. */
+  get problem(): string | undefined {
+    return this.problemText;
+  }
+
+  get(name: string): readonly PresetGrant[] | undefined {
+    return this.presets.get(name);
+  }
+
+  names(): string[] {
+    return [...this.presets.keys()].sort((a, b) => a.localeCompare(b));
+  }
+
+  /** Has the file changed since the book last read or wrote it (an edit outside toriel)? */
+  changedOutside(): boolean {
+    return fileHash(this.file) !== this.hash;
+  }
+
+  /** Why a change cannot be written now, or undefined: a file that did not parse, or one edited outside toriel since. */
+  writeProblem(): string | undefined {
+    if (this.problemText) {
+      return `${this.problemText} - fix the file, then /permissions presets reload`;
+    }
+    if (this.changedOutside()) {
+      return `${this.file} was changed outside toriel: /permissions presets reload reads it and says what changed (nothing is written over it until then)`;
+    }
+    return undefined;
+  }
+
+  /** Set (or with undefined, delete) a preset and write the file; throws, changing nothing, when writeProblem says so. */
+  put(name: string, grants: readonly PresetGrant[] | undefined): void {
+    const why = this.writeProblem();
+    if (why) {
+      throw new Error(why);
+    }
+    const next = new Map(this.presets);
+    if (grants === undefined) {
+      next.delete(name);
+    } else {
+      next.set(name, [...grants]);
+    }
+    writePresets(next, this.file);
+    this.presets = next;
+    this.hash = fileHash(this.file);
+  }
 }

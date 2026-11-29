@@ -55,6 +55,7 @@ import { TipService } from "./daemon-tips.ts";
 import { DaemonNaming } from "./daemon-naming.ts";
 import { errText, rotateLog } from "./util.ts";
 import { GoalIdleReminders, goalIdleDelay } from "./daemon-goal-idle.ts";
+import { PresetBook } from "./permission-presets.ts";
 
 /** Wire the daemon's collaborators together; `shutdown` is late-bound because they need each other first. */
 /** A whole number of milliseconds from an env var; anything else (unset, negative, not a number) is undefined. */
@@ -103,6 +104,13 @@ function createContext(shutdown: () => void): DaemonContext {
   const subagentLimits = { ...fromSettings, idleMs: keepMsFrom(process.env.TORIEL_SUBAGENT_IDLE_MS, fromSettings.idleMs), maxMs: keepMsFrom(process.env.TORIEL_SUBAGENT_MAX_MS, fromSettings.maxMs) };
   const bridges = new BridgeTracker();
   const grants = new GrantStore(PERMISSIONS_FILE, Date.now, { perSession: loadSettings().settings.permissionGrantLimit ?? DEFAULT_GRANT_LIMITS.perSession });
+  // presets by reference (tickets 364-367): read once now, then changed only by user commands; a session on a preset has its grants live
+  const presetBook = new PresetBook();
+  presetBook.load();
+  if (presetBook.problem) {
+    log(`permission presets: ${presetBook.problem}`);
+  }
+  grants.setPresetSource((name) => presetBook.get(name));
   const children = new ChildManager(hub, usage, bridges, subagentLimits, grants);
   // the scheduler's host reads the context lazily, so it can be built inside it
   // every scheduler event may have changed the set of schedules, so the file watches ("on change" schedules, board 98) follow it
@@ -124,7 +132,7 @@ function createContext(shutdown: () => void): DaemonContext {
     },
   );
   const naming = new DaemonNaming(registry, hub);
-  const ctx: DaemonContext = { registry, hub, children, presence, bridges, scheduler, watches: new WatchManager(scheduler, new FileWatcher()), grants, published: new PublishedStore(PUBLISHED_FILE), goals: new GoalStore(GOALS_FILE), tips: new TipService({ file: TIPS_FILE, log, busy: () => registry.all().some((s) => s.streaming) }), subagents: new SubagentManager(() => ctx, subagentLimits, subagentKeepMs(startSettings, process.env.TORIEL_SUBAGENT_KEEP_MS)), naming, shutdown };
+  const ctx: DaemonContext = { registry, hub, children, presence, bridges, scheduler, watches: new WatchManager(scheduler, new FileWatcher()), grants, presets: presetBook, published: new PublishedStore(PUBLISHED_FILE), goals: new GoalStore(GOALS_FILE), tips: new TipService({ file: TIPS_FILE, log, busy: () => registry.all().some((s) => s.streaming) }), subagents: new SubagentManager(() => ctx, subagentLimits, subagentKeepMs(startSettings, process.env.TORIEL_SUBAGENT_KEEP_MS)), naming, shutdown };
   // a session going idle is what a waiting schedule is looking for, and what starts a gap loop's countdown
   const autoNamer = new AutoNamer(naming, { log });
   // the idle goal reminder (ticket 361): held by the same usage budget as scheduled runs; timers live in memory only

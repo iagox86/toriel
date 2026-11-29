@@ -299,62 +299,66 @@ Declared once in `src/commands.ts` with help and completion like the other famil
 - Reuse: `pickSchedule`-style pick list, `fmtDuration`/`parseDurationText` from
   `when.ts`, the info-panel listing.
 
-### Presets (tickets 357, 364-367, as built)
+### Presets (tickets 357, 364-367, as built: by reference)
 
 ```
-/permissions new NAME                make a preset from this session's lasting grants, and work on it
-/permissions load [NAME] [--for 1h]  grant a preset to this session, and work on it (bare: pick list)
-/permissions unload                  work on no preset any more (grants stay, file untouched)
-/permissions presets                 list them, the session's current one marked
-/permissions preset delete [NAME]    delete one (bare: pick list)
-/permissions add S P --save          grant and keep it in the current preset
-/permissions revoke REF --from-preset  revoke, and take it out of the current preset too
+/permissions new NAME                  make a preset from this session's lasting grants (they move in), and work on it
+/permissions load [NAME]               work on a preset: its grants apply here, live (bare: pick list)
+/permissions unload                    stop: the preset's grants no longer apply; the session's own stay
+/permissions presets [reload]          list them; reload reads the file again after a hand edit
+/permissions preset delete [NAME]      delete one (bare: pick list); sessions on it lose its grants
+/permissions add S P --save            grant into the current preset (every session on it)
+/permissions revoke REF --from-preset  revoke, and take it out of the current preset (every session on it)
 ```
 
+- **By reference (Ron, 2026-11-29).** A session's permission set is its preset's grants as a
+  baseline, read live, plus its own grants (the 1-hour and this-session rows, `add`). What
+  any session saves into a preset, every session on it has at once; there is no copy to
+  drift. `GrantStore.effective()` is what covering asks see: the session's own active
+  grants, then `presetGrants()` (id 0, marked `preset`) while its preset grants are on.
+- **Explicit, always.** A grant reaches a preset only when you say so as you grant it: the
+  prompt row `Yes, allow "P" and save it to preset NAME` (shown while the session works on a
+  preset; not for a protected file or a file-path grant), `add --save`, or `new`, which
+  moves the session's until-revoked grants into the new preset. Timed grants never go in
+  (ticket 364: a preset grants until revoked); they stay the session's own.
+- **Revoke (Ron's pick (b)).** A preset grant cannot be revoked from one session alone (that
+  would be drift): the refusal says `--from-preset` (out of the preset, for every session
+  on it) or `/permissions unload`. A glob or `--all` that covers preset grants revokes the
+  session's own and lists what the preset kept. Globs (ticket 366): every grant the typed
+  glob covers, `*` = all; an exact pattern still refuses ambiguity.
+- **The daemon holds the presets** (`PresetBook` in permission-presets.ts): it reads the
+  file when it starts and on `/permissions presets reload`, changes it only by user
+  commands, and is its only writer. An edit made outside toriel is never picked up silently
+  (an agent that slipped a line into the file would otherwise grant it to every bound
+  session there and then): writes refuse while the file differs from what the book last read
+  or wrote, `/permissions presets` says the file changed, and the user's `reload` reads it
+  and lists what each preset gained and lost.
+- **Restart (Ron's pick).** A session's binding to its preset is kept in `permissions.json`;
+  its preset grants come back off, like its own saved grants, until `/permissions restore`,
+  which now lists everything it turned on (a line planted in either file shows up there).
+  Load and new turn them on at once (the user asked). `/permissions restore` is the
+  boundary; that it is only one if agents cannot reach the daemon socket is ticket 375
+  (validate the socket protections for unsandboxed sessions).
+- **Inheritance (Ron's pick).** `/fork --keep-permissions` and subagents stay bound to the
+  parent's preset, on if the parent's is on.
+- The save row's target is checked when you answer: still the session's current preset (a
+  prompt shown before an unload or another load would write elsewhere), a grant a preset
+  can hold, a file the book may write, a preset that exists; otherwise nothing is granted
+  and the prompt stays open. A save is stored before pi hears "Yes".
 - Storage: `~/.config/toriel/permission-presets.yaml`, 0600, atomic writes, one
-  `{surface, pattern, note?}` line per grant. Configuration you can edit and sync
-  (fits the ticket 318 split). No shipped presets, no project-local presets.
-- Explicit, always (Ron, 2026-11-29): a grant reaches a preset only when you say so at
-  the moment you grant it. While a session works on a preset, a permission prompt offers
-  `Yes, allow "P" and save it to preset NAME` beside the 1-hour and this-session rows; the
-  1-hour and session rows never touch a preset. `/permissions new NAME` is the other way
-  in: it snapshots the session's lasting grants. There is no save-later command (the old
-  `/permissions save` is gone), so there is no drift to reconcile either: a session's grants
-  beyond its preset are ones you chose not to keep (ticket 367's drift question).
-- What a preset holds: until-revoked grants only. A timed grant is left out of `new` with
-  its time left (ticket 364: saving it would turn a capped yes into a permanent one), and
-  a `--save` with `--for` is refused; file-path grants are never saved (pi allows them only
-  as a prompt answer, so a prompt about a file has no save row).
-- The save row's target is checked when you answer: it must still be the session's current
-  preset (a prompt shown before an unload or another load would write elsewhere), the file
-  must parse, and the preset must still exist; otherwise nothing is granted and the prompt
-  stays open. A save is stored before pi hears "Yes".
-- The current preset is kept per session UUID in `permissions.json` beside the grants
-  (it grants nothing, so it is not dormant), and copied with the grants by
-  `/fork --keep-permissions` and to subagents. Load or new sets it; unload and deleting
-  the preset end it. An unknown name on `load` is refused with a did-you-mean and a pointer
-  to `/permissions new`; `new` refuses an existing name.
-- Revoke (ticket 366): an id, an exact pattern (refused when several match), or a glob in
-  the grants' own dialect that takes every grant it covers (`*` is all of them, like
-  `--all`). Revoke only removes power, so a wide glob cannot widen anything. Revoke changes
-  the session only, unless `--from-preset` also takes the revoked grants out of the current
-  preset (checked first: with no current preset nothing is revoked).
+  `{surface, pattern, note?}` line per grant. No shipped presets, no project-local presets.
 - Security: every action is a user action on the controller-only grant-change path (the
   save row is a user's answer; auto mode never picks a grant row); the file is in
-  `protectedPaths()` (no grant, auto answer or allow row covers it) and the doctor's
-  `presets-path-rule` asks for a `path` rule whether the presets file exists yet or not.
-  A bare `path` rule expands to `path_read` and `path_write` (pi-permission-system 42), so
-  it makes reads ask too, from the file tools and from bash commands that name the file.
-  A tampered preset grants nothing until loaded, and `load` lists what it granted and warns
-  about grants the pi policy denies. MCP grants must name the tool as pi does,
-  `mcp__<server>__<tool>` (ticket 356).
-- Reads (ticket 365): the read side is the same `path` rule (above), plus, for sandboxed
-  sessions, the sandbox puts `/dev/null` over the grants file, the presets file and the
-  chat token file (`TORIEL_SANDBOX_HIDE`, `hiddenFromSandbox()`), so a command that builds
-  the path in a way the permission package cannot see still reads nothing. The boundary:
-  an unsandboxed session's bash can still reach a file by a path it constructs (a variable,
-  a script); the path rule sees only the paths a command names. mcp.yaml and the MCP state
-  files are left readable (no stored yeses or secrets in them by design).
+  `protectedPaths()`, the doctor's `presets-path-rule` asks for a `path` rule (a bare `path`
+  rule expands to `path_read` and `path_write`, so reads ask too, from the file tools and
+  from bash commands that name the file). MCP grants must name the tool as pi does,
+  `mcp__<server>__<tool>` (ticket 356). `load` warns about grants the pi policy denies and
+  a bare `*`.
+- Reads (ticket 365): the same `path` rule, plus, for sandboxed sessions, `/dev/null` over the
+  grants file, the presets file and the chat token file (`TORIEL_SANDBOX_HIDE`,
+  `hiddenFromSandbox()`). The boundary: an unsandboxed session's bash can still reach a file
+  by a path it constructs; the path rule sees only the paths a command names. mcp.yaml and
+  the MCP state files stay readable (no stored yeses or secrets by design).
 
 ## Permission dialog layout (#82, tickets 194, 195)
 

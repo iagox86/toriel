@@ -24,6 +24,15 @@ export interface Grant {
   expiresAt: number | null;
   source: "dialog" | "command" | "spawn";
   note?: string;
+  /** Set on a grant a session has through its preset (id 0; never stored, never revoked from the session alone). */
+  preset?: string;
+}
+
+/** What a preset holds, as the grant store reads it through its preset source (a PresetBook in the daemon). */
+export interface PresetEntry {
+  surface: string;
+  pattern: string;
+  note?: string;
 }
 
 /** A surface and pattern pair, in the shape of pi's `sessionApproval.grants`. */
@@ -50,9 +59,10 @@ export interface NewGrant {
 }
 
 /**
- * The preset a session works on (tickets 357, 364-367): the one it last loaded or made with /permissions new. It grants nothing;
- * it is where a prompt's "save it to preset" row, `/permissions add --save` and `revoke --from-preset` write. /permissions unload
- * and deleting the preset end it; the session's grants stay either way.
+ * The preset a session works on (tickets 357, 364-367): the one it last loaded or made with /permissions new. Its grants are the
+ * session's baseline, read live from the preset (a save from any session reaches every session on it), on top of which the
+ * session has its own grants; it is where a prompt's "save it to preset" row, `/permissions add --save` and `revoke --from-preset`
+ * write. /permissions unload and deleting the preset end it; the session's own grants stay either way.
  */
 export interface SessionPreset {
   name: string;
@@ -151,6 +161,10 @@ export class GrantStore {
   /** Ids read from the file and not yet restored. */
   private readonly dormant = new Set<number>();
   private readonly presets = new Map<string, SessionPreset>();
+  /** Sessions whose preset grants apply now. In memory only: after a daemon restart a bound session's preset grants are off until `restore`, like its own saved grants. */
+  private readonly presetOn = new Set<string>();
+  /** Where a preset's grants are read from (the daemon's PresetBook); none = presets grant nothing. */
+  private presetSource: (name: string) => readonly PresetEntry[] | undefined = () => undefined;
   private nextId = 1;
 
   constructor(file: string, now: () => number = Date.now, limits: GrantLimits = DEFAULT_GRANT_LIMITS) {
@@ -187,19 +201,48 @@ export class GrantStore {
     return p ? { name: p.name } : undefined;
   }
 
-  /** The session works on `name` from now on (it loaded it, or made it with /permissions new). */
+  /** Read a preset's grants from here (the daemon's PresetBook). */
+  setPresetSource(source: (name: string) => readonly PresetEntry[] | undefined): void {
+    this.presetSource = source;
+  }
+
+  /** The session works on `name` from now on (it loaded it, or made it with /permissions new): its grants apply at once, the user asked. */
   presetSet(session: string, name: string): void {
     this.presets.set(session, { name });
+    this.presetOn.add(session);
     this.save();
   }
 
-  /** The session works on no preset any more (/permissions unload); its grants stay. Returns the name it had. */
+  /** The session works on no preset any more (/permissions unload); its own grants stay. Returns the name it had. */
   presetCleared(session: string): string | undefined {
     const had = this.presets.get(session)?.name;
+    this.presetOn.delete(session);
     if (this.presets.delete(session)) {
       this.save();
     }
     return had;
+  }
+
+  /** The grants a session has through its preset, whether they apply now or not (`presetIsOn`); id 0, marked with the preset. */
+  presetGrants(session: string): Grant[] {
+    const name = this.presets.get(session)?.name;
+    const entries = name ? (this.presetSource(name) ?? []) : [];
+    return entries.map((e) => ({ id: 0, session, surface: e.surface, pattern: e.pattern, createdAt: 0, expiresAt: null, source: "command" as const, ...(e.note ? { note: e.note } : {}), preset: name }));
+  }
+
+  /** The sessions working on a preset. */
+  boundSessions(): string[] {
+    return [...this.presets.keys()];
+  }
+
+  /** Do the session's preset grants apply now (it loaded or made the preset since the daemon started, or restored)? */
+  presetIsOn(session: string): boolean {
+    return this.presetOn.has(session);
+  }
+
+  /** What the session can do now: its own active grants, then its preset's while they apply. */
+  effective(session: string): Grant[] {
+    return [...this.active(session), ...(this.presetOn.has(session) ? this.presetGrants(session) : [])];
   }
 
   /** A preset was deleted: no session works on it any more. Returns the sessions that did. */
@@ -211,6 +254,7 @@ export class GrantStore {
       }
       had.push(session);
       this.presets.delete(session);
+      this.presetOn.delete(session);
     }
     if (had.length > 0) {
       this.save();
@@ -238,20 +282,24 @@ export class GrantStore {
     return this.list(session).filter((g) => !this.dormant.has(g.id));
   }
 
-  /** How many live grants of a session were read from the file and wait for `restore`. */
+  /** How many grants of a session wait for `restore`: its own read from the file, and its preset's while they are off. */
   dormantCount(session: string): number {
-    return this.list(session).filter((g) => this.dormant.has(g.id)).length;
+    return this.list(session).filter((g) => this.dormant.has(g.id)).length + (this.presetOn.has(session) ? 0 : this.presetGrants(session).length);
   }
 
-  /** Activate a session's saved grants; says how many. */
-  restore(session: string): number {
-    let n = 0;
+  /** Turn on a session's saved grants and its preset's; returns what came on, so the user sees it (a planted line included). */
+  restore(session: string): Grant[] {
+    const on: Grant[] = [];
     for (const g of this.list(session)) {
       if (this.dormant.delete(g.id)) {
-        n++;
+        on.push(g);
       }
     }
-    return n;
+    if (this.presets.has(session) && !this.presetOn.has(session)) {
+      this.presetOn.add(session);
+      on.push(...this.presetGrants(session));
+    }
+    return on;
   }
 
   /**
@@ -309,10 +357,13 @@ export class GrantStore {
       this.grants.set(copy.id, copy);
       copies.push(copy);
     }
-    // the copy works on the same preset, so its "save to" answers go into that preset (ticket 357)
+    // the copy works on the same preset, so its "save to" answers go into that preset (ticket 357); its preset grants apply if the original's do
     const preset = this.presets.get(from);
     if (preset) {
       this.presets.set(to, { name: preset.name });
+      if (this.presetOn.has(from)) {
+        this.presetOn.add(to);
+      }
     }
     if (copies.length > 0 || preset) {
       this.save();
@@ -338,6 +389,7 @@ export class GrantStore {
       this.grants.delete(g.id);
       this.dormant.delete(g.id);
     }
+    this.presetOn.delete(session);
     if (this.presets.delete(session) || gone.length > 0) {
       this.save();
     }
@@ -357,7 +409,7 @@ export class GrantStore {
     if (asked.length === 0) {
       return undefined;
     }
-    const live = this.active(session);
+    const live = this.effective(session);
     const used: Grant[] = [];
     for (const a of asked) {
       if (isCappedSurface(a.surface) && !withPaths) {

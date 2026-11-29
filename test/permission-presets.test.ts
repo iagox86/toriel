@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { unsaveable, didYouMean, presetDiff, presetFromGrants, presetNameProblem, presetSummary, presetsFile, readPresets, writePresets } from "../src/permission-presets.ts";
+import { PresetBook, unsaveable, didYouMean, presetDiff, presetFromGrants, presetNameProblem, presetSummary, presetsFile, readPresets, writePresets } from "../src/permission-presets.ts";
 import { protectedPaths, touchesProtected } from "../src/daemon-permissions.ts";
 import { type Grant, GrantStore } from "../src/permissions.ts";
 
@@ -208,5 +208,30 @@ describe("the preset file is protected (ticket 357)", () => {
   it("is among the files no grant, auto answer or allow row ever covers", () => {
     assert.ok(protectedPaths().includes(presetsFile()));
     assert.equal(touchesProtected(`echo 'x: []' >> ${presetsFile()}`), true);
+  });
+});
+
+describe("the daemon's preset book (by-reference presets)", () => {
+  it("writes what it is told, says what a reload changed, and refuses to write over an edit made outside toriel or a broken file", () => {
+    const file = path.join(tmp(), "presets.yaml");
+    const book = new PresetBook(file);
+    book.load();
+    book.put("work", [{ surface: "bash", pattern: "make" }]);
+    assert.deepEqual(book.get("work"), [{ surface: "bash", pattern: "make" }]);
+    assert.equal(book.changedOutside(), false, "its own write is not an outside edit");
+    fs.writeFileSync(file, "work:\n  - { surface: bash, pattern: make }\n  - { surface: bash, pattern: planted }\n");
+    assert.equal(book.changedOutside(), true);
+    assert.deepEqual(book.get("work")?.map((g) => g.pattern), ["make"], "an outside edit is not picked up by itself");
+    assert.throws(() => book.put("other", []), /changed outside toriel: \/permissions presets reload/);
+    const diff = book.load();
+    assert.deepEqual([...diff.added.entries()], [["work", [{ surface: "bash", pattern: "planted" }]]]);
+    assert.deepEqual(diff.removed.size, 0);
+    book.put("work", undefined);
+    assert.equal(book.get("work"), undefined);
+    fs.writeFileSync(file, "work: [\n");
+    book.load();
+    assert.match(book.problem ?? "", /not valid YAML/);
+    assert.throws(() => book.put("x", []), /not valid YAML.*fix the file, then \/permissions presets reload/);
+    assert.equal(fs.readFileSync(file, "utf8"), "work: [\n", "a broken file is never overwritten");
   });
 });

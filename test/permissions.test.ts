@@ -213,8 +213,8 @@ describe("GrantStore persistence", () => {
     assert.equal(after.dormantCount(A), 1);
     assert.deepEqual(after.active(A), []);
     assert.equal(after.covers(A, [{ surface: "bash", pattern: "ls" }]), undefined);
-    assert.equal(after.restore(A), 1);
-    assert.equal(after.restore(A), 0);
+    assert.equal(after.restore(A).length, 1);
+    assert.equal(after.restore(A).length, 0);
     assert.equal(after.dormantCount(A), 0);
     assert.ok(after.covers(A, [{ surface: "bash", pattern: "ls" }]));
   });

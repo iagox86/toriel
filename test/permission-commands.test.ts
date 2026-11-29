@@ -29,7 +29,7 @@ function fakeHost(grants: GrantView[] = []) {
         return { echo: `granted ${cmd.surface} "${cmd.pattern}"` };
       }
       if (cmd.type === "permission_restore") {
-        return { count: grants.length };
+        return { count: grants.length, grants };
       }
       return { grants: grants.filter((g) => String(g.id) === cmd.ref || cmd.all), count: grants.filter((g) => String(g.id) === cmd.ref || cmd.all).length };
     },
@@ -141,11 +141,11 @@ describe("/permissions actions", () => {
     assert.deepEqual(f.requests.at(-1), { type: "permission_revoke", ref: "4", all: false, session: undefined });
   });
 
-  it("restores saved grants in the viewed session and says how many", async () => {
-    const f = fakeHost([grant({ dormant: true }), grant({ id: 4, dormant: true })]);
+  it("restores saved grants in the viewed session and lists every one it turned on, a preset's included", async () => {
+    const f = fakeHost([grant({ dormant: true }), grant({ id: 0, pattern: "make", dormant: true, preset: "build" })]);
     await runPermissions(f.host, parse("/permissions restore"), 7);
     assert.deepEqual(f.requests, [{ type: "permission_restore", session: 7 }]);
-    assert.match(f.notices[0] ?? "", /turned on 2 saved grants/);
+    assert.match(f.info[0] ?? "", /^Turned on 2 saved grants:\n\n {2}#3 bash "git status"\n {2}bash "make" \(preset build\)/);
   });
 
   it("reports the daemon's refusal as a notice instead of throwing", async () => {
@@ -205,6 +205,10 @@ describe("/permissions presets (ticket 357)", () => {
     assert.deepEqual(values(permissionCompletions("load ")), [], "no list fetched: nothing offered");
   });
 
+  it("completes presets reload", () => {
+    assert.deepEqual(values(permissionCompletions("presets r", choices)), ["presets reload"]);
+  });
+
   it("completes preset delete and its names", () => {
     assert.deepEqual(values(permissionCompletions("preset ", choices)), ["preset delete "]);
     assert.deepEqual(values(permissionCompletions("preset delete b", choices)), ["preset delete board"]);
@@ -239,9 +243,9 @@ describe("/permissions presets (ticket 357)", () => {
     assert.match(f.panels[0]?.choices[0] ?? "", /^review \(current\) {2}2 grants/);
     f.panels[0]?.pick(f.panels[0].choices[1] as string);
     await new Promise((r) => setImmediate(r));
-    assert.deepEqual(f.requests.at(-1), { type: "permission_preset", action: "load", session: 4, name: "board", for: undefined });
+    assert.deepEqual(f.requests.at(-1), { type: "permission_preset", action: "load", session: 4, name: "board" });
     assert.equal(f.changed.length, 1, "the load replies: the preset completion cache is dropped");
-    assert.equal(f.notices.at(-1), 'loaded board: granted bash "npm run *"');
+    assert.equal(f.notices.at(-1), 'this session works on preset board: it grants bash "npm run *"');
   });
 
   it("drops the preset completion cache after a new, an unload or a delete replies, and not for a bare list or a refusal", async () => {
@@ -269,7 +273,7 @@ describe("/permissions presets (ticket 357)", () => {
   });
 
   it("sends new with its name and unload bare, and needs a session and a name", async () => {
-    const f = presetHost((cmd) => (cmd.action === "unload" ? { name: "board", grants: 2 } : { name: "board", kept: ['mcp "x"'], skipped: [] }));
+    const f = presetHost((cmd) => (cmd.action === "unload" ? { name: "board", grants: 2, lost: 3 } : { name: "board", kept: ['mcp "x"'], skipped: [] }));
     await runPermissions(f.host, parse("/permissions new board"), 4);
     assert.deepEqual(f.requests[0], { type: "permission_preset", action: "new", session: 4, name: "board" });
     assert.match(f.notices[0] ?? "", /^made preset board with 1 grant \(mcp "x"\), and this session works on it/);
@@ -277,7 +281,7 @@ describe("/permissions presets (ticket 357)", () => {
     assert.match(f.notices.at(-1) ?? "", /name the preset/);
     await runPermissions(f.host, parse("/permissions unload"), 4);
     assert.deepEqual(f.requests.at(-1), { type: "permission_preset", action: "unload", session: 4 });
-    assert.match(f.notices.at(-1) ?? "", /no longer works on preset board; its 2 grants stay/);
+    assert.match(f.notices.at(-1) ?? "", /no longer works on preset board: its 3 grants no longer apply here; the session's own 2 stay/);
     await runPermissions(f.host, parse("/permissions new x", "switcher"), undefined);
     assert.match(f.notices.at(-1) ?? "", /open the session first/);
     await runPermissions(f.host, parse("/permissions preset remove x"), 4);
@@ -306,10 +310,11 @@ describe("/permissions presets (ticket 357)", () => {
   });
 
   it("words what a new, a revoke and a load did", () => {
-    assert.match(newText({ name: "r", kept: [], skipped: ['bash "x" (timed grant, 5m left: a preset grants until revoked)'] }), /^made preset r with no grants yet.*; left out bash "x" \(timed grant/);
+    assert.match(newText({ name: "r", kept: [], skipped: ['bash "x" (timed grant, 5m left: a preset grants until revoked)'] }), /^made preset r with no grants yet.*; kept as this session's own: bash "x" \(timed grant/);
     assert.match(revokedText({ grants: [grant(), grant({ id: 4, pattern: "git log" })], count: 2 }), /^revoked 2 grants \(/);
     assert.match(revokedText({ grants: [grant()], count: 1, preset: "r", presetRemoved: [] }), /; preset r did not hold it$/);
-    assert.equal(loadedText({ name: "r", added: [], skipped: ['bash "ls" (already granted)'], denied: [] }), 'loaded r: nothing new; skipped bash "ls" (already granted)');
+    assert.equal(loadedText({ name: "r", added: [], skipped: ['bash "/x" (a file-path grant comes only from answering a prompt)'], denied: [] }), 'this session works on preset r: it grants nothing yet; skipped bash "/x" (a file-path grant comes only from answering a prompt)');
+    assert.match(revokedText({ grants: [], count: 0, presetKept: ['mcp "x"'] }), /the preset's mcp "x" stays \(--from-preset takes it out of the preset/);
     assert.match(loadedText({ name: "r", added: ['bash "git push"'], skipped: [], denied: ['bash "git push"'] }), /your pi permission rules deny bash "git push", so that grant can never take effect/);
     assert.match(loadedText({ name: "r", added: ['bash "*"'], skipped: [], denied: [], wildcardWarning: 'bash "*"' }), /WARNING: the preset grants bash \"\*\", allowing everything on that surface: this grant came from the preset file, not a prompt answer/);
   });

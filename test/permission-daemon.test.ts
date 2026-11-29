@@ -657,62 +657,62 @@ describe("daemon: permission presets (ticket 357)", () => {
     throw new Error("the session list never showed it");
   };
 
-  it("makes a preset from a session's lasting grants, loads it in another, grows it only by saving answers into it, and deletes it", async () => {
+  const allows = async (c: Client, uuid: string, surface: string, pattern: string): Promise<boolean> =>
+    (await c.request({ type: "permission_check", uuid, grants: [{ surface, pattern }], probe: true })).allow === true;
+  const uuidOf = async (c: Client, session: number): Promise<string> => (await metaOf(c, session, (m) => typeof m.sessionId === "string")).sessionId as string;
+
+  it("by reference: new moves the lasting grants in, a session that loads it has them live, a save from one reaches the other, unload and delete take them away", async () => {
     const h = await start();
     const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
     const { c, session } = await savedSession(h);
+    const a = await uuidOf(c, session);
     await c.request({ type: "permission_add", session, surface: "mcp", pattern: "mcp__github__add_issue_comment", source: "dialog" });
     await c.request({ type: "permission_add", session, surface: "bash", pattern: "npm test", note: "the suite" });
     await c.request({ type: "permission_add", session, surface: "bash", pattern: "rm -rf build", for: "30m" });
     const made = await c.request({ type: "permission_preset", action: "new", session, name: "review" });
     assert.deepEqual(made.kept, ['mcp "mcp__github__add_issue_comment"', 'bash "npm test"']);
-    assert.match(made.skipped[0], /^bash "rm -rf build" \(timed grant, 30m left: a preset grants until revoked\)$/, "a timed grant stays out, with why (ticket 364)");
+    assert.match(made.skipped[0], /^bash "rm -rf build" \(timed grant, 30m left: a preset grants until revoked\)$/, "a timed grant stays the session's own (ticket 364)");
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.doesNotMatch(fs.readFileSync(file, "utf8"), /expiresAt|createdAt|[0-9a-f]{8}-[0-9a-f]{4}-/, "nothing session-specific is kept");
+    const listA = (await c.request({ type: "permission_list", session })).grants as Msg[];
+    assert.deepEqual(listA.map((g) => [g.pattern, g.preset ?? null]), [["rm -rf build", null], ["mcp__github__add_issue_comment", "review"], ["npm test", "review"]], "the lasting grants moved into the preset: not held twice");
     assert.equal((await metaOf(c, session, (m) => m.grantPreset === "review")).grants, 3);
     await assert.rejects(c.request({ type: "permission_preset", action: "new", session, name: "review" }), /preset review exists: \/permissions load review/);
 
-    // a fresh session: load grants the preset, active at once, noted, and the session works on it
+    // a second session loads it: the preset's grants apply there, by reference
     const second = await c.request({ type: "spawn", cwd: h.dir });
     await c.waitFor((m) => m.type === "history" && m.session === second.sessionId);
     await c.request({ type: "prompt", session: second.sessionId, message: "hi" });
-    await metaOf(c, second.sessionId, (m) => typeof m.sessionId === "string");
-    const loaded = await c.request({ type: "permission_preset", action: "load", session: second.sessionId, name: "review", for: "30m" });
+    const b = await uuidOf(c, second.sessionId);
+    assert.equal(await allows(c, b, "bash", "npm test"), false);
+    const loaded = await c.request({ type: "permission_preset", action: "load", session: second.sessionId, name: "review" });
     assert.deepEqual(loaded.added, ['mcp "mcp__github__add_issue_comment"', 'bash "npm test"']);
-    const grants = (await c.request({ type: "permission_list", session: second.sessionId })).grants as Msg[];
-    assert.deepEqual(grants.map((g) => [g.pattern, g.dormant, g.note, g.expiresAt !== null]), [["mcp__github__add_issue_comment", false, "preset review", true], ["npm test", false, "the suite", true]]);
-    assert.deepEqual((await c.request({ type: "permission_preset", action: "load", session: second.sessionId, name: "review" })).skipped.length, 2, "already granted");
+    assert.equal(await allows(c, b, "bash", "npm test"), true);
 
-    // an answer for the session only never reaches the preset; "save it to preset review" does, until revoked
-    const plain = await c.request({ type: "permission_add", session: second.sessionId, surface: "bash", pattern: "ls", source: "dialog", for: "session" });
-    assert.doesNotMatch(plain.echo, /preset/);
+    // a save from b reaches a at once; a session-only answer in b reaches nobody else
     const kept = await c.request({ type: "permission_add", session: second.sessionId, surface: "mcp", pattern: "mcp__github__pull_request_review_write", source: "dialog", for: "session", preset: "review" });
-    assert.match(kept.echo, /until revoked, and saved to preset review$/);
-    const again = await c.request({ type: "permission_add", session: second.sessionId, surface: "mcp", pattern: "mcp__github__pull_request_review_write", source: "dialog", for: "session", preset: "review" });
-    assert.match(again.echo, /already in preset review$/);
-    assert.deepEqual(
-      readPresets(file).presets.get("review")?.map((g) => g.pattern),
-      ["mcp__github__add_issue_comment", "npm test", "mcp__github__pull_request_review_write"],
-    );
+    assert.equal(kept.echo, 'saved mcp "mcp__github__pull_request_review_write" to preset review: every session on it has it now');
+    assert.equal(await allows(c, a, "mcp", "mcp__github__pull_request_review_write"), true, "the other session has it with no reload");
+    assert.match((await c.request({ type: "permission_add", session: second.sessionId, surface: "mcp", pattern: "mcp__github__pull_request_review_write", source: "dialog", preset: "review" })).echo, /is already in preset review$/);
+    await c.request({ type: "permission_add", session: second.sessionId, surface: "bash", pattern: "ls", source: "dialog", for: "session" });
+    assert.equal(await allows(c, a, "bash", "ls"), false);
+    assert.deepEqual(readPresets(file).presets.get("review")?.map((g) => g.pattern), ["mcp__github__add_issue_comment", "npm test", "mcp__github__pull_request_review_write"]);
 
-    // the session no longer works on review: a stale prompt's save is refused and grants nothing
-    await c.request({ type: "permission_preset", action: "unload", session: second.sessionId });
-    const before = (await c.request({ type: "permission_list", session: second.sessionId })).grants.length;
+    // unload: the preset no longer applies in b, b's own grant stays; a stale prompt's save is refused and grants nothing
+    const out = await c.request({ type: "permission_preset", action: "unload", session: second.sessionId });
+    assert.deepEqual([out.name, out.lost, out.grants], ["review", 3, 1]);
+    assert.equal(await allows(c, b, "bash", "npm test"), false);
+    assert.equal(await allows(c, b, "bash", "ls"), true);
     await assert.rejects(
       c.request({ type: "permission_add", session: second.sessionId, surface: "bash", pattern: "make", source: "dialog", for: "session", preset: "review" }),
       /works on no preset now \(it was review\): nothing was granted/,
     );
-    assert.equal((await c.request({ type: "permission_list", session: second.sessionId })).grants.length, before);
-    await metaOf(c, second.sessionId, (m) => m.grantPreset === undefined);
+    assert.equal(await allows(c, b, "bash", "make"), false);
 
-    // an unknown name is refused with a typo hint, and points at new
     await assert.rejects(c.request({ type: "permission_preset", action: "load", session, name: "reveiw" }), /no preset reveiw \(did you mean review\?\): \/permissions new reveiw/);
-
-    const listed = await c.request({ type: "permission_preset", action: "list" });
-    assert.deepEqual(listed.presets.map((p: Msg) => p.name), ["review"]);
     const gone = await c.request({ type: "permission_preset", action: "delete", name: "review" });
-    assert.equal(gone.cleared, 1, "the first session worked on review, and the delete ends that");
-    await assert.rejects(c.request({ type: "permission_preset", action: "delete", name: "review" }), /no preset "review"/);
+    assert.equal(gone.cleared, 1, "a worked on review");
+    assert.equal(await allows(c, a, "bash", "npm test"), false, "a deleted preset grants nothing any more");
     await metaOf(c, session, (m) => m.grantPreset === undefined);
   });
 
@@ -724,35 +724,76 @@ describe("daemon: permission presets (ticket 357)", () => {
     await assert.rejects(c.request({ type: "permission_add", session, surface: "bash", pattern: "ls", preset: "b" }), /works on preset a now, not b: nothing was granted/);
     assert.equal((await c.request({ type: "permission_list", session })).grants.length, 0, "a refused save grants nothing");
     const ok = await c.request({ type: "permission_add", session, surface: "bash", pattern: "ls", source: "command", preset: "a" });
-    assert.match(ok.echo, /saved to preset a/);
+    assert.match(ok.echo, /^saved bash "ls" to preset a/);
   });
 
-  it("revokes every grant a glob covers, keeps the exact-pattern ambiguity refusal, and --from-preset also shrinks the current preset", async () => {
+  it("revoke: the session's own by id, pattern or glob; a preset grant only with --from-preset, which takes it from every session on it", async () => {
     const h = await start();
     const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
     const { c, session } = await savedSession(h);
+    const a = await uuidOf(c, session);
     for (const p of ["mcp__github__a", "mcp__github__b", "mcp__vikunja__c"]) {
       await c.request({ type: "permission_add", session, surface: "mcp", pattern: p });
     }
     await c.request({ type: "permission_add", session, surface: "bash", pattern: "review" });
     await c.request({ type: "permission_add", session, surface: "skill", pattern: "review", for: "1h" });
     await assert.rejects(c.request({ type: "permission_revoke", session, ref: "review" }), /2 grants match "review" .* - use the id, or a wildcard or --all/);
-    await c.request({ type: "permission_revoke", session, ref: "revie?" });
-    await c.request({ type: "permission_add", session, surface: "bash", pattern: "git status" });
     const github = await c.request({ type: "permission_revoke", session, ref: "mcp__github__*" });
     assert.deepEqual(github.grants.map((g: Msg) => g.pattern), ["mcp__github__a", "mcp__github__b"]);
+    await c.request({ type: "permission_revoke", session, ref: "revie?" });
     await assert.rejects(c.request({ type: "permission_revoke", session, ref: "nothing*" }), /no permission grant matches "nothing\*"/);
 
     await c.request({ type: "permission_preset", action: "new", session, name: "work" });
-    assert.deepEqual(readPresets(file).presets.get("work")?.map((g) => g.pattern), ["mcp__vikunja__c", "git status"]);
-    const shrunk = await c.request({ type: "permission_revoke", session, ref: "*", fromPreset: true });
-    assert.equal(shrunk.count, 2, "* is every grant in scope, like --all");
-    assert.deepEqual(shrunk.presetRemoved, ['mcp "mcp__vikunja__c"', 'bash "git status"']);
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "git status", for: "1h" });
+    await assert.rejects(c.request({ type: "permission_revoke", session, ref: "mcp__vikunja__c" }), /comes from preset work, which every session on it shares: add --from-preset/);
+    const both = await c.request({ type: "permission_revoke", session, ref: "*" });
+    assert.deepEqual([both.count, both.presetKept], [1, ['mcp "mcp__vikunja__c"']], "* takes the session's own and says what the preset keeps");
+    assert.equal(await allows(c, a, "mcp", "mcp__vikunja__c"), true);
+    const shrunk = await c.request({ type: "permission_revoke", session, ref: "mcp__vikunja__c", fromPreset: true });
+    assert.deepEqual(shrunk.presetRemoved, ['mcp "mcp__vikunja__c"']);
     assert.deepEqual(readPresets(file).presets.get("work"), []);
+    assert.equal(await allows(c, a, "mcp", "mcp__vikunja__c"), false);
     await c.request({ type: "permission_preset", action: "unload", session });
     await c.request({ type: "permission_add", session, surface: "bash", pattern: "ls" });
     await assert.rejects(c.request({ type: "permission_revoke", session, ref: "ls", fromPreset: true }), /works on no preset, so --from-preset .*nothing was revoked/);
-    assert.equal((await c.request({ type: "permission_list", session })).grants.length, 1, "a refused --from-preset revokes nothing");
+    assert.equal(await allows(c, a, "bash", "ls"), true, "a refused --from-preset revokes nothing");
+  });
+
+  it("never picks up an edit made outside toriel by itself: a save refuses until /permissions presets reload, which says what changed", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    const { c, session } = await savedSession(h);
+    const a = await uuidOf(c, session);
+    await c.request({ type: "permission_preset", action: "new", session, name: "work" });
+    fs.writeFileSync(file, "work:\n  - { surface: bash, pattern: planted }\n");
+    assert.equal(await allows(c, a, "bash", "planted"), false, "the planted line grants nothing");
+    await assert.rejects(c.request({ type: "permission_add", session, surface: "bash", pattern: "ls", preset: "work" }), /was changed outside toriel: \/permissions presets reload/);
+    assert.match((await c.request({ type: "permission_preset", action: "list", session })).problem, /changed outside toriel/);
+    const r = await c.request({ type: "permission_preset", action: "reload", session });
+    assert.deepEqual(r.added, ['work: bash "planted"']);
+    assert.equal(await allows(c, a, "bash", "planted"), true, "after the user's reload, it applies");
+    assert.match((await c.request({ type: "permission_add", session, surface: "bash", pattern: "ls", preset: "work" })).echo, /^saved/);
+  });
+
+  it("after a daemon restart a session's preset grants are off until /permissions restore, which lists them", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-presetrestart-"));
+    const env = { TORIEL_PERMISSIONS: path.join(dir, "permissions.json"), TORIEL_PERMISSION_PRESETS: path.join(dir, "presets.yaml") };
+    const first = await start(env);
+    const c1 = await controller(first);
+    await c1.request({ type: "permission_add", uuid: UUID, surface: "bash", pattern: "make" });
+    await c1.request({ type: "permission_preset", action: "new", uuid: UUID, name: "build" });
+    assert.equal(await allows(c1, UUID, "bash", "make"), true);
+    harnesses.splice(harnesses.indexOf(first), 1);
+    await first.stop();
+
+    const second = await start(env);
+    const c2 = await controller(second);
+    assert.equal(await allows(c2, UUID, "bash", "make"), false, "the preset's grants wait for the user");
+    assert.deepEqual((await c2.request({ type: "permission_list", uuid: UUID })).grants.map((g: Msg) => [g.pattern, g.preset, g.dormant]), [["make", "build", true]]);
+    const on = await c2.request({ type: "permission_restore", uuid: UUID });
+    assert.deepEqual(on.grants.map((g: Msg) => [g.pattern, g.preset]), [["make", "build"]], "restore says what it turned on");
+    assert.equal(await allows(c2, UUID, "bash", "make"), true);
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it("warns in the load reply about a planted bare \"*\" grant, and flags a pi deny written against any ask spelling", async () => {
@@ -780,6 +821,7 @@ describe("daemon: permission presets (ticket 357)", () => {
       "",
     ].join("\n"));
     const { c, session } = await savedSession(h);
+    await c.request({ type: "permission_preset", action: "reload", session });
 
     const wild = await c.request({ type: "permission_preset", action: "load", session, name: "wild" });
     assert.deepEqual(wild.added, ['bash "*"']);
@@ -802,8 +844,9 @@ describe("daemon: permission presets (ticket 357)", () => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, "review: [\n");
     const { c, session } = await savedSession(h);
+    assert.match((await c.request({ type: "permission_preset", action: "reload", session })).problem, /not valid YAML/);
     await c.request({ type: "permission_add", session, surface: "bash", pattern: "ls" });
-    await assert.rejects(c.request({ type: "permission_preset", action: "new", session, name: "x" }), /not valid YAML.*fix the file first/);
+    await assert.rejects(c.request({ type: "permission_preset", action: "new", session, name: "x" }), /not valid YAML.*fix the file, then \/permissions presets reload/);
     assert.equal(fs.readFileSync(file, "utf8"), "review: [\n");
     assert.match((await c.request({ type: "permission_preset", action: "list", session })).problem, /not valid YAML/);
   });
@@ -825,17 +868,19 @@ describe("daemon: permission presets (ticket 357)", () => {
     assert.deepEqual([...back.presets.values()][0], [{ surface: "bash", pattern: "make" }]);
   });
 
-  it("unloads: the session works on no preset, keeps its grants, and the file is untouched", async () => {
+  it("unloads: the preset no longer applies, the session's own grants stay, and the file is untouched", async () => {
     const h = await start();
     const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, "review:\n  - surface: bash\n    pattern: make test\n");
     const { c, session } = await savedSession(h);
+    await c.request({ type: "permission_preset", action: "reload", session });
     await c.request({ type: "permission_preset", action: "load", session, name: "review" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "ls" });
     const text = fs.readFileSync(file, "utf8");
     await assert.rejects(c.request({ type: "permission_preset", action: "unload", session, name: "board" }), /works on preset review, not board/);
     const out = await c.request({ type: "permission_preset", action: "unload", session });
-    assert.deepEqual([out.name, out.grants], ["review", 1]);
+    assert.deepEqual([out.name, out.grants, out.lost], ["review", 1, 1]);
     assert.equal(fs.readFileSync(file, "utf8"), text);
     assert.equal((await c.request({ type: "permission_preset", action: "list", session })).current, undefined);
     assert.equal((await c.request({ type: "permission_preset", action: "unload", session })).name, undefined, "a second unload has nothing to end");

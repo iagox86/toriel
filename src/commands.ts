@@ -56,14 +56,16 @@ Actions:
   list                       show the grants (the default)
   add <surface> <pattern>    grant something; surfaces: bash, mcp, tool, skill. The pattern is what pi's prompt offers, e.g. bash "git status"; a glob, so * widens it. MCP tools are named mcp__<server>__<tool> (github:* never matches). --save also keeps it in the session's preset
   revoke [id|pattern|glob]   take grants away: an id, an exact pattern, or a glob that takes every grant it covers (* is all of them); with no argument, pick from a list. --from-preset also takes them out of the session's preset
-  restore                    turn on grants saved before the daemon restarted (they stay off until you do)
-  new NAME                   make a preset from this session's lasting grants (timed and file-path grants stay out) and work on it
-  load [NAME] [--for 1h]     grant a preset to this session and work on it (no NAME: pick from a list)
-  unload                     stop working on the session's preset; its grants stay, the file is untouched
-  presets                    list the presets
-  preset delete [NAME]       delete a preset
+  restore                    turn on what was saved before the daemon restarted, the session's own grants and its preset's (they stay off until you do), and list it
+  new NAME                   make a preset from this session's lasting grants (they move into it; timed and file-path grants stay the session's own) and work on it
+  load [NAME]                work on a preset: its grants apply to this session, live (no NAME: pick from a list)
+  unload                     stop working on the session's preset: its grants no longer apply, the session's own stay
+  presets [reload]           list the presets; reload reads the file again after you edited it by hand
+  preset delete [NAME]       delete a preset (sessions on it lose its grants)
 
-Presets live in ~/.config/toriel/permission-presets.yaml (yours to edit; agents are always asked before reading or writing it). A grant goes into a preset only when you say so: /permissions new, the "save it to preset NAME" row a permission prompt offers while the session works on a preset, or add --save. The "1 hour" and "this session" rows never touch a preset. The status line shows the session's preset.
+A session on a preset has the preset's grants as a baseline, live: what any session saves into the preset, every session on it has at once. On top of that a session has its own grants, from the "1 hour" and "this session" rows and add. A grant goes into a preset only when you say so: /permissions new, the "save it to preset NAME" row a permission prompt offers while the session works on a preset, or add --save. A preset grant cannot be revoked from one session alone: revoke --from-preset takes it out of the preset, unload drops the preset.
+
+Presets live in ~/.config/toriel/permission-presets.yaml (yours to edit; agents are always asked before reading or writing it). toriel reads it when the daemon starts and on /permissions presets reload, never behind your back, and will not write over an edit it has not read. After a daemon restart a session's preset grants stay off until /permissions restore, which lists them. The status line shows the session's preset.
 
 Grants cannot cover file-path requests (pi does not allow it) and are never made by an agent.
 
@@ -79,15 +81,16 @@ Examples:
   /permissions new github-review
   /permissions load github-review
   /permissions unload
+  /permissions presets reload
   /permissions preset delete old-review
 
 To make agents' attempts to read or edit the grants and presets files ask first, add a path rule for them (toriel doctor --fix does).`,
     build: (cmd: Command) => {
-      cmd.argument("[action]", "list (default), add, revoke, restore, new, load, unload, presets or preset").argument("[words...]", "for add: the surface and pattern; for revoke: an id (3 or #3), an exact pattern or a glob; for new and load: a preset name; for preset: delete and a name");
+      cmd.argument("[action]", "list (default), add, revoke, restore, new, load, unload, presets or preset").argument("[words...]", "for add: the surface and pattern; for revoke: an id (3 or #3), an exact pattern or a glob; for new and load: a preset name; for presets: reload; for preset: delete and a name");
       cmd.option("-a, --all", scope === "session" ? "list every session's grants; with revoke, remove every grant in this session" : "revoke: remove every grant in every session");
       if (scope === "session") {
         cmd
-          .option("--for <time>", "add and load: how long the grants last, e.g. 30m, 1h, 8h (default: until revoked)")
+          .option("--for <time>", "add: how long the grant lasts, e.g. 30m, 1h, 8h (default: until revoked)")
           .option("--session", "add: until revoked or the session is deleted (the default)")
           .option("--note <text>", "add: a reminder of why")
           .option("--save", "add: also keep the grant in the session's preset (until revoked)")

@@ -340,13 +340,14 @@ type ClientCommandBody =
   /** Activate the grants a session had saved before the daemon restarted. */
   | { type: "permission_restore"; id?: string; session?: number; uuid?: string }
   /**
-   * Permission presets (tickets 357, 364-367), kept in ~/.config/toriel/permission-presets.yaml. `list` answers {presets: PresetView[], current?,
-   * problem?}; `new` creates `name` from the session's lasting grants (until revoked; timed and file-path grants stay out) and makes it the
-   * session's current preset; `load` grants a preset to the session and makes it current; `unload` makes the session work on no preset (its
-   * grants stay); `delete` removes one. Grants reach a preset only through `new`, a prompt's "save to" row, `/permissions add --save`. A user
-   * action: only a controller may send it.
+   * Permission presets (tickets 357, 364-367), kept in ~/.config/toriel/permission-presets.yaml and held by the daemon. A session on a preset
+   * has its grants by reference, live, on top of its own. `list` answers {presets: PresetView[], current?, problem?}; `new` creates `name`
+   * from the session's lasting grants (which move into it; timed and file-path grants stay the session's own) and binds the session; `load`
+   * binds the session to a preset; `unload` unbinds it (its own grants stay); `delete` removes one; `reload` reads the file again after an edit
+   * outside toriel and answers what changed. Grants reach a preset only through `new`, a prompt's "save to" row, `/permissions add --save`.
+   * A user action: only a controller may send it.
    */
-  | { type: "permission_preset"; id?: string; action: "list" | "new" | "load" | "unload" | "delete"; session?: number; uuid?: string; name?: string; for?: string }
+  | { type: "permission_preset"; id?: string; action: "list" | "new" | "load" | "unload" | "delete" | "reload"; session?: number; uuid?: string; name?: string }
   /** Find a session from a UUID, UUID prefix, `#number` or name; the response is {uuid, name, file, id?} (id = daemon number when the daemon holds it). */
   | { type: "resolve"; id?: string; query: string }
   /** Show a session in chat (`on` omitted: toggle) or stop showing it; keyed by UUID, so a sleeping session can be published. Answers `{ published }`. */
@@ -450,6 +451,8 @@ export interface GrantView {
   note?: string;
   /** Saved before a daemon restart and not active until /permissions restore. */
   dormant: boolean;
+  /** A grant the session has through this preset (id 0): revoked only with --from-preset, from the preset itself. */
+  preset?: string;
 }
 
 /** A schedule as controllers and the agent tool see it. */
