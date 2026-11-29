@@ -75,16 +75,11 @@ export async function handlePrompt(
   if (s.starting) {
     await s.starting;
   }
-  // a prompt is a person writing to the session (a controller or chat; scheduled runs and session messages never come this way): it
-  // answers a goal that needs help (ticket 360), also for a user who was already looking at the session and so never "opened" it
-  if (s.sessionId && ctx.goals.acknowledge(s.sessionId)) {
-    log(`session ${s.id}: goal's help request answered by a prompt`);
-    ctx.hub.broadcastSessions();
-  }
   if (s.held) {
     // a generated prompt held mid-compaction stays one (its images guard is the live path's: command refused with images)
     s.held.push({ text: cmd.message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}) });
     ctx.hub.announceQueue(s.id, heldQueueTexts(s.held));
+    acknowledgeGoal(ctx, s);
     res(true, undefined, { disposition: "queued" });
     return;
   }
@@ -123,6 +118,7 @@ export async function handlePrompt(
     // a generated prompt (ticket 302): the model reads it, everything else shows the command; deliverToSession starts a turn or
     // waits for the running one's boundary, and falls back to the plain prompt below for a session without the bridge extension
     const via = await deliverToSession(ctx, s, cmd.message, { type: COMMAND_PROMPT_TYPE, data: { command: cmd.command }, label: cmd.command });
+    acknowledgeGoal(ctx, s);
     // the reply's path is how the chat bridge records the echo waiting for pi's: `legacy` is the plain-prompt fallback,
     // whose echo is a user message; an absent field (an older daemon) reads the same to it
     res(true, undefined, { disposition: "started", legacy: via === "legacy" });
@@ -131,7 +127,22 @@ export async function handlePrompt(
   // "steer" covers both cases: executes immediately when idle, and is
   // queued as a steering message when a run is already in flight.
   await s.child!.prompt(cmd.message, cmd.images, "steer");
+  acknowledgeGoal(ctx, s);
   res(true, undefined, { disposition: "started" });
+}
+
+/**
+ * A prompt is a person writing to the session (a controller or chat; scheduled runs and session messages never come this way): it
+ * answers a goal that needs help (ticket 360), also for a user who was already looking at the session and so never "opened" it.
+ * Called at the points the prompt is actually queued or started, and only when the session's id is known: a prompt that starts a
+ * sleeping session by file registers it and only learns the id as the child comes up, and a refused prompt (spawn in progress,
+ * attached to another controller) must leave the question standing (review of batch 5).
+ */
+function acknowledgeGoal(ctx: DaemonContext, s: DaemonSession): void {
+  if (s.sessionId && ctx.goals.acknowledge(s.sessionId)) {
+    log(`session ${s.id}: goal's help request answered by a prompt`);
+    ctx.hub.broadcastSessions();
+  }
 }
 
 /**

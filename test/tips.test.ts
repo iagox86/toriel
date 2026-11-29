@@ -16,6 +16,7 @@ import {
   commandTips,
   keyTips,
   namedCommands,
+  normalizeTipsState,
   parseTipBatch,
   pickTip,
   referenceSections,
@@ -78,6 +79,46 @@ describe("checking a model's tips", () => {
     const raw = 'Here you go:\n```json\n["/fork --keep-permissions keeps your grants in the copy.", "Tip: /teleport moves a session.", "/FORK --keep-permissions keeps your grants in the copy.", 7]\n```';
     assert.deepEqual(parseTipBatch(raw, COMMAND_NAMES), { tips: ["/fork --keep-permissions keeps your grants in the copy."], rejected: 3 });
     assert.throws(() => parseTipBatch("I cannot help with that.", COMMAND_NAMES), /no JSON array/);
+  });
+});
+
+describe("sanitizing model-written tips (review of batch 5)", () => {
+  it("strips what could repaint the terminal from a model's tips, leaving the text itself", () => {
+    const raw = '["/fork --keep-permissions continues in a copy of the session. \\u001b[31mred\\u001b[0m tail.", "/fork makes a copy of a session for you.\\u0007bell", "/fork keeps the \\u001b]8;;https://example.org/fork\\u0007session file open.\\u001b]0;t\\u0007"]';
+    const { tips } = parseTipBatch(raw, COMMAND_NAMES);
+    assert.deepEqual(tips, [
+      "/fork --keep-permissions continues in a copy of the session. red tail.",
+      "/fork makes a copy of a session for you. bell",
+      "/fork keeps the session file open.",
+    ]);
+    for (const text of tips) {
+      assert.doesNotMatch(text, /\p{Cc}/u, "no control character survives");
+    }
+  });
+
+  it("collapses a multi-line model tip to one line rather than rejecting it", () => {
+    assert.deepEqual(parseTipBatch('["/fork makes a copy of\\na session for you."]', COMMAND_NAMES), {
+      tips: ["/fork makes a copy of a session for you."],
+      rejected: 0,
+    });
+  });
+
+  it("sanitizes tips loaded from tips.json without corrupting the valid ones", () => {
+    const state = normalizeTipsState({
+      generated: [
+        { text: "/fork --keep-permissions continues in a copy of the session, grants included.", readme: "r1" },
+        { text: "/fork --keep-permissions continues in a copy of the session, grants included.\u001b[1m", readme: "r1" },
+        { text: "/park archives a session you are done with.\n\u001b[3mstyled\u001b[0m\u0007", readme: "r1" },
+        { text: "\u001b[3m\n\u0007", readme: "r1" },
+      ],
+      shown: [],
+      sectionCursor: 0,
+      failures: 0,
+    });
+    assert.equal(state.generated.length, 2, "an escape-only duplicate collapses into the first; so does a tip that is nothing but controls");
+    assert.equal(state.generated[0]?.text, "/fork --keep-permissions continues in a copy of the session, grants included.", "a valid tip is untouched");
+    assert.equal(state.generated[1]?.text, "/park archives a session you are done with. styled", "a dirty tip is cleaned, one line");
+    assert.ok(!state.generated.some((t) => /\p{Cc}/u.test(t.text)), "no control character survives");
   });
 });
 

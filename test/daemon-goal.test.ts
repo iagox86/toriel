@@ -370,6 +370,7 @@ describe("daemon: failed and needs-help goals (tickets 355, 360)", () => {
     const log = await c.request({ type: "goal", action: "history", sessionId: uuid });
     assert.deepEqual({ kind: log.at(-1).kind, by: log.at(-1).by, reason: log.at(-1).reason }, { kind: "failed", by: "agent", reason: "the API was removed upstream" });
     await assert.rejects(c.request({ type: "goal", action: "needs_help", by: "agent", sessionId: uuid, reason: "help" }), /already failed/, "an agent cannot reopen a failed goal");
+    await assert.rejects(c.request({ type: "goal", action: "done", by: "agent", sessionId: uuid }), /already failed/, "an agent cannot mark a failed goal done");
   });
 
   it("only the agent asks for help, with a reason; the user may fail a goal without one", async () => {
@@ -395,5 +396,58 @@ describe("daemon: failed and needs-help goals (tickets 355, 360)", () => {
     assert.equal((await c.request({ type: "goal", action: "get", sessionId: uuid })).state, "open", "the user's prompt answered it");
     const kinds = (await c.request({ type: "goal", action: "history", sessionId: uuid })).map((e: Msg) => e.kind);
     assert.deepEqual(kinds, ["set", "needs-help", "needs-help"], "acknowledging leaves no line");
+  });
+
+  it("the user may mark a failed goal done; the agent may not (the red x stays red)", async () => {
+    harness = await startDaemon();
+    const { c, session, uuid } = await liveSession(harness);
+    await c.request({ type: "goal", action: "set", sessionId: uuid, text: "ship it" });
+    await c.request({ type: "goal", action: "fail", by: "agent", sessionId: uuid, reason: "the API was removed" });
+    await assert.rejects(c.request({ type: "goal", action: "done", sessionId: uuid, by: "agent" }), /already failed/, "the agent cannot turn the x into a check");
+    assert.equal((await c.request({ type: "goal", action: "get", sessionId: uuid })).state, "failed", "still failed after the refusal");
+    assert.equal((await c.request({ type: "goal", action: "done", sessionId: uuid, by: "user" })).state, "done", "the user marks it done");
+    await c.waitFor((m) => m.type === "sessions" && m.sessions.some((x: Msg) => x.id === session && x.goalState === "done"));
+  });
+
+  /** A session whose file the daemon has never handled, so a prompt for it goes through registry.create (the chat bridge's path). */
+  const sleepingFile = (h: Harness): string => {
+    const file = path.join(h.dir, "asleep-with-goal.jsonl");
+    fs.writeFileSync(file, `${JSON.stringify({ type: "session", id: "uuid-asleep" })}\n`);
+    // a recent mtime is the maybe-open-in-another-pi signal: an old one is a session toriel could have run before a restart
+    const when = new Date(Date.now() - 10 * 60_000);
+    fs.utimesSync(file, when, when);
+    return file;
+  };
+
+  it("a prompt that starts a sleeping session by file answers the goal that needs help (the id arrives with the child)", async () => {
+    harness = await startDaemon();
+    const c = await harness.connect();
+    const file = sleepingFile(harness);
+    await c.request({ type: "goal", action: "set", sessionId: "uuid-asleep", text: "fix the build" });
+    await c.request({ type: "goal", action: "needs_help", by: "agent", sessionId: "uuid-asleep", reason: "which branch?" });
+    assert.equal((await c.request({ type: "goal", action: "get", sessionId: "uuid-asleep" })).state, "needs-help");
+    await c.request({ type: "prompt", sessionFile: file, cwd: harness.dir, message: "main, origin" });
+    assert.equal((await c.request({ type: "goal", action: "get", sessionId: "uuid-asleep" })).state, "open", "the prompt answered it");
+    await c.waitFor(isSettled);
+  });
+
+  it("a prompt refused while a spawn is in flight (or attached elsewhere) leaves the goal needing help", async () => {
+    harness = await startDaemon({ FAKE_PI_STARTUP_MS: "600" });
+    const c = await harness.connect();
+    const { sessionId, uuid } = await c.request({ type: "spawn", cwd: harness.dir });
+    await c.request({ type: "prompt", session: sessionId, message: "hi" });
+    await c.waitFor(isSettled);
+    const file = c.sessions().find((x: Msg) => x.id === sessionId)?.sessionFile as string;
+    await c.request({ type: "goal", action: "set", sessionId: uuid, text: "fix the build" });
+    await c.request({ type: "goal", action: "needs_help", by: "agent", sessionId: uuid, reason: "which branch?" });
+    await c.request({ type: "deactivate", session: sessionId });
+    // adopting its own file starts the child without the prompt path's s.starting: the window where prompts are refused
+    const adopt = c.request({ type: "adopt", path: file, cwd: harness.dir });
+    await until(() => c.sessions().find((x: Msg) => x.id === sessionId)?.starting === true);
+    await assert.rejects(c.request({ type: "prompt", session: sessionId, message: "main, origin" }), /spawn in progress/, "the adopter's own prompt is refused");
+    const other = await harness.connect();
+    await assert.rejects(other.request({ type: "prompt", session: sessionId, message: "main, origin" }), /attached to another controller/, "so is another controller's");
+    assert.equal((await c.request({ type: "goal", action: "get", sessionId: uuid })).state, "needs-help", "nothing was sent, nothing answered");
+    await adopt;
   });
 });

@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { Command } from "commander";
 import type { CommandSpec } from "./cli.ts";
+import { oneLine, stripAnsi } from "./util.ts";
 
 export type TipSource = "shipped" | "command" | "option" | "setting" | "key" | "agent" | "chat" | "model";
 
@@ -224,7 +225,11 @@ export function parseTipBatch(raw: string, commandNames: ReadonlySet<string>): {
   const seen = new Set<string>();
   let rejected = 0;
   for (const item of parsed) {
-    const text = typeof item === "string" ? item.replace(/^\s*(?:tip:|did you know\??)\s*/i, "").trim() : "";
+    // a tip reaches the terminal (the status line, /tip): sanitize first - stripAnsi removes CSI and OSC sequences (oneLine would
+    // turn the ESC into a space and leave "[31m" or "]8;;" junk behind), oneLine collapses newlines and the remaining control
+    // characters (the goal text does the same) - then strip the "Tip:" prefix from the sanitized text, so a styled one is caught
+    // too. A multi-line tip therefore arrives collapsed and is judged then: tipProblem's own newline check only fires for direct callers.
+    const text = typeof item === "string" ? oneLine(stripAnsi(item)).replace(/^\s*(?:tip:|did you know\??)\s*/i, "") : "";
     const id = tipId(text);
     if (!text || tipProblem(text, commandNames) !== undefined || seen.has(id)) {
       rejected++;
@@ -346,7 +351,23 @@ export function normalizeTipsState(raw: unknown): TipsState {
     return { ...EMPTY_TIPS };
   }
   const r = raw as Partial<TipsState>;
-  const generated = Array.isArray(r.generated) ? r.generated.filter((t): t is GeneratedTip => typeof t?.text === "string" && typeof t?.readme === "string") : [];
+  // a state file may be hand-written or come from an older daemon: sanitize every model-written tip, drop one that turns out empty,
+  // and keep only the first of tips that sanitize to the same one (a hand-written state could repeat a tip in different escapes)
+  const seen = new Set<string>();
+  const generated = Array.isArray(r.generated)
+    ? r.generated
+        .filter((t): t is GeneratedTip => typeof t?.text === "string" && typeof t?.readme === "string")
+        .map((t) => ({ ...t, text: oneLine(stripAnsi(t.text)) }))
+        .filter((t) => t.text.length > 0)
+        .filter((t) => {
+          const id = tipId(t.text);
+          if (seen.has(id)) {
+            return false;
+          }
+          seen.add(id);
+          return true;
+        })
+    : [];
   return {
     generated,
     shown: Array.isArray(r.shown) ? r.shown.filter((s): s is string => typeof s === "string") : [],

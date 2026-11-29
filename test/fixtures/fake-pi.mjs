@@ -37,9 +37,22 @@ const flag = (name) => {
   return i === -1 ? undefined : args[i + 1];
 };
 
-const sessionId = flag("--session-id") ?? randomUUID();
 let sessionFile = flag("--session");
 const forkFrom = flag("--fork");
+// Real pi resumes a file as the session its header names: only a fresh session (and a fork, a new session of its own) mints an id.
+// The daemon learns of sleeping sessions' goals by that id (goals.json, after a restart), so the resumed child must report it.
+let resumedId;
+if (sessionFile && !forkFrom) {
+  try {
+    const header = JSON.parse(readFileSync(sessionFile, "utf8").split("\n")[0]);
+    if (header && typeof header.id === "string" && header.id) {
+      resumedId = header.id;
+    }
+  } catch {
+    // unreadable or headerless file: mint a fresh id below
+  }
+}
+const sessionId = flag("--session-id") ?? resumedId ?? randomUUID();
 if (!sessionFile) {
   const dir = process.env.FAKE_PI_DIR ?? join(tmpdir(), "fake-pi-sessions");
   mkdirSync(dir, { recursive: true });

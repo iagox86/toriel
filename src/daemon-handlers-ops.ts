@@ -25,7 +25,7 @@ import { setSessionFileCwd } from "./session-header.ts";
 import { encodeLine } from "./shared.ts";
 import { fmtClock, fmtDuration, parseDurationText } from "./when.ts";
 import { MAX_DENY_MS, minDenyMs } from "./settings.ts";
-import { cleanSource, oneLine } from "./util.ts";
+import { cleanSource, oneLine, stripAnsi } from "./util.ts";
 
 /** The longest one stretch of timed auto mode (a forgotten one should not outlive the day). */
 const MAX_AUTO_MS = 24 * 3_600_000;
@@ -210,7 +210,7 @@ export const GOAL_DONE_BY_USER_NOTICE = "Goal marked done by user (agent: if you
 export const GOAL_FAILED_BY_USER_NOTICE = "Goal marked failed by user (agent: stop working towards it, and ignore remaining goal reminders)";
 
 /** A reason is one line like the goal itself (tickets 355, 360). */
-const reasonText = (raw: string | undefined): string => oneLine((raw ?? "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")).slice(0, 200);
+const reasonText = (raw: string | undefined): string => oneLine(stripAnsi(raw ?? "")).slice(0, 200);
 
 /** A goal is one status line, not a transcript: one line, controls gone, at most this many characters (ticket 258). */
 const GOAL_TEXT_MAX = 200;
@@ -227,7 +227,7 @@ export function handleGoal(ctx: DaemonContext, cmd: Cmd<"goal">, res: Responder)
   switch (cmd.action) {
     case "set": {
       // strip escape sequences first (oneLine turns a control character into a space, which would leave "[31m" junk in the row), then oneLine collapses newlines and the remaining control characters; the cap keeps a goal a status word
-      const text = oneLine((cmd.text ?? "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")).slice(0, GOAL_TEXT_MAX);
+      const text = oneLine(stripAnsi(cmd.text ?? "")).slice(0, GOAL_TEXT_MAX);
       if (!text) {
         throw new Error("set needs a text (what the session is working towards)");
       }
@@ -249,8 +249,9 @@ export function handleGoal(ctx: DaemonContext, cmd: Cmd<"goal">, res: Responder)
         throw new Error(`${cmd.action} needs a reason (one line: ${state === "failed" ? "why the goal cannot be achieved" : "what you need from the user"})`);
       }
       const before = ctx.goals.get(cmd.sessionId);
-      // done and failed are the end: an agent cannot reopen one by asking for help or failing a goal the user saw done
-      if (by === "agent" && before && state !== "done" && (stateOf(before) === "done" || stateOf(before) === "failed")) {
+      // done and failed are the end: an agent cannot reopen one by asking for help or failing a goal the user saw done, nor mark a
+      // failed one done (the user's red x would turn green); the user keeps full control (done, fail, clear)
+      if (by === "agent" && before && (stateOf(before) === "failed" || (stateOf(before) === "done" && state !== "done"))) {
         throw new Error(`the goal is already ${stateOf(before)}`);
       }
       // the store changes the record in place, so what it was is read first; a stamp is no test (a set and a mark can share a millisecond)
