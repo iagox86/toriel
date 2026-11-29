@@ -128,6 +128,10 @@ export async function classifyPeer(io: PeerIo, fd: number | undefined, hosted: H
     // a peer that already closed (or one hidden from us): what sent the command cannot be told, so it is not trusted
     return { kind: "gone" };
   }
+  if (pids.every((pid) => io.stat(pid) === undefined)) {
+    // every holder exited between ss and now (or /proc hides it): what sent the command cannot be told, as for a closed peer
+    return { kind: "gone" };
+  }
   for (const pid of pids) {
     const why = sessionSide(io, pid, hosted);
     if (why !== undefined) {

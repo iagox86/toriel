@@ -88,6 +88,9 @@ export function createServer(ctx: DaemonContext): net.Server {
             return;
           }
           handleLine(ctx, socket, cmd);
+        }).catch((err: unknown) => {
+          // a throw must not leave a rejected chain behind: later lines would never run, and the unhandled rejection would end the daemon
+          log(`queued command ${cmd.type} failed: ${errText(err)}`);
         });
       }
     });

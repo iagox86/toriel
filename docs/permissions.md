@@ -291,6 +291,12 @@ neither, so a new file is a decision, not an accident. The protections:
   answers, no grant covers it). It does not create an ask: the sandbox (writes only under the
   session's root), the scope guard and the doctor's `path` rules do that.
 - **hide**: a sandboxed or plan-mode command sees the file as empty.
+- The cost of protecting: an ask whose text holds a protected path, or its last two segments
+  (`config/toriel`, `1000/toriel.sock`), always reaches the user, even with a matching grant and in
+  auto mode. A repo checked out under a path with `config/toriel` in it, or a session debugging the
+  socket with `nc -U`, sees more prompts. Fail closed: never a bypass.
+- Hiding pi's `auth.json` and `models.json` means a sandboxed or plan-mode command cannot run `pi`
+  itself (`pi -p`, `pi mcp`): it finds no keys. The session's own pi process is not affected.
 - What toriel cannot do: gate an unsandboxed bash read. pi-permission-system's bash path gate does
   not fire for a `cat` (ticket 377), and toriel does not fork the package; a `path` rule only
   gates the file tools.

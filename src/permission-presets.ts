@@ -59,10 +59,10 @@ export function presetEntryProblem(e: { surface: string; pattern: string; note?:
   return undefined;
 }
 
-/** Read the preset file. A missing file is no presets; a broken one says so and keeps what it could read. */
 /** The most grants one preset holds (ticket 378), as many as a session may hold of its own (DEFAULT_GRANT_LIMITS.perSession). */
 export const PRESET_GRANT_LIMIT = 100;
 
+/** Read the preset file. A missing file is no presets; a broken one says so and keeps what it could read. */
 export function readPresets(file: string = presetsFile()): PresetFile {
   let raw: string;
   try {

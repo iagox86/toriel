@@ -60,6 +60,7 @@ describe("who is on the other end of the daemon socket", () => {
 
   it("does not trust a connection whose process is gone", async () => {
     assert.deepEqual(await classifyPeer(io({}), 700, hosted), { kind: "gone" });
+    assert.deepEqual(await classifyPeer(io({}), 500, hosted), { kind: "gone" }, "holders listed by ss but gone from /proc are not trusted either");
     assert.equal((await classifyPeer(io({}), 600, hosted)).kind, "gone", "a peer end ss does not list is held by no one we can see");
   });
 

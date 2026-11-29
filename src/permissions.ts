@@ -219,6 +219,7 @@ export class GrantStore {
   presetCleared(session: string): string | undefined {
     const had = this.presets.get(session)?.name;
     this.presetOn.delete(session);
+    this.presetCache.delete(session);
     if (this.presets.delete(session)) {
       this.save();
     }
@@ -264,6 +265,7 @@ export class GrantStore {
       had.push(session);
       this.presets.delete(session);
       this.presetOn.delete(session);
+      this.presetCache.delete(session);
     }
     if (had.length > 0) {
       this.save();
