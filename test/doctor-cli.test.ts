@@ -50,7 +50,7 @@ describe("toriel doctor (command line)", () => {
     assert.match(healthy.text(), /Everything checks out\./);
     const suggestions = fakeIo();
     assert.equal(await doctorMain([], suggestions.io, setupIn(env.home, unfixed).opts), 0);
-    assert.match(suggestions.text(), /3 problems, 3 fixable/);
+    assert.match(suggestions.text(), /4 problems, 4 fixable/);
     const broken = fakeIo();
     assert.equal(await doctorMain([], broken.io, setupIn(env.home, { noCli: true }).opts), 1);
   });

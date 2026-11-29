@@ -95,6 +95,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "chat-bridge-token", level: "feature", title: "the chat bridge's token (the chatto setting's tokenFile or tokenEnv) can be read, and a token file is owner-only" },
   { id: "chat-bridge-package", level: "feature", title: "the chat bridge's package (@chatto/client) is installed, when the chatto setting is on" },
   { id: "chat-bridge-server", level: "feature", title: "the chat server answers and takes the bridge's token, the room group is visible to the bot, and the inbox channel is there or is made (its create is the bridge's own first call, so a room the bot cannot see holding the name is refused and said; rooms are otherwise not joined or posted)", needsChatProbe: true },
+  { id: "socket-peer-check", level: "hardening", title: "the daemon can tell a connection from inside a session (ss on PATH), so an unsandboxed agent's own process cannot answer prompts or change grants over the socket (ticket 375)" },
   { id: "sandbox-bwrap", level: "feature", title: 'bubblewrap works (needed only when the "sandbox" setting is "bwrap": scoped sessions run each bash command sandboxed)' },
   { id: "sleep-lock", level: "feature", title: "the machine is kept awake for scheduled runs (systemd-inhibit)" },
   { id: "notify-send", level: "feature", title: "desktop notifications for prompts in background sessions (notify-send)" },
@@ -107,6 +108,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "feedback-size", level: "feature", title: "the /feedback bundles do not take much disk (toriel feedback prune clears them)" },
   { id: "grants-path-rule", level: "hardening", title: "an agent cannot read or edit the permission grants file with the file tools unasked (a path rule; bash reads need the sandbox hide)", needsPermissionPackage: true },
   { id: "presets-path-rule", level: "hardening", title: "an agent cannot read or edit the permission presets file with the file tools unasked (a path rule; bash reads need the sandbox hide)", needsPermissionPackage: true },
+  { id: "settings-path-rule", level: "hardening", title: "an agent cannot read or edit toriel's settings file with the file tools unasked (a path rule; the settings can switch off the sandbox and the permission gate for later sessions)", needsPermissionPackage: true },
   { id: "scope-guard-short-circuit", level: "hardening", title: 'no config allow short-circuits the scope guard for directory-scoped sessions (external_directory_write, the bare external_directory, the "*" fallback)', needsPermissionPackage: true },
 ];
 
@@ -541,6 +543,10 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
     }
   }
   const dirs = opts.pathDirs ?? (env.PATH ?? "").split(delimiter).filter(Boolean);
+  // ticket 375: without ss the daemon cannot find a connection's peer process, and lets every connection act as a controller
+  if ((opts.platform ?? process.platform) === "linux" && !onPath("ss", dirs)) {
+    out.push({ id: "socket-peer-check", level: "hardening", message: "ss is not on PATH, so the daemon cannot tell whether a socket connection comes from inside a session: an unsandboxed agent could answer its own permission prompts or change grants through the socket (install iproute: sudo dnf install iproute)", manual: "installing iproute is a system package install" });
+  }
   if ((opts.platform ?? process.platform) === "linux" && loaded.settings.preventSleep !== false && !onPath("systemd-inhibit", dirs)) {
     out.push({ id: "sleep-lock", level: "feature", message: 'systemd-inhibit is not on PATH, so the machine can sleep through a scheduled run (install systemd, or set "preventSleep": false in the toriel settings to stop asking)', manual: "installing systemd is a system package install; the alternative setting turns off a feature you may want" });
   }

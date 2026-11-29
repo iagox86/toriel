@@ -3,7 +3,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { type Client, type Harness, type Msg, startDaemon } from "./helpers.ts";
+import { spawn } from "node:child_process";
+import { type Client, type Harness, type Msg, startDaemon, withoutSessionEnv } from "./helpers.ts";
 import { readPresets } from "../src/permission-presets.ts";
 
 const UUID = "11111111-2222-4333-8444-555555555555";
@@ -577,6 +578,38 @@ describe("daemon: who may change grants", () => {
   });
 });
 
+describe("daemon: connections from inside a session (ticket 375)", () => {
+  /** Runs a separate process that connects to the daemon, sends `list` and then `cmd`, and prints the reply to `cmd`. */
+  function peer(h: Harness, env: Record<string, string>, cmd: Record<string, unknown>): Promise<Msg> {
+    const script = `
+      const s = require("node:net").connect(process.env.SOCK);
+      let buf = "";
+      s.on("connect", () => { s.write(JSON.stringify({ type: "list", id: "a" }) + "\\n"); s.write(process.env.CMD + "\\n"); });
+      s.on("data", (d) => { buf += d; for (const l of buf.split("\\n")) { try { const m = JSON.parse(l); if (m.type === "response" && m.id === "b") { console.log(JSON.stringify(m)); process.exit(0); } } catch {} } });
+    `;
+    return new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, ["-e", script], { env: { ...withoutSessionEnv(process.env), ...env, SOCK: h.sock, CMD: JSON.stringify({ ...cmd, id: "b" }) } });
+      let out = "";
+      child.stdout.on("data", (d) => (out += d));
+      child.on("exit", () => (out ? resolve(JSON.parse(out) as Msg) : reject(new Error("no reply"))));
+    });
+  }
+
+  it("refuses a grant change from a process carrying a hosted session's environment, even after list, and allows it from outside", async () => {
+    const h = await start();
+    const { c, uuid } = await savedSession(h);
+    const add = { type: "permission_add", uuid, surface: "bash", pattern: "rm -rf *" };
+    const inside = await peer(h, { TORIEL_SESSION_ID: uuid }, add);
+    assert.equal(inside.ok, false);
+    assert.match(inside.error, /comes from inside a session .*carries session .* environment/);
+    const check = await peer(h, { TORIEL_SESSION_ID: uuid }, { type: "permission_check", uuid, grants: [{ surface: "bash", pattern: "ls" }] });
+    assert.equal(check.ok, true, "the extensions' own commands still work from inside");
+    assert.deepEqual((await c.request({ type: "permission_list", uuid })).grants, [], "nothing was granted");
+    const outside = await peer(h, {}, add);
+    assert.equal(outside.ok, true);
+  });
+});
+
 describe("daemon: permission grants across a restart", () => {
   it("brings saved grants back dormant and activates them only on restore", async () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "toriel-permfile-")), "permissions.json");
@@ -779,6 +812,24 @@ describe("daemon: permission presets (ticket 357)", () => {
     assert.ok(patterns.includes("git log"), "the own grant the wildcard would have covered survives");
     assert.ok(patterns.includes("git status"), "the preset's other entry survives");
     assert.ok(patterns.includes("git *"), "the session's own twin grant survives too: a pick row is the preset's grant, its own has its own row");
+  });
+
+  it("revoke --from-preset changes nothing when the preset cannot be written: the session's own grants stay too (ticket 378)", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    const { c, session } = await savedSession(h);
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "git status" });
+    await c.request({ type: "permission_preset", action: "new", session, name: "work" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "git log", for: "1h" });
+    fs.chmodSync(path.dirname(file), 0o500);
+    try {
+      await assert.rejects(c.request({ type: "permission_revoke", session, ref: "git*", fromPreset: true }));
+    } finally {
+      fs.chmodSync(path.dirname(file), 0o700);
+    }
+    const patterns = (await c.request({ type: "permission_list", session })).grants.map((g: Msg) => g.pattern);
+    assert.deepEqual(patterns.sort(), ["git log", "git status"], "the own grant and the preset's both stay");
+    assert.deepEqual(readPresets(file).presets.get("work"), [{ surface: "bash", pattern: "git status" }]);
   });
 
   it("never picks up an edit made outside toriel by itself: a save refuses until /permissions presets reload, which says what changed", async () => {

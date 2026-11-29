@@ -52,6 +52,7 @@ import { ensureSettingsFile } from "./settings-file.ts";
 import { PROTOCOL, type UsageReport } from "./shared.ts";
 import { AutoNamer } from "./daemon-autoname.ts";
 import { TipService } from "./daemon-tips.ts";
+import { realPeerIo } from "./socket-peer.ts";
 import { DaemonNaming } from "./daemon-naming.ts";
 import { errText, rotateLog } from "./util.ts";
 import { GoalIdleReminders, goalIdleDelay } from "./daemon-goal-idle.ts";
@@ -132,7 +133,7 @@ function createContext(shutdown: () => void): DaemonContext {
     },
   );
   const naming = new DaemonNaming(registry, hub);
-  const ctx: DaemonContext = { registry, hub, children, presence, bridges, scheduler, watches: new WatchManager(scheduler, new FileWatcher()), grants, presets: presetBook, published: new PublishedStore(PUBLISHED_FILE), goals: new GoalStore(GOALS_FILE), tips: new TipService({ file: TIPS_FILE, log, busy: () => registry.all().some((s) => s.streaming) }), subagents: new SubagentManager(() => ctx, subagentLimits, subagentKeepMs(startSettings, process.env.TORIEL_SUBAGENT_KEEP_MS)), naming, shutdown };
+  const ctx: DaemonContext = { registry, hub, children, presence, bridges, scheduler, watches: new WatchManager(scheduler, new FileWatcher()), grants, presets: presetBook, published: new PublishedStore(PUBLISHED_FILE), goals: new GoalStore(GOALS_FILE), tips: new TipService({ file: TIPS_FILE, log, busy: () => registry.all().some((s) => s.streaming) }), subagents: new SubagentManager(() => ctx, subagentLimits, subagentKeepMs(startSettings, process.env.TORIEL_SUBAGENT_KEEP_MS)), naming, peers: realPeerIo, shutdown };
   // a session going idle is what a waiting schedule is looking for, and what starts a gap loop's countdown
   const autoNamer = new AutoNamer(naming, { log });
   // the idle goal reminder (ticket 361): held by the same usage budget as scheduled runs; timers live in memory only

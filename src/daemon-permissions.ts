@@ -3,14 +3,14 @@
 // link in each child asks `permission_check` before pi's dialog opens.
 import { join } from "node:path";
 import * as os from "node:os";
-import { MCP_EXPLORE_RECORDS_FILE, MCP_SUMMARIES_FILE, PERMISSIONS_FILE } from "./config.ts";
-import { mcpYamlFile } from "./config-dir.ts";
+import { PERMISSIONS_FILE } from "./config.ts";
 import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
 import { scopeOf } from "./daemon-schedule.ts";
 import { log } from "./log.ts";
 import { coversPattern, type Grant, type GrantStore, isCappedSurface, mcpPatternHint } from "./permissions.ts";
 import { didYouMean, loadNote, type PresetGrant, presetFromGrants, presetNameProblem, presetsFile, readPresets, unsaveable, writePresets } from "./permission-presets.ts";
 import { piAgentDir } from "./pi-dir.ts";
+import { chatTokenFile, sensitiveFiles } from "./sensitive-files.ts";
 import { pathActionAny, permissionConfig } from "./resources.ts";
 import { loadSettings } from "./settings.ts";
 import type { GrantView, PermissionGrantSpec, PresetView } from "./shared.ts";
@@ -67,25 +67,20 @@ export function handlePermissionCheck(ctx: DaemonContext, cmd: Cmd<"permission_c
   res(true, undefined, { allow: false });
 }
 
-/** Files a grant must never answer for: the grants themselves and the permission presets (a preset is a stored "yes" too, ticket 357), pi's own configuration (minus the agent-maintained memory subtrees, `exemptPaths` below), toriel's mcp.yaml (an entry there is a command the next session runs), the MCP summaries file (it feeds the system prompt of every future plain session, so text planted there is prompt injection that persists) and the MCP explore-records file (faking a sighting makes a stale skill look fresh). Such an ask always reaches the user. The extension writes both MCP files with in-process fs, so protecting them never stands between it and its own state. */
+/**
+ * Files a grant must never answer for (ticket 376 classifies them, in sensitive-files.ts): the grants and presets (stored yeses), the
+ * chat token, the daemon socket, toriel's config directory (settings, agent profiles, mcp.yaml), pi's own configuration (minus the
+ * agent-maintained memory subtrees, `exemptPaths` below), the MCP summaries and explore records, and the state files that steer later
+ * sessions (schedules, publishing, profiles, lineage, the pid file). Such an ask always reaches the user. The extension writes the
+ * MCP files with in-process fs, so protecting them never stands between it and its own state.
+ */
 export function protectedPaths(): string[] {
-  const token = chatTokenFile();
-  return [PERMISSIONS_FILE, presetsFile(), piAgentDir(), mcpYamlFile(), MCP_SUMMARIES_FILE, MCP_EXPLORE_RECORDS_FILE, ...(token ? [token] : [])];
+  return sensitiveFiles()
+    .filter((f) => f.protect && f.path !== undefined)
+    .map((f) => f.path as string);
 }
 
-/**
- * The file holding the chat bridge's token (the `chatto.tokenFile` setting, `~/` expanded), or undefined when there is none. It is
- * the key to a bot that can answer permission prompts and start sessions, so an agent must not be given it by a click: it is
- * protected like the grants file (no "allow ..." row is ever offered for it, auto mode never answers for it, a grant never covers it).
- */
-export function chatTokenFile(): string | undefined {
-  try {
-    const file = loadSettings().settings.chatto?.tokenFile;
-    return file ? file.replace(/^~(?=\/|$)/, os.homedir()) : undefined;
-  } catch {
-    return undefined;
-  }
-}
+export { chatTokenFile };
 
 /**
  * The agent-maintained content subtrees under pi's own directory that sessions write to constantly
@@ -94,13 +89,15 @@ export function chatTokenFile(): string | undefined {
  * pi's user `skills/`, `extensions/`, `bin/` and everything else under `~/.pi/agent` stay protected.
  */
 /**
- * The files a sandboxed command sees as empty (ticket 365): the permission grants (every session's), the presets (stored yeses) and the
- * chat token. The `path` rule makes a file tool's reads and edits of them ask, but not plain bash reads (ticket #295: the
- * package's bash-path gate does not fire for a `cat`); a command can also build a path the permission package never sees
- * (a variable, a script); for a sandboxed session, these are simply not there to read.
+ * The files a sandboxed command sees as empty (tickets 365, 376): the grants, the presets, the chat token, pi's auth.json and
+ * models.json, the typed-prompt history and the key log. The `path` rule makes a file tool's reads of the grants and presets ask,
+ * but not plain bash reads (ticket 377: the package's bash-path gate does not fire for a `cat`), and a command can build a path
+ * the permission package never sees; for a sandboxed session, these are simply not there to read.
  */
 export function hiddenFromSandbox(): string[] {
-  return [PERMISSIONS_FILE, presetsFile(), chatTokenFile()].filter((p): p is string => p !== undefined);
+  return sensitiveFiles()
+    .filter((f) => f.hide && f.path !== undefined)
+    .map((f) => f.path as string);
 }
 
 export function exemptPaths(): string[] {
@@ -333,11 +330,7 @@ export function handlePermissionRevoke(ctx: DaemonContext, cmd: Cmd<"permission_
     const names = [...new Set(fromThePreset.map((g) => g.preset))].join(", ");
     throw new Error(`${fromThePreset.map(specText).join(", ")} ${fromThePreset.length === 1 ? "comes" : "come"} from preset ${names}, which every session on it shares: add --from-preset to take ${fromThePreset.length === 1 ? "it" : "them"} out of the preset, or /permissions unload to drop the preset from this session`);
   }
-  const views = own.map((g) => viewOfGrant(ctx, g));
-  for (const g of own) {
-    ctx.grants.revoke(g.id);
-  }
-  log(`permission revoke: ${own.map((g) => `#${g.id}`).join(", ") || "(none)"}`);
+  // the preset first (ticket 378): a write that fails (a full disk) throws before anything is revoked, so the two never part
   let presetRemoved: string[] | undefined;
   if (shrink) {
     const gone = (p: PresetGrant) => targets.some((g) => g.surface === p.surface && g.pattern === p.pattern);
@@ -347,6 +340,11 @@ export function handlePermissionRevoke(ctx: DaemonContext, cmd: Cmd<"permission_
       log(`permission preset ${shrink.name}: - ${presetRemoved.join(", ")}`);
     }
   }
+  const views = own.map((g) => viewOfGrant(ctx, g));
+  for (const g of own) {
+    ctx.grants.revoke(g.id);
+  }
+  log(`permission revoke: ${own.map((g) => `#${g.id}`).join(", ") || "(none)"}`);
   ctx.hub.broadcastSessions();
   res(true, undefined, {
     grants: views,

@@ -165,6 +165,8 @@ export class GrantStore {
   private readonly presetOn = new Set<string>();
   /** Where a preset's grants are read from (the daemon's PresetBook); none = presets grant nothing. */
   private presetSource: (name: string) => readonly PresetEntry[] | undefined = () => undefined;
+  /** presetGrants' last answer per session, kept while the preset's list is the same object. */
+  private readonly presetCache = new Map<string, { name: string | undefined; entries: readonly PresetEntry[]; grants: Grant[] }>();
   private nextId = 1;
 
   constructor(file: string, now: () => number = Date.now, limits: GrantLimits = DEFAULT_GRANT_LIMITS) {
@@ -217,6 +219,7 @@ export class GrantStore {
   presetCleared(session: string): string | undefined {
     const had = this.presets.get(session)?.name;
     this.presetOn.delete(session);
+    this.presetCache.delete(session);
     if (this.presets.delete(session)) {
       this.save();
     }
@@ -227,7 +230,14 @@ export class GrantStore {
   presetGrants(session: string): Grant[] {
     const name = this.presets.get(session)?.name;
     const entries = name ? (this.presetSource(name) ?? []) : [];
-    return entries.map((e) => ({ id: 0, session, surface: e.surface, pattern: e.pattern, createdAt: 0, expiresAt: null, source: "command" as const, ...(e.note ? { note: e.note } : {}), preset: name }));
+    // every covered ask builds these (ticket 378): the source hands back the same list until the preset changes, so build once per list
+    const cached = this.presetCache.get(session);
+    if (cached && cached.entries === entries && cached.name === name) {
+      return cached.grants;
+    }
+    const grants = entries.map((e) => ({ id: 0, session, surface: e.surface, pattern: e.pattern, createdAt: 0, expiresAt: null, source: "command" as const, ...(e.note ? { note: e.note } : {}), preset: name }));
+    this.presetCache.set(session, { name, entries, grants });
+    return grants;
   }
 
   /** The sessions working on a preset. */
@@ -255,6 +265,7 @@ export class GrantStore {
       had.push(session);
       this.presets.delete(session);
       this.presetOn.delete(session);
+      this.presetCache.delete(session);
     }
     if (had.length > 0) {
       this.save();

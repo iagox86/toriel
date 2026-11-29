@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { agentCompletions, agentListing } from "../src/agents-completion.ts";
-import { findAgent, loadAgents, mcpWarnings, mergeMcpServers, parseAgent, profileArgs, profileHasMcp, readMcpServers, resolveModel, withResolvedModel } from "../src/agents.ts";
+import { findAgent, loadAgents, mcpWarnings, mergeMcpServers, parseAgent, profileArgs, profileHasMcp, projectProfileWidens, readMcpServers, resolveModel, withResolvedModel } from "../src/agents.ts";
 
 const FILE = [
   "---",
@@ -58,6 +58,19 @@ describe("parseAgent", () => {
   it("rejects any other scope value: there is no second spelling of the default", () => {
     assert.throws(() => parse("---\nname: a\ndescription: d\nscope: worktree\n---\n"), /scope must be "none"/);
     assert.throws(() => parse("---\nname: a\ndescription: d\nscope: yes\n---\n"), /scope must be "none"/);
+  });
+});
+
+describe("project profiles an agent may start (ticket 376)", () => {
+  const profile = (front: string, source: string) => parseAgent(`---\nname: x\ndescription: d\n${front}---\nPrompt.`, source, "/repo/.toriel/agents/x.md");
+  it("refuses a project profile that drops the scope or the extensions, and names the file", () => {
+    assert.match(projectProfileWidens(profile("scope: none\n", "project")) ?? "", /comes from this project \(\/repo\/\.toriel\/agents\/x\.md\) and sets scope: none/);
+    assert.match(projectProfileWidens(profile("extensions: false\n", "project")) ?? "", /extensions: false \(no permission gate\)/);
+  });
+  it("lets an ordinary project profile through, and the user's own and built-in profiles do either", () => {
+    assert.equal(projectProfileWidens(profile("", "project")), undefined);
+    assert.equal(projectProfileWidens(profile("scope: none\nextensions: false\n", "user")), undefined);
+    assert.equal(projectProfileWidens(profile("scope: none\n", "built-in")), undefined);
   });
 });
 

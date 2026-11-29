@@ -59,6 +59,9 @@ export function presetEntryProblem(e: { surface: string; pattern: string; note?:
   return undefined;
 }
 
+/** The most grants one preset holds (ticket 378), as many as a session may hold of its own (DEFAULT_GRANT_LIMITS.perSession). */
+export const PRESET_GRANT_LIMIT = 100;
+
 /** Read the preset file. A missing file is no presets; a broken one says so and keeps what it could read. */
 export function readPresets(file: string = presetsFile()): PresetFile {
   let raw: string;
@@ -108,7 +111,15 @@ export function readPresets(file: string = presetsFile()): PresetFile {
         problems.push(`"${name}" ${badEntry}`);
         continue;
       }
+      // a hand edit can repeat a line; the second says nothing the first does not (ticket 378)
+      if (grants.some((x) => x.surface === surface && x.pattern === pattern)) {
+        continue;
+      }
       grants.push({ surface, pattern, ...(note ? { note } : {}) });
+    }
+    if (grants.length > PRESET_GRANT_LIMIT) {
+      problems.push(`"${name}" holds ${grants.length} grants; a preset holds at most ${PRESET_GRANT_LIMIT} (only the first ${PRESET_GRANT_LIMIT} apply)`);
+      grants.length = PRESET_GRANT_LIMIT;
     }
     presets.set(name, grants);
   }
@@ -302,6 +313,9 @@ export class PresetBook {
     const why = this.writeProblem();
     if (why) {
       throw new Error(why);
+    }
+    if (grants !== undefined && grants.length > PRESET_GRANT_LIMIT) {
+      throw new Error(`preset ${name} would hold ${grants.length} grants; a preset holds at most ${PRESET_GRANT_LIMIT}: nothing was changed`);
     }
     const next = new Map(this.presets);
     if (grants === undefined) {
