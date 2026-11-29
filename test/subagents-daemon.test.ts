@@ -64,6 +64,17 @@ const until = async (cond: () => boolean, ms = 5000): Promise<void> => {
   }
 };
 
+const untilAsync = async (cond: () => Promise<boolean>, ms = 5000): Promise<void> => {
+  for (let waited = 0; waited < ms; waited += 50) {
+    if (await cond()) {
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("the condition never held");
+};
+const listText = async (c: Client, from: string): Promise<string> => (await c.request({ type: "agents_op", from, action: "list" })).text as string;
+
 const spawn = (c: Client, from: string, over: Msg = {}) => c.request({ type: "agent_spawn", from, agent: "worker", task: "look around", description: "look", ...over });
 const lineage = (h: Harness): Msg => JSON.parse(fs.readFileSync(path.join(h.dir, "data", "toriel", "lineage.json"), "utf8"));
 
@@ -122,48 +133,39 @@ describe("daemon: subagents", () => {
     for (const n of [1, 2, 3]) {
       await spawn(c, uuid, { task: `[hang] ${n}`, background: true });
     }
-    let fourth: Msg | undefined;
-    const waiting = spawn(c, uuid, { task: "[hang] 4", background: true }).then((r) => {
-      fourth = r;
-    });
-    await new Promise((r) => setTimeout(r, 300));
-    assert.equal(fourth, undefined, "the fourth spawn waits while three run");
+    const fourth = await spawn(c, uuid, { task: "[hang] 4", background: true });
+    assert.equal(fourth.state, "waiting", "a background call answers at once while its spawn waits (ticket 353)");
+    assert.match(fourth.text, /waits for one; it starts by itself when a running subagent ends/);
+    assert.doesNotMatch(await listText(c, uuid), /^#4/m, "the fourth spawn waits while three run");
     const childId = Object.entries(lineage(harness)).find(([, e]) => e.kind === "subagent")?.[0] as string;
     await assert.rejects(spawn(c, childId), /may not start subagents/);
     await c.request({ type: "agents_op", from: uuid, action: "stop", ref: "#1" });
-    await waiting;
-    // tsc narrowed `fourth` to undefined at the assert above; the callback has set it since
-    assert.match((fourth as Msg | undefined)?.text ?? "", /^Started subagent #4 \(worker\) in the background/);
+    await untilAsync(async () => /^#4 worker: look \[running/m.test(await listText(c, uuid)));
     for (const ref of ["#2", "#3", "#4"]) {
       await c.request({ type: "agents_op", from: uuid, action: "stop", ref });
     }
   });
 
-  it("serves waiting spawns first come first served, and drops one whose caller went away (ticket 341)", async () => {
+  it("serves waiting spawns first come first served, and drops a foreground one whose caller went away (ticket 341)", async () => {
     harness = await startDaemon();
     const { c, uuid } = await parentSession(harness);
     for (const n of [1, 2, 3]) {
       await spawn(c, uuid, { task: `[hang] ${n}`, background: true });
     }
-    // a second client's call waits first, then goes away; the next in line must get the slot, and the gone one never starts
+    // a second client's foreground call waits first, then goes away; the next in line must get the slot, and the gone one never starts
     const gone = await harness.connect();
-    void spawn(gone, uuid, { task: "[hang] gone", description: "gone", background: true }).catch(() => undefined);
-    await new Promise((r) => setTimeout(r, 200));
-    const order: string[] = [];
-    const a = spawn(c, uuid, { task: "[hang] a", description: "a", background: true }).then(() => order.push("a"));
-    await new Promise((r) => setTimeout(r, 100));
-    const b = spawn(c, uuid, { task: "[hang] b", description: "b", background: true }).then(() => order.push("b"));
-    await new Promise((r) => setTimeout(r, 100));
+    void spawn(gone, uuid, { task: "[hang] gone", description: "gone" }).catch(() => undefined);
+    await until(() => c.sessions().some((s) => s.spawnsQueued === 1));
+    assert.equal((await spawn(c, uuid, { task: "[hang] a", description: "a", background: true })).state, "waiting");
+    assert.equal((await spawn(c, uuid, { task: "[hang] b", description: "b", background: true })).state, "waiting");
     gone.close();
-    await new Promise((r) => setTimeout(r, 200));
+    await until(() => c.sessions().some((s) => s.spawnsQueued === 2));
     await c.request({ type: "agents_op", from: uuid, action: "stop", ref: "#1" });
-    await a;
-    assert.deepEqual(order, ["a"], "only one slot freed, and it went to the oldest caller still waiting");
+    await untilAsync(async () => /^#4 worker: a \[running/m.test(await listText(c, uuid)));
+    assert.match(await listText(c, uuid), /^\(waiting\) worker: b /m, "only one slot freed, and it went to the oldest spawn still waiting");
     await c.request({ type: "agents_op", from: uuid, action: "stop", ref: "#2" });
-    await b;
-    assert.deepEqual(order, ["a", "b"]);
-    const listed = await c.request({ type: "agents_op", from: uuid, action: "list" });
-    assert.doesNotMatch(listed.text, /gone/, "the spawn whose caller left never started");
+    await untilAsync(async () => /^#5 worker: b \[running/m.test(await listText(c, uuid)));
+    assert.doesNotMatch(await listText(c, uuid), /gone/, "the spawn whose caller left never started");
     for (const ref of ["#3", "#4", "#5"]) {
       await c.request({ type: "agents_op", from: uuid, action: "stop", ref });
     }
@@ -178,7 +180,7 @@ describe("daemon: subagents", () => {
     const queued = (): unknown => c.sessions().find((s) => s.id === session)?.spawnsQueued;
     assert.equal(queued(), undefined, "nothing waits while slots are free");
     const gone = await harness.connect();
-    void spawn(gone, uuid, { task: "[hang] gone", description: "gone", background: true }).catch(() => undefined);
+    void spawn(gone, uuid, { task: "[hang] gone", description: "gone" }).catch(() => undefined);
     await until(() => queued() === 1);
     const kept = spawn(c, uuid, { task: "[hang] kept", description: "kept", background: true });
     await until(() => queued() === 2);
@@ -201,6 +203,35 @@ describe("daemon: subagents", () => {
     for (const ref of ["#2", "#3", "#4"]) {
       await c.request({ type: "agents_op", from: uuid, action: "stop", ref });
     }
+  });
+
+  it("keeps a waiting background spawn when its caller goes away, and drops it when the parent stops running (ticket 353)", async () => {
+    harness = await startDaemon();
+    const { c, uuid, session } = await parentSession(harness);
+    for (const n of [1, 2, 3]) {
+      await spawn(c, uuid, { task: `[hang] ${n}`, background: true });
+    }
+    // an interrupted turn closes the tool call's connection: the waiting background spawn must survive it
+    const caller = await harness.connect();
+    const answer = await spawn(caller, uuid, { task: "[hang] kept", description: "kept", background: true });
+    assert.equal(answer.state, "waiting");
+    caller.close();
+    await new Promise((r) => setTimeout(r, 200));
+    assert.match(await listText(c, uuid), /^\(waiting\) worker: kept /m, "still in line after its caller left");
+    await c.request({ type: "agents_op", from: uuid, action: "stop", ref: "#1" });
+    await untilAsync(async () => /^#4 worker: kept \[running/m.test(await listText(c, uuid)));
+
+    // one more waits; its parent stops running before a slot frees, so it never starts
+    assert.equal((await spawn(c, uuid, { task: "[hang] orphan", description: "orphan", background: true })).state, "waiting");
+    await c.request({ type: "deactivate", session });
+    for (const ref of ["#2", "#3", "#4"]) {
+      await c.request({ type: "agents_op", from: uuid, action: "stop", ref });
+    }
+    const log = path.join(harness.dir, "daemon.log");
+    await until(() => fs.existsSync(log) && /orphan\) did not start: its parent session stopped running/.test(fs.readFileSync(log, "utf8")));
+    assert.match(fs.readFileSync(log, "utf8"), /orphan\) did not start: its parent session stopped running/);
+    assert.doesNotMatch(await listText(c, uuid), /orphan/);
+    await until(() => pids(harness as Harness).filter(alive).length === 0);
   });
 
   it("cuts a subagent off at its token budget and returns what it had", async () => {

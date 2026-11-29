@@ -641,6 +641,46 @@ describe("daemon: connections from inside a session (ticket 375)", () => {
     const outside = await peer(h, {}, add);
     assert.equal(outside.ok, true);
   });
+
+  it("lets a session's process schedule, watch, set goals and spawn only for its own session (ticket 379)", async () => {
+    const h = await start();
+    const { c, uuid: a } = await savedSession(h);
+    const second = await c.request({ type: "spawn", cwd: h.dir });
+    await c.waitFor((m) => m.type === "history" && m.session === second.sessionId);
+    await c.request({ type: "prompt", session: second.sessionId, message: "hi" });
+    let b: string | undefined;
+    for (let i = 0; i < 40 && b === undefined; i++) {
+      b = c.sessions().find((s) => s.id === second.sessionId)?.sessionId as string | undefined;
+      if (b === undefined) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
+    assert.ok(b, "the second session has an id");
+    const inA = { TORIEL_SESSION_ID: a };
+    const cmds = (target: string): Record<string, unknown>[] => [
+      { type: "schedule_add", uuid: target, mode: "in", when: ["1h"], prompt: "poke", by: "agent" },
+      { type: "watch_add", uuid: target, path: h.dir, prompt: "changed", once: true, by: "agent" },
+      { type: "goal", action: "set", sessionId: target, text: "take over" },
+      { type: "agent_spawn", from: target, agent: "nope", task: "t", description: "d" },
+      { type: "agents_op", from: target, action: "list" },
+    ];
+    for (const cmd of cmds(b)) {
+      const r = await peer(h, inA, cmd);
+      assert.equal(r.ok, false, `${cmd.type} naming another session`);
+      assert.match(r.error, /acts only on that session, and this one names session /);
+    }
+    const all = await peer(h, inA, { type: "schedule_op", op: "cancel", all: true });
+    assert.match(all.error, /names no single session/, "an op over every session");
+    for (const cmd of cmds(a)) {
+      const r = await peer(h, inA, cmd);
+      assert.doesNotMatch(String(r.error ?? ""), /acts only on that session/, `${cmd.type} naming its own session runs`);
+    }
+    assert.equal((await peer(h, inA, { type: "goal", action: "get", sessionId: b })).ok, true, "a read needs no binding");
+    assert.equal((await c.request({ type: "goal", action: "get", sessionId: b })) ?? null, null, "b's goal was never set");
+    const listed = (await c.request({ type: "schedule_list", uuid: b })).schedules as Msg[];
+    assert.equal(listed.length, 0, "nothing was scheduled into b");
+    assert.equal((await peer(h, {}, cmds(b)[2])).ok, true, "from outside every session it may name any session");
+  });
 });
 
 describe("daemon: permission grants across a restart", () => {

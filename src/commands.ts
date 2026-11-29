@@ -147,15 +147,17 @@ export const SWITCHER_COMMANDS = [
   {
     name: "new",
     description: "start a new session (with a prompt: it is sent as the first message)",
-    help: "Starts a session and opens it. With a prompt the new session starts working on it at once: the trailing text is sent as its first message. It runs in the directory toriel was started from (or the one /cd set) unless -C says otherwise.\n\nExamples:\n  /new\n  /new -n \"Mealie import\" -C ~/projects/mealie\n  /new -a explore          (a read-only agent profile; see /agents)\n  /new -m litellm/z-ai/glm-5.3-flash   (start on that model; same ids as /model, which also takes words)\n  /new -a code-review --permissions github-review   (a reviewer that has its preset's grants from the start)\n  /new -n \"Fix the import\" finish the mealie import\n  /new -- -v is a flag, not an option   (put -- before a prompt that contains a word starting with -)",
+    help: "Starts a session and opens it. With a prompt the new session starts working on it at once: the trailing text is sent as its first message. It runs in the directory toriel was started from (or the one /cd set) unless -C says otherwise.\n\nExamples:\n  /new\n  /new -n \"Mealie import\" -C ~/projects/mealie\n  /new -a explore          (a read-only agent profile; see /agents)\n  /new -m litellm/z-ai/glm-5.3-flash   (start on that model; same ids as /model, which also takes words)\n  /new -a code-review --permissions github-review   (a reviewer that has its preset's grants from the start)\n  /new -n \"Fix the import\" finish the mealie import\n  /new rename the -C option   (options come before the prompt: a dash word inside it is prompt text)\n  /new -- -v is a flag, not an option   (put -- before a prompt that starts with -)",
     build: (cmd) => {
       cmd
+        // options only before the prompt (ticket 328): a dash word inside the prompt is prompt text
+        .passThroughOptions()
         .option("-n, --name <name>", "name for the new session")
         .option("-m, --model <model>", "start it on this model, provider/id (tab completes after -m; replaces an agent profile's model)")
         .option("-C, --cwd <dir>", "working directory for the new session (default: where toriel was started, or the /cd directory)")
         .option("-a, --agent <name>", "start it as an agent profile (see /agents; tab completes the name after -a)")
         .option("--permissions <preset>", "start it on a permission preset: the preset's grants apply from its first prompt (see /permissions presets; tab completes the name)")
-        .argument("[prompt...]", "first message for the new session; put -- before one that contains a word starting with -");
+        .argument("[prompt...]", "first message for the new session, after any options (a dash word inside it is text); put -- before one that starts with -");
     },
     // flags are not completed in general; these two values are worth it
     complete: async (typed, src) => {
@@ -599,6 +601,8 @@ export const SESSION_COMMANDS = [
     help: "Makes a copy of this session's file and continues in the copy; the original is untouched. The copy knows it is a fork, but is an ordinary session in the list (not nested). With a prompt the copy starts working on it at once.\n\nA session that is busy can be forked too: the copy has everything up to the last finished step (a tool call still running is left out), and the original carries on untouched. The copy starts with no permission grants unless you pass --keep-permissions, which copies the ones that are active now (with their expiry times).\n\nExamples:\n  /fork\n  /fork --keep-permissions\n  /fork -n \"Try the other approach\" --no-switch\n  /fork -- -v is the flag I meant",
     build: (cmd) => {
       cmd
+        // options only before the prompt (ticket 328), as for /new
+        .passThroughOptions()
         .option("-n, --name <name>", "name for the copy (default: a fork mark plus this session's name)")
         .option("--no-switch", "stay in this session instead of entering the copy")
         .option("--keep-permissions", "give the copy this session's active permission grants")

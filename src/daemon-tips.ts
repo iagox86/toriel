@@ -16,9 +16,11 @@ import {
   TIP_PROMPT,
   type Tip,
   type TipsState,
+  type TipVocabulary,
   agentTips,
   chatTips,
   commandTips,
+  docsVocabulary,
   hashText,
   keyTips,
   normalizeTipsState,
@@ -39,6 +41,17 @@ const REFILL_TIMEOUT_MS = 3 * 60_000;
 
 /** Every command name, for checking what a model-written tip names. */
 export const COMMAND_NAMES: ReadonlySet<string> = new Set([...SWITCHER_COMMANDS, ...SESSION_COMMANDS].map((c) => c.name));
+
+/** What a model-written tip may name (ticket 372): the commands, the keys and camelCase names the docs use, every settings key, the chat commands. */
+export function tipVocabulary(docs: TipDocs): TipVocabulary {
+  const fromDocs = docsVocabulary(`${docs.readme}\n${docs.reference}`);
+  for (const group of SETTINGS_TEMPLATE) {
+    for (const e of group.entries) {
+      fromDocs.identifiers.add(e.key);
+    }
+  }
+  return { commands: COMMAND_NAMES, ...fromDocs, chat: new Set(CHAT_COMMANDS.map((c) => c.name).filter((n) => n !== "")) };
+}
 
 export interface TipDocs {
   readme: string;
@@ -213,7 +226,7 @@ export class TipService {
     const section = sections.length > 0 ? sections[this.state.sectionCursor % sections.length] : undefined;
     try {
       const reply = await this.o.generate(tipInput(docs.readme, section), TIP_PROMPT, model);
-      const { tips, rejected } = parseTipBatch(reply, COMMAND_NAMES);
+      const { tips, rejected } = parseTipBatch(reply, tipVocabulary(docs));
       if (tips.length === 0) {
         throw new Error(`no usable tips in the reply (${rejected} rejected)`);
       }

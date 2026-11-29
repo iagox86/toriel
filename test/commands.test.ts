@@ -39,6 +39,13 @@ describe("/fork flags", () => {
     assert.equal(opts("/fork go")?.switch, true);
     assert.equal(opts("/fork --no-switch go")?.switch, false);
   });
+
+  it("reads options only before the prompt (ticket 328)", () => {
+    const r = parseCommandLine(SESSION_COMMANDS, "/fork try the --no-switch path");
+    assert.ok(r.kind === "run");
+    assert.equal(r.call.opts.switch, true);
+    assert.deepEqual(r.call.args, ["try", "the", "--no-switch", "path"]);
+  });
 });
 
 describe("command flags", () => {
@@ -81,12 +88,21 @@ describe("command flags", () => {
     if (dashy.kind === "run") {
       assert.deepEqual(dashy.call.args, ["-v", "is", "a", "flag"]);
     }
-    const anywhere = parseCommandLine(SWITCHER_COMMANDS, "/new finish it -n work");
-    assert.equal(anywhere.kind, "run");
-    if (anywhere.kind === "run") {
-      assert.deepEqual(anywhere.call.args, ["finish", "it"]);
-      assert.deepEqual(anywhere.call.opts, { name: "work" });
+    // options only before the prompt (ticket 328): a dash word inside the prompt is prompt text
+    for (const [line, args] of [
+      ["/new finish it -n work", ["finish", "it", "-n", "work"]],
+      ["/new rename the -C option", ["rename", "the", "-C", "option"]],
+      ["/new explain the -x switch", ["explain", "the", "-x", "switch"]],
+    ] as const) {
+      const r = parseCommandLine(SWITCHER_COMMANDS, line);
+      assert.equal(r.kind, "run", line);
+      if (r.kind === "run") {
+        assert.deepEqual(r.call.args, args, line);
+        assert.deepEqual(r.call.opts, {}, line);
+      }
     }
+    const before = parseCommandLine(SWITCHER_COMMANDS, "/new -n work -a explore add a -m flag");
+    assert.ok(before.kind === "run" && before.call.opts.name === "work" && before.call.opts.agent === "explore" && before.call.args.join(" ") === "add a -m flag");
     const bare = parseCommandLine(SWITCHER_COMMANDS, "/new");
     assert.equal(bare.kind, "run");
     if (bare.kind === "run") {
