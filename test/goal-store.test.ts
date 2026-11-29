@@ -28,15 +28,15 @@ describe("GoalStore", () => {
     a.load();
     assert.equal(a.get("s1"), undefined);
     assert.deepEqual(a.set("s1", "fix the flaky build"), { text: "fix the flaky build", setAt: 1234 });
-    assert.deepEqual(a.done("s1", "user"), { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1234, stateBy: "user" });
+    assert.deepEqual(a.done("s1", "user"), { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1235, stateBy: "user" }, "a change in the same millisecond is stamped past the last (ticket 373)");
     assert.equal(a.done("s-never", "user"), undefined);
 
     const b = new GoalStore(file);
     b.load();
-    assert.deepEqual(b.get("s1"), { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1234, stateBy: "user" });
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).goals.s1, { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1234, stateBy: "user" });
+    assert.deepEqual(b.get("s1"), { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1235, stateBy: "user" });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).goals.s1, { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1235, stateBy: "user" });
 
-    assert.deepEqual(b.clear("s1"), { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1234, stateBy: "user" });
+    assert.deepEqual(b.clear("s1"), { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1235, stateBy: "user" });
     assert.equal(b.get("s1"), undefined);
 
     const c = new GoalStore(file);
@@ -52,9 +52,9 @@ describe("GoalStore", () => {
     a.set("s1", "old job");
     a.done("s1", "agent");
     a.set("s1", "new job");
-    assert.deepEqual(a.get("s1"), { text: "new job", setAt: 7 });
+    assert.deepEqual(a.get("s1"), { text: "new job", setAt: 9 }, "past the done stamp (8), which was past the first set (7)");
     assert.equal(a.copy("s1", "s2"), true);
-    assert.deepEqual(a.get("s2"), { text: "new job", setAt: 7 });
+    assert.deepEqual(a.get("s2"), { text: "new job", setAt: 9 });
     assert.equal(a.copy("s-missing", "s3"), false);
     assert.equal(a.get("s3"), undefined);
   });
@@ -200,6 +200,20 @@ describe("GoalStore: failed and needs help (tickets 355, 360)", () => {
     assert.equal(s.history("s1").length, events, "no event: seeing the request is not a goal change");
     assert.notEqual(s.summary().s1?.at, seenAt, "but a new stamp, so the rows redraw");
     assert.equal(s.acknowledge("s1"), undefined, "an open goal has nothing to acknowledge");
+  });
+
+  it("gives every change of a goal its own stamp, even in one millisecond, so an ack of an older request cannot open a newer one (ticket 373)", () => {
+    const { dir, file } = fileOf();
+    stores.push(dir);
+    const s = new GoalStore(file, () => 500);
+    s.load();
+    s.set("s1", "fix the build");
+    const first = s.mark("s1", "needs-help", "agent", "which branch?")?.stateAt;
+    const second = s.mark("s1", "needs-help", "agent", "which remote?")?.stateAt;
+    assert.ok(first !== undefined && second !== undefined && second > first, "the second mark is stamped past the first");
+    assert.equal(s.acknowledge("s1", first), undefined, "the ack of the older request leaves the newer one standing");
+    assert.equal(s.get("s1")?.state, "needs-help");
+    assert.equal(s.acknowledge("s1", second)?.state, "open");
   });
 
   it("marking the same state with the same reason again changes nothing", () => {

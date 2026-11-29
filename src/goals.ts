@@ -163,9 +163,18 @@ export class GoalStore {
     return sessionId === undefined ? undefined : this.goals.get(sessionId);
   }
 
+  /**
+   * The stamp for the next change of a session's goal: now, but always past the goal's current stamp (ticket 373). An ack names the
+   * state it saw by its stamp, so two changes in one millisecond must not share one, or an ack of the older could open the newer.
+   */
+  private nextStamp(sessionId: string): number {
+    const had = this.goals.get(sessionId);
+    return had ? Math.max(this.now(), goalStamp(had) + 1) : this.now();
+  }
+
   /** Set or replace a session's goal (a new goal is not done); returns the record. */
   set(sessionId: string, text: string): GoalRecord {
-    const record: GoalRecord = { text, setAt: this.now() };
+    const record: GoalRecord = { text, setAt: this.nextStamp(sessionId) };
     this.goals.set(sessionId, record);
     this.record(sessionId, { kind: "set", text, at: record.setAt });
     this.save();
@@ -191,7 +200,7 @@ export class GoalStore {
       return record;
     }
     record.state = state;
-    record.stateAt = this.now();
+    record.stateAt = this.nextStamp(sessionId);
     record.stateBy = by;
     if (reason) {
       record.reason = reason;
@@ -214,7 +223,7 @@ export class GoalStore {
       return undefined;
     }
     record.state = "open";
-    record.stateAt = this.now();
+    record.stateAt = this.nextStamp(sessionId);
     delete record.stateBy;
     delete record.reason;
     this.save();

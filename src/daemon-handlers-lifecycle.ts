@@ -14,6 +14,8 @@ import { sessionIdOfFile } from "./session-file.ts";
 import { wasHandled } from "./handled-files.ts";
 import { profileOfSession } from "./session-agents.ts";
 import { log } from "./log.ts";
+import { presetLoadSummary } from "./daemon-permissions.ts";
+import { presetNameProblem } from "./permission-presets.ts";
 import { restoreTrashedSession, trashSessionFile } from "./trash.ts";
 import { cleanSource, errText } from "./util.ts";
 import { COMMAND_PROMPT_TYPE } from "./daemon-bridge.ts";
@@ -126,6 +128,7 @@ export async function handlePrompt(
   }
   // "steer" covers both cases: executes immediately when idle, and is
   // queued as a steering message when a run is already in flight.
+  s.promptSentAt = Date.now();
   await s.child!.prompt(cmd.message, cmd.images, "steer");
   acknowledgeGoal(ctx, s);
   res(true, undefined, { disposition: "started" });
@@ -191,6 +194,16 @@ export async function handleSpawn(
     throw new Error("a model can only be chosen for a new session (this one has a file; use /model)");
   }
   const model = cmd.model !== undefined ? await modelForSpawn(ctx, cmd.model) : undefined;
+  // ticket 358: a new session can start on a permission preset; checked here too, so an unknown one starts nothing
+  if (cmd.preset !== undefined && cmd.sessionFile) {
+    throw new Error("a permission preset is chosen for a new session (this one has a file; use /permissions load in it)");
+  }
+  const presetName = cmd.preset?.trim();
+  const badName = presetName !== undefined ? presetNameProblem(presetName) : undefined;
+  if (badName) {
+    throw new Error(badName);
+  }
+  const preset = presetName !== undefined ? presetLoadSummary(ctx, presetName) : undefined;
   const existing = cmd.sessionFile
     ? ctx.registry.byFile(cmd.sessionFile)
     : undefined;
@@ -227,7 +240,22 @@ export async function handleSpawn(
     // Respond as soon as the session is registered (startChild has already
     // broadcast it as spawning) so the controller can open it immediately;
     // prompts arriving before the child is up wait on s.starting.
+    let presetBound = false;
     const starting = ctx.children.start(s, { sessionFile: cmd.sessionFile, name: wanted ?? cmd.name, agent, model }).then(async () => {
+      // bound before s.starting settles, so the first prompt (it waits on starting) already runs with the preset's grants
+      if (preset) {
+        // the preset was checked before the child started; a reload since then may have removed it
+        const uuid = s.sessionId;
+        const why = !uuid ? "the new session reported no id" : !ctx.presets.get(preset.name) ? "it was removed while the session started" : undefined;
+        if (!uuid || why) {
+          log(`session ${s.id}: permission preset ${preset.name} not loaded: ${why}`);
+          ctx.hub.broadcast({ type: "notice", session: s.id, text: `permission preset ${preset.name} was not loaded: ${why}`, durable: true });
+        } else {
+          presetBound = true;
+          ctx.grants.presetSet(uuid, preset.name);
+          log(`permission preset ${preset.name} loaded in new session ${uuid}`);
+        }
+      }
       if (wanted !== undefined) {
         ctx.naming.applyInBackground(s);
       }
@@ -242,6 +270,10 @@ export async function handleSpawn(
     s.starting = started;
     s.starting.catch((err: unknown) => {
       log(`session ${s.id} spawn failed: ${errText(err)}`);
+      // the reply (with the preset's summary) already went out without `ready`: correct the record when the session never came up
+      if (preset && !presetBound) {
+        ctx.hub.broadcast({ type: "notice", session: s.id, text: `permission preset ${preset.name} was not loaded: the session failed to start`, durable: true });
+      }
       s.attachedTo = undefined;
       ctx.naming.release(s);
       ctx.hub.broadcastSessions();
@@ -249,7 +281,7 @@ export async function handleSpawn(
     if (cmd.ready) {
       await starting;
     }
-    res(true, undefined, { sessionId: s.id, uuid: s.sessionId, woke: true });
+    res(true, undefined, { sessionId: s.id, uuid: s.sessionId, woke: true, ...(preset ? { preset } : {}) });
     return;
   }
   if (cmd.ready) {

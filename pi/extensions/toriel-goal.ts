@@ -136,9 +136,9 @@ export default function (pi: Pi): void {
     },
     async execute(_id, params, _signal, _onUpdate, ctx) {
       const p = (params ?? {}) as { status?: string; reason?: string };
-      const status: Status = p.status !== undefined && p.status in ACTIONS ? (p.status as Status) : "done";
+      const status: Status = p.status !== undefined && Object.hasOwn(ACTIONS, p.status) ? (p.status as Status) : "done";
       const word = WORDS[status];
-      if (p.status !== undefined && !(p.status in ACTIONS)) {
+      if (p.status !== undefined && !Object.hasOwn(ACTIONS, p.status)) {
         return { content: [{ type: "text", text: `Goal not marked: status must be done, needs_help or failed, not "${p.status}".` }], details: { error: true } };
       }
       const reason = (p.reason ?? "").trim();

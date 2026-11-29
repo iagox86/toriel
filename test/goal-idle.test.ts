@@ -1,7 +1,10 @@
 // The idle goal reminder (ticket 361): the pure arm/cancel rules and timers, then the daemon wiring against the fake pi.
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { IdleTimers, idleReminderText, mayArm, settleStartsStretch } from "../src/goal-idle.ts";
+import { IDLE_REMINDER_HOURLY_CAP, IdleTimers, PROMPT_IN_FLIGHT_MS, idleReminderText, mayArm, settleStartsStretch, underHourlyCap } from "../src/goal-idle.ts";
+import { GoalIdleReminders } from "../src/daemon-goal-idle.ts";
+import type { DaemonContext } from "../src/daemon-context.ts";
+import type { DaemonSession } from "../src/daemon-session.ts";
 import { type Harness, type Msg, startDaemon, until } from "./helpers.ts";
 
 /** IdleTimers on a hand-driven clock: `due()` runs the timers that would have gone off. */
@@ -92,6 +95,14 @@ describe("idle goal reminder: the rules (ticket 361)", () => {
     assert.equal(timers.armed(3) || timers.armed(4) || timers.armed(5), false);
   });
 
+  it("delivers at most IDLE_REMINDER_HOURLY_CAP reminders in any hour across sessions (ticket 369)", () => {
+    const hour = 60 * 60_000;
+    const full = Array.from({ length: IDLE_REMINDER_HOURLY_CAP }, (_, i) => 1000 + i);
+    assert.equal(underHourlyCap(full.slice(1), 2000), true);
+    assert.equal(underHourlyCap(full, 2000), false);
+    assert.equal(underHourlyCap(full, 1000 + hour), true, "the oldest has left the hour");
+  });
+
   it("a new IdleTimers (a daemon restart) has nothing armed: nothing is read back", () => {
     const { timers } = manual();
     assert.equal(timers.armed(1), false);
@@ -106,6 +117,101 @@ afterEach(async () => {
 
 const isSettled = (m: Msg) => m.type === "event" && m.event?.type === "agent_settled";
 const isReminder = (m: Msg) => m.type === "event" && m.event?.type === "message_end" && m.event.message?.customType === "toriel-idle-reminder";
+
+describe("idle goal reminder: delivery guards (tickets 369, 371)", () => {
+  /** A live, settled session with an open goal, in a context just big enough for the reminder service. */
+  function rig(opts: { now: () => number; bridge?: boolean; fail?: boolean }) {
+    const sent: string[] = [];
+    const logs: string[] = [];
+    const prompt = async (text: string) => {
+      if (opts.fail) {
+        throw new Error("the child is gone");
+      }
+      sent.push(text);
+    };
+    const s = { id: 1, sessionId: "u1", dead: false, streaming: false, compacting: false, pendingDialog: false, spawning: false, sessionBridge: opts.bridge, child: { prompt } } as unknown as DaemonSession;
+    let detected = 0;
+    let reminders: GoalIdleReminders | undefined;
+    const ctx = {
+      goals: { get: () => ({ text: "ship it", setAt: 1 }) },
+      subagents: { isSubagent: () => false },
+      presence: { has: () => false },
+      registry: { get: () => s, all: () => [s] },
+      bridges: { shouldWarnLegacy: () => false },
+      children: {
+        detectBridge: async (x: DaemonSession) => {
+          detected++;
+          // a prompt lands while the bridge is looked for (the window ticket 371 closes): its run starts as the daemon would
+          reminders?.onRunStart(x);
+          x.streaming = true;
+          x.sessionBridge = false;
+          return false;
+        },
+      },
+    } as unknown as DaemonContext;
+    reminders = new GoalIdleReminders(() => ctx, { delayMs: 5, parked: () => false, now: opts.now, log: (line) => logs.push(line) });
+    /** Waits until the n-th fire is decided (delivered, dropped or failed). */
+    const fires = (n: number) => until(() => logs.filter((l) => /goal reminder/.test(l)).length >= n);
+    return { s, sent, logs, reminders, fires, detected: () => detected };
+  }
+
+  it("does not deliver into a prompt that was sent but whose run has not started", async () => {
+    const { s, sent, reminders, fires } = rig({ now: () => 10_000, bridge: false });
+    s.promptSentAt = Date.now();
+    reminders.onSettled(s);
+    await fires(1);
+    assert.deepEqual(sent, [], "the prompt in flight counts as busy");
+    s.promptSentAt = undefined;
+    reminders.goalChanged("u1", "set");
+    await fires(2);
+    assert.equal(sent.length, 1, "with nothing in flight, the reminder goes");
+  });
+
+  it("no longer counts a prompt sent more than PROMPT_IN_FLIGHT_MS ago as in flight", async () => {
+    const { s, sent, reminders, fires } = rig({ now: () => 10_000, bridge: false });
+    s.promptSentAt = Date.now() - PROMPT_IN_FLIGHT_MS - 1;
+    reminders.onSettled(s);
+    await fires(1);
+    assert.equal(sent.length, 1);
+  });
+
+  it("looks for the session bridge before the busy check, so a run that starts meanwhile is seen and may be reminded after", async () => {
+    const { s, sent, reminders, fires, detected } = rig({ now: () => 10_000 });
+    reminders.onSettled(s);
+    await fires(1);
+    assert.equal(detected(), 1);
+    assert.deepEqual(sent, [], "the session turned busy during the await: dropped");
+    s.streaming = false;
+    reminders.onSettled(s);
+    assert.equal(reminders.armed(1), true, "the run that started meanwhile began a new stretch, so its settle arms again");
+    reminders.forget(s);
+  });
+
+  it("stops at the hourly cap, which counts every session's reminders", async () => {
+    let now = 0;
+    const { s, sent, reminders, fires } = rig({ now: () => now, bridge: false });
+    for (let i = 0; i < IDLE_REMINDER_HOURLY_CAP + 1; i++) {
+      now += 60_000;
+      reminders.goalChanged("u1", "set");
+      await fires(i + 1);
+      s.promptSentAt = undefined;
+    }
+    assert.equal(sent.length, IDLE_REMINDER_HOURLY_CAP);
+  });
+
+  it("does not count a reminder whose delivery failed against the hourly cap", async () => {
+    let now = 0;
+    const { s, logs, reminders, fires } = rig({ now: () => now, bridge: false, fail: true });
+    for (let i = 0; i < IDLE_REMINDER_HOURLY_CAP + 1; i++) {
+      now += 60_000;
+      reminders.goalChanged("u1", "set");
+      await fires(i + 1);
+      s.promptSentAt = undefined;
+    }
+    assert.equal(logs.filter((l) => /goal reminder failed/.test(l)).length, IDLE_REMINDER_HOURLY_CAP + 1);
+    assert.equal(logs.some((l) => /hourly cap/.test(l)), false);
+  });
+});
 
 async function liveSession(h: Harness) {
   const c = await h.connect();

@@ -7,6 +7,17 @@
 /** How long a session sits idle with an open goal before it is reminded: short enough that the prompt cache is probably still warm. */
 export const IDLE_REMINDER_MS = 10 * 60_000;
 
+/** Ticket 369: at most this many idle reminders are delivered across all sessions in any hour; one past it is dropped. */
+export const IDLE_REMINDER_HOURLY_CAP = 6;
+
+/** Ticket 371: a prompt sent this recently whose run has not started yet still counts as busy (its agent_start is on the way). */
+export const PROMPT_IN_FLIGHT_MS = 60_000;
+
+/** Whether another reminder fits under the hourly cap, given the times earlier ones were delivered (pure). */
+export function underHourlyCap(sentAt: readonly number[], now: number, cap: number = IDLE_REMINDER_HOURLY_CAP): boolean {
+  return sentAt.filter((t) => now - t < 60 * 60_000).length < cap;
+}
+
 /** The custom message type of the reminder, so the transcript and chat show it as what it is, not as a message the user wrote. */
 export const IDLE_REMINDER_TYPE = "toriel-idle-reminder";
 

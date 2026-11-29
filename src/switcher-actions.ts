@@ -37,7 +37,8 @@ import { isLiveState, type SwitcherSession } from "./switcher.ts";
 import { itemsFromFile, newView } from "./transcript.ts";
 import { runDoctorCommand } from "./doctor-commands.ts";
 import { renameNotice } from "./session-id.ts";
-import { runPermissions } from "./permission-commands.ts";
+import { loadedText, runPermissions } from "./permission-commands.ts";
+import type { PresetLoadSummary } from "./shared.ts";
 import { operateSchedule, showSchedules } from "./schedule-commands.ts";
 import { goalAction, requestGoal } from "./goals.ts";
 import { errText, fireAndReport } from "./util.ts";
@@ -253,12 +254,16 @@ export class SwitcherActions {
   }
 
   /** Spawn a session; `firstMessage` is prompted once it is entered. `restoreText` (default: `firstMessage`) is what a failed spawn puts back into the editor. The new session joins the group of the highlighted row, if any (ticket 326). */
-  async newSession(firstMessage?: string, name?: string, cwd = this.defaultCwd, agent?: string, model?: string, restoreText?: string): Promise<void> {
+  async newSession(firstMessage?: string, name?: string, cwd = this.defaultCwd, agent?: string, model?: string, restoreText?: string, extra: { preset?: string } = {}): Promise<void> {
     // Capture now: the highlight can move (keys, a list refresh) while the spawn is in flight.
     const group = groupForSpawn(this.h.switcher.spawnAnchor());
     try {
-      const data = (await this.h.request({ type: "spawn", cwd, name: name ? this.h.uniqueSessionName(name) : name, agent, ...(model !== undefined ? { model } : {}) })) as { sessionId?: number; uuid?: string };
+      const data = (await this.h.request({ type: "spawn", cwd, name: name ? this.h.uniqueSessionName(name) : name, agent, ...(model !== undefined ? { model } : {}), ...(extra.preset !== undefined ? { preset: extra.preset } : {}) })) as { sessionId?: number; uuid?: string; preset?: PresetLoadSummary };
       if (typeof data?.sessionId === "number") {
+        if (data.preset) {
+          this.h.presetsChanged();
+          this.h.notify(loadedText(data.preset), 10_000);
+        }
         if (group) {
           if (data.uuid) {
             this.placeNewSession(data.uuid, group);
@@ -467,7 +472,7 @@ export class SwitcherActions {
   }
 
   /** The /new line that re-enters as the same spawn: only the options the user gave (in the /new spec order), each value quoted to re-parse, and `--` before a prompt that contains a word starting with -. */
-  private restoreNewLine(args: string[], name: string | undefined, cwd: string | undefined, agent: string | undefined, model: string | undefined): string {
+  private restoreNewLine(args: string[], name: string | undefined, cwd: string | undefined, agent: string | undefined, model: string | undefined, preset?: string): string {
     const parts = ["/new"];
     if (name !== undefined) {
       parts.push(`-n ${this.quoteValue(name)}`);
@@ -480,6 +485,9 @@ export class SwitcherActions {
     }
     if (agent !== undefined) {
       parts.push(`-a ${this.quoteValue(agent)}`);
+    }
+    if (preset !== undefined) {
+      parts.push(`--permissions ${this.quoteValue(preset)}`);
     }
     if (args.length > 0) {
       const words = args.map((a) => this.quoteValue(a)).join(" ");
@@ -534,7 +542,8 @@ export class SwitcherActions {
           const name = call.opts.name as string | undefined;
           const agent = call.opts.agent as string | undefined;
           const model = call.opts.model as string | undefined;
-          await this.newSession(prompt || undefined, name, dir.cwd, agent, model, this.restoreNewLine(call.args, name, dir.cwd, agent, model));
+          const preset = call.opts.permissions as string | undefined;
+          await this.newSession(prompt || undefined, name, dir.cwd, agent, model, this.restoreNewLine(call.args, name, dir.cwd, agent, model, preset), { preset });
         }
       },
       // a fresh session whose first message is the init prompt: /init is usually the first thing done in a project

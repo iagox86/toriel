@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { makeWrap, readSandbox } from "../pi/extensions/lib/sandbox.ts";
 import { FIXTURE_BASE, FIXTURE_SKIP } from "./fixture-base.ts";
-import extension, { describeJob, endNotice, formatDuration, type Job, JobRegistry, jobEnv, shellEnv, sleepOnlySeconds } from "../pi/extensions/toriel-jobs.ts";
+import extension, { describeJob, EndNotices, endNotice, formatDuration, type Job, JobRegistry, jobEnv, shellEnv, sleepOnlySeconds } from "../pi/extensions/toriel-jobs.ts";
 
 const until = async (cond: () => boolean, ms = 5000): Promise<void> => {
   const end = Date.now() + ms;
@@ -471,6 +471,28 @@ describe("the toriel-jobs extension", () => {
     handlers.get("session_shutdown")?.({}, {});
   });
 
+  it("holds a job's end notice while the agent works, and drops it when the agent already read the job to its end (ticket 362)", async () => {
+    const { tools, handlers, messages } = load();
+    const ctx = { cwd: tmpdir() };
+    handlers.get("agent_start")?.({}, {});
+    await tools.get("bash")?.execute("c1", { command: "echo polled", run_in_background: true }, undefined, undefined, ctx);
+    await tools.get("bash")?.execute("c2", { command: "echo unread", run_in_background: true }, undefined, undefined, ctx);
+    for (let i = 0; i < 200; i++) {
+      const listed = (await tools.get("toriel_job")?.execute("c3", { action: "list" }))?.content[0]?.text ?? "";
+      if ((listed.match(/exited/g) ?? []).length === 2) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const out = await tools.get("toriel_job")?.execute("c4", { action: "output", id: "j1" });
+    assert.match(out?.content[0]?.text ?? "", /polled\n\[j1 exited, code 0/);
+    assert.equal(messages.length, 0, "nothing is sent mid-run");
+    handlers.get("agent_settled")?.({}, {});
+    assert.equal(messages.length, 1, "only the job the agent did not read");
+    assert.match(messages[0]?.content ?? "", /j2 \(echo unread\) exited/);
+    handlers.get("session_shutdown")?.({}, {});
+  });
+
   it("stops a running job on request and answers plainly for an unknown job", async () => {
     const { tools, handlers } = load();
     const ctx = { cwd: tmpdir() };
@@ -634,5 +656,37 @@ describe("sleep-only commands (ticket 296)", () => {
     assert.equal(sleepOnlySeconds("sleep $N"), undefined);
     assert.equal(sleepOnlySeconds("sleep 60 | cat"), undefined);
     assert.equal(sleepOnlySeconds("echo $(rm -rf x); sleep 60"), undefined);
+  });
+});
+
+describe("when a job's end notice goes out (ticket 362)", () => {
+  const job = (id: string) => ({ id }) as Job;
+
+  it("announces at once while the agent is idle, even a job it read", () => {
+    const n = new EndNotices();
+    n.read("j1", true);
+    assert.deepEqual(n.ended(job("j1")).map((j) => j.id), ["j1"]);
+  });
+
+  it("holds while the agent works, then sends what was not read to the end after it exited", () => {
+    const n = new EndNotices();
+    n.runStarted();
+    assert.deepEqual(n.ended(job("j1")), []);
+    assert.deepEqual(n.ended(job("j2")), []);
+    assert.deepEqual(n.ended(job("j3")), []);
+    n.read("j1", true);
+    n.read("j2", false);
+    assert.deepEqual(n.settled().map((j) => j.id), ["j2", "j3"], "a read that stopped short, or before the end, does not count");
+    assert.deepEqual(n.settled(), [], "sent once");
+  });
+
+  it("forgets the reads when a run settles, so one cannot drop a later run's notice", () => {
+    const n = new EndNotices();
+    n.runStarted();
+    n.read("j1", true);
+    assert.deepEqual(n.settled(), []);
+    n.runStarted();
+    assert.deepEqual(n.ended(job("j1")), []);
+    assert.deepEqual(n.settled().map((j) => j.id), ["j1"]);
   });
 });

@@ -139,6 +139,7 @@ function createContext(shutdown: () => void): DaemonContext {
   // the idle goal reminder (ticket 361): held by the same usage budget as scheduled runs; timers live in memory only
   ctx.goalIdle = new GoalIdleReminders(() => ctx, { delayMs: goalIdleDelay(), budget: (uuid) => host.budget?.(uuid), log });
   children.onSettled = (s, info) => {
+    s.promptSentAt = undefined;
     ctx.subagents.onSettled(s);
     ctx.goalIdle?.onSettled(s, info);
     void autoNamer.onSettled(s);
@@ -153,6 +154,7 @@ function createContext(shutdown: () => void): DaemonContext {
   };
   children.onActivity = (s) => ctx.subagents.onActivity(s);
   children.onRunStart = (s) => {
+    s.promptSentAt = undefined;
     ctx.goalIdle?.onRunStart(s);
     if (s.sessionId && ctx.published.takeResume(s.sessionId)) {
       log(`session ${s.id} is in use again: published to chat again (it was published when parked)`);

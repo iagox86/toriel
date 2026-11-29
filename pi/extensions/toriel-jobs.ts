@@ -422,6 +422,51 @@ export function endNotice(job: Job, tail: string): string {
   return `Background job ${job.id} (${job.command}) ${describeEnd(job)} after ${took}.${body}\nRead the full output with toriel_job (action "output", id "${job.id}").`;
 }
 
+/**
+ * When a job's end notice goes out (ticket 362). pi builds a follow-up's content when it is sent, not when it is delivered, so a
+ * notice queued during a run cannot be taken back once the agent reads the job in that same run. A job that ends while the agent
+ * works is therefore held until the run settles, and dropped then if the agent already read the job to its end after it exited (the
+ * read showed the end state; the notice would repeat it). A job that ends while the agent is idle is announced at once: a notice
+ * is the only way it hears. A read made before the end does not count.
+ */
+export class EndNotices {
+  private busy = false;
+  private readonly held = new Map<string, Job>();
+  private readonly readAfterEnd = new Set<string>();
+
+  /** A job ended (and no call was blocked on it): the jobs to announce now. */
+  ended(job: Job): Job[] {
+    if (!this.busy) {
+      return [job];
+    }
+    this.held.set(job.id, job);
+    return [];
+  }
+
+  /** The agent read the job; `toEnd` when the job had ended and the read reached the last byte. */
+  read(id: string, toEnd: boolean): void {
+    if (toEnd) {
+      this.readAfterEnd.add(id);
+    }
+  }
+
+  runStarted(): void {
+    this.busy = true;
+  }
+
+  /**
+   * The run settled: the held jobs the agent did not already read to the end. The reads are forgotten too: a job's end is held
+   * only within the run it ended in, so an older read can never matter again (and the set would otherwise grow for the session).
+   */
+  settled(): Job[] {
+    this.busy = false;
+    const out = [...this.held.values()].filter((j) => !this.readAfterEnd.has(j.id));
+    this.held.clear();
+    this.readAfterEnd.clear();
+    return out;
+  }
+}
+
 /** One line per job for `toriel_job list`. */
 export function describeJob(job: Job, now: number): string {
   const age = formatDuration((job.endedAt ?? now) - job.startedAt);
@@ -571,6 +616,8 @@ export default function (pi: Pi) {
   const waiting = new Map<string, number>();
   // how far toriel_job output has read each job, so a read that would show nothing new waits for news instead (ticket 296)
   const readTo = new Map<string, number>();
+  // end notices held while the agent works, dropped when it already read the job to its end (ticket 362)
+  const notices = new EndNotices();
   const registry: JobRegistry = new JobRegistry({
     dir,
     // in plan mode (ticket 229) every command runs with the whole filesystem read-only, whatever the sandbox setting; the marker is read at each launch
@@ -583,7 +630,9 @@ export default function (pi: Pi) {
       if ((waiting.get(job.id) ?? 0) > 0) {
         return;
       }
-      notifyEnd(job);
+      for (const j of notices.ended(job)) {
+        notifyEnd(j);
+      }
     },
   });
 
@@ -613,6 +662,12 @@ export default function (pi: Pi) {
     }
   };
 
+  pi.on("agent_start", () => notices.runStarted());
+  pi.on("agent_settled", () => {
+    for (const j of notices.settled()) {
+      notifyEnd(j);
+    }
+  });
   pi.on("session_start", (_event, ctx) => {
     ui = ctx.ui;
   });
@@ -737,6 +792,7 @@ export default function (pi: Pi) {
         }
         const out = registry.output(job.id, params.action === "wait" ? 0 : params.since);
         readTo.set(job.id, out?.next ?? 0);
+        notices.read(job.id, job.endedAt !== undefined && (out?.next ?? 0) >= logSize());
         const skipped = out && out.skipped > 0 ? `[${out.skipped} earlier bytes not shown]\n` : "";
         const state = job.state === "running" ? "still running" : `${job.state}${job.exitCode !== undefined && job.exitCode !== null ? `, code ${job.exitCode}` : ""}`;
         return text(`${skipped}${out?.text.trimEnd() || "(no output yet)"}\n[${job.id} ${state}${note}; continue from byte ${out?.next ?? 0}]`);

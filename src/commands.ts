@@ -11,7 +11,7 @@ import { dirCompletions } from "./dir-completion.ts";
 import type { Command } from "commander";
 import type { CommandSpec } from "./cli.ts";
 import { agentCompletions } from "./agents-completion.ts";
-import { matching, modelFlagCompletions } from "./completion.ts";
+import { flagValueAt, matching, modelFlagCompletions } from "./completion.ts";
 import { mcpCompletions } from "./mcp.ts";
 import { permissionCompletions } from "./permission-commands.ts";
 
@@ -147,19 +147,29 @@ export const SWITCHER_COMMANDS = [
   {
     name: "new",
     description: "start a new session (with a prompt: it is sent as the first message)",
-    help: "Starts a session and opens it. With a prompt the new session starts working on it at once: the trailing text is sent as its first message. It runs in the directory toriel was started from (or the one /cd set) unless -C says otherwise.\n\nExamples:\n  /new\n  /new -n \"Mealie import\" -C ~/projects/mealie\n  /new -a explore          (a read-only agent profile; see /agents)\n  /new -m litellm/z-ai/glm-5.3-flash   (start on that model; same ids as /model, which also takes words)\n  /new -n \"Fix the import\" finish the mealie import\n  /new -- -v is a flag, not an option   (put -- before a prompt that contains a word starting with -)",
+    help: "Starts a session and opens it. With a prompt the new session starts working on it at once: the trailing text is sent as its first message. It runs in the directory toriel was started from (or the one /cd set) unless -C says otherwise.\n\nExamples:\n  /new\n  /new -n \"Mealie import\" -C ~/projects/mealie\n  /new -a explore          (a read-only agent profile; see /agents)\n  /new -m litellm/z-ai/glm-5.3-flash   (start on that model; same ids as /model, which also takes words)\n  /new -a code-review --permissions github-review   (a reviewer that has its preset's grants from the start)\n  /new -n \"Fix the import\" finish the mealie import\n  /new -- -v is a flag, not an option   (put -- before a prompt that contains a word starting with -)",
     build: (cmd) => {
       cmd
         .option("-n, --name <name>", "name for the new session")
         .option("-m, --model <model>", "start it on this model, provider/id (tab completes after -m; replaces an agent profile's model)")
         .option("-C, --cwd <dir>", "working directory for the new session (default: where toriel was started, or the /cd directory)")
         .option("-a, --agent <name>", "start it as an agent profile (see /agents; tab completes the name after -a)")
+        .option("--permissions <preset>", "start it on a permission preset: the preset's grants apply from its first prompt (see /permissions presets; tab completes the name)")
         .argument("[prompt...]", "first message for the new session; put -- before one that contains a word starting with -");
     },
     // flags are not completed in general; these two values are worth it
     complete: async (typed, src) => {
       const agents = agentCompletions(typed, src.agents());
-      return agents.length > 0 ? agents : modelFlagCompletions(typed, await src.models());
+      if (agents.length > 0) {
+        return agents;
+      }
+      // --permissions has no short form: the "short" pattern is the long one again
+      const presetAt = flagValueAt(typed, "-permissions", "permissions");
+      if (presetAt && src.presets) {
+        const { presets } = await src.presets();
+        return presets.filter((p) => p.name.toLowerCase().startsWith(presetAt.prefix.toLowerCase())).map((p) => `${presetAt.head}${p.name}`);
+      }
+      return modelFlagCompletions(typed, await src.models());
     },
   },
   {

@@ -54,6 +54,7 @@ describe("command flags", () => {
   it("lets /new start on a model with -m or --model (ticket 247)", () => {
     assert.deepEqual(opts(SWITCHER_COMMANDS, "/new -m litellm/glm-5.3-flash"), { model: "litellm/glm-5.3-flash" });
     assert.deepEqual(opts(SWITCHER_COMMANDS, "/new -a explore --model fake/fake-big -n x"), { agent: "explore", model: "fake/fake-big", name: "x" });
+    assert.deepEqual(opts(SWITCHER_COMMANDS, "/new -a code-review --permissions github-review"), { agent: "code-review", permissions: "github-review" }, "ticket 358");
     const bare = parseCommandLine(SWITCHER_COMMANDS, "/new -m");
     assert.equal(bare.kind, "error");
     if (bare.kind === "error") {
