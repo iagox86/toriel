@@ -26,7 +26,7 @@ function io(procs: Record<number, [number, string]>, ss: string | Error = SS): P
   };
 }
 
-const hosted: Hosted = { childPids: new Set([10]), sessionIds: new Set(["abc"]) };
+const hosted: Hosted = { childPids: new Map([[10, "abc"]]), sessionIds: new Set(["abc", "def"]) };
 
 describe("socket peer lookup", () => {
   it("reads ss lines, including several holders and a local path, and finds the peer's pids", () => {
@@ -47,11 +47,28 @@ describe("who is on the other end of the daemon socket", () => {
     const v = await classifyPeer(io({ 40: [30, ""], 41: [40, ""], 30: [10, ""], 10: [1, ""] }), 500, hosted);
     assert.equal(v.kind, "session");
     assert.match(v.kind === "session" ? v.why : "", /under session process 10/);
+    assert.equal(v.kind === "session" ? v.sessionId : "", "abc", "and names that session (ticket 379)");
   });
 
   it("says a process that left its pi parent but kept the session's environment is inside a session", async () => {
     const v = await classifyPeer(io({ 40: [1, "PATH=/bin\0TORIEL_SESSION_ID=abc\0"], 41: [1, ""] }), 500, hosted);
     assert.equal(v.kind, "session");
+    assert.equal(v.kind === "session" ? v.sessionId : "", "abc");
+  });
+
+  it("names the session a process runs under, whatever session id its environment claims (ticket 379)", async () => {
+    const v = await classifyPeer(io({ 40: [10, "TORIEL_SESSION_ID=def\0"], 41: [40, "TORIEL_SESSION_ID=def\0"], 10: [1, ""] }), 500, hosted);
+    assert.equal(v.kind, "session");
+    assert.equal(v.kind === "session" ? v.sessionId : "", "abc", "the ancestry, not the forgeable environment");
+  });
+
+  it("names no session when the holders sit in two sessions, or under a child whose id is not known yet", async () => {
+    const two = await classifyPeer(io({ 40: [10, ""], 41: [1, "TORIEL_SESSION_ID=def\0"], 10: [1, ""] }), 500, hosted);
+    assert.equal(two.kind, "session");
+    assert.equal(two.kind === "session" ? two.sessionId : "x", undefined);
+    const young = await classifyPeer(io({ 40: [11, ""], 41: [11, ""], 11: [1, ""] }), 500, { childPids: new Map([[11, undefined]]), sessionIds: new Set() });
+    assert.equal(young.kind, "session");
+    assert.equal(young.kind === "session" ? young.sessionId : "x", undefined);
   });
 
   it("trusts a process outside every session, and one carrying an id this daemon does not host", async () => {

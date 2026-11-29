@@ -318,7 +318,7 @@ export class SubagentManager {
    * a slot is free and nobody is ahead, otherwise in arrival order as subagents end (ticket 341). Rejects when `signal` aborts first
    * (the caller went away).
    */
-  private waitForSlot(signal: AbortSignal | undefined, label: string, queued: Omit<QueuedSpawn, "since">): Promise<void> {
+  private waitForSlot(signal: AbortSignal | undefined, label: string, queued: Omit<QueuedSpawn, "since">, onQueued?: () => void): Promise<void> {
     const cancelled = (): Error => new Error("cancelled while waiting for a free subagent slot");
     // an already-given-up caller takes no slot, fast path included
     if (signal?.aborted) {
@@ -354,7 +354,9 @@ export class SubagentManager {
       signal?.addEventListener("abort", onAbort, { once: true });
       this.waiting.push(entry);
       this.ctx().hub.broadcastSessions();
-      log(`subagent spawn (${label}) waits for a free slot: ${this.book.running().length} running, limit ${this.limits.maxConcurrent}, ${this.waiting.length} waiting`);
+      // slots held by spawns still starting count too: "0 running" alone hid what blocked it (ticket 353)
+      log(`subagent spawn (${label}) waits for a free slot: ${this.book.running().length} running, ${this.reserved} starting, limit ${this.limits.maxConcurrent}, ${this.waiting.length} waiting`);
+      onQueued?.();
     });
   }
 
@@ -390,7 +392,7 @@ export class SubagentManager {
   }
 
   /** Create, launch and prompt a subagent for `parent`; the record is returned running (or already failed). */
-  async start(parent: DaemonSession, cmd: Cmd<"agent_spawn">, signal?: AbortSignal): Promise<SubagentRecord> {
+  async start(parent: DaemonSession, cmd: Cmd<"agent_spawn">, signal?: AbortSignal, onQueued?: () => void): Promise<SubagentRecord> {
     const ctx = this.ctx();
     const parentUuid = parent.sessionId as string;
     // an explicit model replaces the profile's, so the profile's tier is not resolved (and not reported as unset) then
@@ -444,7 +446,7 @@ export class SubagentManager {
     // since waiting could deadlock with its own parent holding a slot
     const held = parentDepth === 0;
     if (held) {
-      await this.waitForSlot(signal, `${base.name}: ${cmd.description}`, { parent: parentUuid, agent: base.name, description: cmd.description });
+      await this.waitForSlot(signal, `${base.name}: ${cmd.description}`, { parent: parentUuid, agent: base.name, description: cmd.description }, onQueued);
     }
     let child: DaemonSession;
     let name: string;
@@ -453,6 +455,10 @@ export class SubagentManager {
       // the caller may have gone away while its spawn held the slot: give the slot back and never start for it
       if (held && signal?.aborted) {
         throw new Error("cancelled while waiting for a free subagent slot");
+      }
+      // a background spawn waits on after its call returned (ticket 353): a parent that stopped running meanwhile gets none
+      if (held && !parent.child) {
+        throw new Error("its parent session stopped running while it waited for a free subagent slot");
       }
       // from here on synchronous with the record below, so parallel calls cannot both slip past a limit
       if (held) {
@@ -543,6 +549,26 @@ export class SubagentManager {
     }
     this.markDelivered(rec);
   }
+
+  /** A message to the session `parentUuid` about a subagent with no record (one that never started); logged when it cannot go. */
+  async tellParent(parentUuid: string, text: string): Promise<void> {
+    const ctx = this.ctx();
+    log(`subagent note for ${parentUuid}: ${text}`);
+    // a parent that stopped running is not woken for it: the log line above is the trace
+    const parent = ctx.registry.all().find((s) => s.sessionId === parentUuid && s.child);
+    if (!parent) {
+      return;
+    }
+    try {
+      await deliverToTarget(
+        ctx,
+        { id: parent.id, uuid: parent.sessionId, name: parent.sessionName, file: parent.sessionFile, cwd: parent.cwd, session: parent },
+        formatReceived("subagents", NO_UUID, text),
+      );
+    } catch (err) {
+      log(`could not tell ${parentUuid} about its subagent: ${errText(err)}`);
+    }
+  }
 }
 
 function parentSession(ctx: DaemonContext, from: string): DaemonSession {
@@ -568,17 +594,46 @@ export async function handleAgentSpawn(ctx: DaemonContext, cmd: Cmd<"agent_spawn
   if (!cmd.background) {
     socket.once("close", cancel);
   }
-  // a spawn waiting for a free slot (ticket 341), foreground or background, stops waiting when its caller goes away
+  // a foreground spawn waiting for a free slot (ticket 341) stops waiting when its caller goes away; a background one stops
+  // only until it is queued: then the call answers at once and the spawn waits in the daemon, so an interrupted turn cannot
+  // lose it (ticket 353)
   const waitAbort = new AbortController();
   const stopWaiting = (): void => waitAbort.abort();
   socket.once("close", stopWaiting);
+  if (socket.destroyed) {
+    // the call waited behind the peer check (ticket 379) and its caller left meanwhile: "close" has fired already, and nobody
+    // was answered, so nothing starts for it
+    cancel();
+    stopWaiting();
+  }
+  let detached = false;
+  const onQueued = cmd.background
+    ? (): void => {
+        detached = true;
+        socket.off("close", stopWaiting);
+        res(true, undefined, {
+          state: "waiting",
+          text: `Every subagent slot is taken, so this ${cmd.agent} subagent waits for one; it starts by itself when a running subagent ends (interrupting your turn no longer drops it). toriel_agents list shows it waiting; its result arrives later as a message.`,
+        });
+      }
+    : undefined;
   try {
-    rec = await ctx.subagents.start(parent, cmd, waitAbort.signal);
+    rec = await ctx.subagents.start(parent, cmd, waitAbort.signal, onQueued);
   } catch (err) {
     socket.off("close", cancel);
+    if (detached) {
+      // the call has been answered: the failure reaches the parent as a message instead
+      await ctx.subagents.tellParent(cmd.from, `Subagent ${cmd.agent} (${cmd.description}) did not start: ${errText(err)}.`);
+      return;
+    }
     throw err;
   } finally {
     socket.off("close", stopWaiting);
+  }
+  if (detached) {
+    log(`subagent #${rec.handle} (${rec.agent}) started after waiting for a slot`);
+    void ctx.subagents.whenEnded(rec).then(() => ctx.subagents.deliver(rec as SubagentRecord));
+    return;
   }
   if (cmd.background) {
     void ctx.subagents.whenEnded(rec).then(() => ctx.subagents.deliver(rec as SubagentRecord));

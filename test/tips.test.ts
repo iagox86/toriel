@@ -4,7 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { SESSION_COMMANDS, SWITCHER_COMMANDS } from "../src/commands.ts";
-import { COMMAND_NAMES, TipService } from "../src/daemon-tips.ts";
+import { COMMAND_NAMES, TipService, tipVocabulary } from "../src/daemon-tips.ts";
 import { SETTINGS_TEMPLATE } from "../src/settings-file.ts";
 import {
   EMPTY_TIPS,
@@ -15,6 +15,9 @@ import {
   agentTips,
   commandTips,
   keyTips,
+  namedChatCommands,
+  namedIdentifiers,
+  namedKeys,
   namedCommands,
   normalizeTipsState,
   parseTipBatch,
@@ -29,6 +32,7 @@ import {
 } from "../src/tips.ts";
 
 const README = fs.readFileSync(path.join(import.meta.dirname, "..", "README.md"), "utf8");
+const REFERENCE = fs.readFileSync(path.join(import.meta.dirname, "..", "docs", "reference.md"), "utf8");
 const tips = (...texts: string[]): Tip[] => texts.map((text) => ({ text, source: "shipped" }));
 const counter = (values: number[]) => {
   let i = 0;
@@ -56,10 +60,31 @@ describe("tip sources (ticket 300)", () => {
     assert.equal(agentTips([{ name: "explore", description: "Reads code. Never writes." }])[0].text, "/new -a explore starts a session as the explore agent: Reads code.");
   });
 
-  it("ships hand-written tips that name only real commands", () => {
+  it("ships hand-written tips that name only real commands, keys and settings", () => {
+    const vocabulary = tipVocabulary({ readme: README, reference: REFERENCE });
     for (const text of SHIPPED_TIPS) {
-      assert.equal(tipProblem(text, COMMAND_NAMES), undefined, text);
+      assert.equal(tipProblem(text, vocabulary), undefined, text);
     }
+  });
+});
+
+describe("checking what a model's tip names (ticket 372)", () => {
+  const vocabulary = tipVocabulary({ readme: README, reference: REFERENCE });
+
+  it("finds keys spelled either way, camelCase names and chat commands", () => {
+    assert.deepEqual(namedKeys("Press ctrl-b, then shift+tab or CTRL+X."), ["ctrl-b", "shift-tab", "ctrl-x"]);
+    assert.deepEqual(namedIdentifiers("Set subagentMaxConcurrent and tips in settings.yaml."), ["subagentMaxConcurrent"]);
+    assert.deepEqual(namedChatCommands("In chat, !status shows it and !!ls runs a command."), ["status"]);
+  });
+
+  it("rejects a key, a setting or a chat command the docs do not have, and keeps real ones", () => {
+    assert.match(tipProblem("ctrl-q in the switcher quits every session at once.", vocabulary) ?? "", /names a key the docs do not: ctrl-q/);
+    assert.match(tipProblem("Set subagentTurboMode in settings.yaml to run subagents faster.", vocabulary) ?? "", /names a setting the docs do not: subagentTurboMode/);
+    assert.match(tipProblem("In chat, !teleport moves a session to another machine.", vocabulary) ?? "", /chat command toriel does not have: !teleport/);
+    assert.equal(tipProblem("ctrl-b moves the command the agent waits on to the background.", vocabulary), undefined);
+    assert.equal(tipProblem("subagentMaxConcurrent in settings.yaml caps how many subagents run at once.", vocabulary), undefined);
+    assert.equal(tipProblem("In chat, !status shows what the session is doing.", vocabulary), undefined);
+    assert.equal(tipProblem("!npm test in a session runs the tests and hands the output to the agent.", vocabulary), undefined, "outside chat, !word is a shell command");
   });
 });
 
@@ -137,10 +162,33 @@ describe("picking a tip", () => {
     assert.equal(again.shown.length, 1, "the round starts over");
   });
 
-  it("falls back to the rest of the pool when there are no model tips, and offers model tips half the time", () => {
-    const pool: Tip[] = [...tips("a shipped tip about /fork"), { text: "a model tip about /park", source: "model" }];
-    assert.equal(pickTip(pool, [], counter([0.9, 0])).tip?.text, "a shipped tip about /fork", "0.9: the whole pool, first one");
-    assert.equal(pickTip(pool, [], counter([0.1, 0])).tip?.source, "model", "0.1: the model's tips");
+  it("picks the kind first, so how-to-work tips come up most and the many option tips least (ticket 372)", () => {
+    const pool: Tip[] = [
+      { text: "a model tip about /park", source: "model" },
+      ...tips("a shipped tip about /fork"),
+      { text: "/fork: continue in a copy", source: "command" },
+      ...Array.from({ length: 50 }, (_, i): Tip => ({ text: `/new --flag${i}: an option`, source: "option" })),
+    ];
+    assert.equal(pickTip(pool, [], counter([0.1, 0])).tip?.source, "model", "under 0.6: a how-to-work tip, model or shipped");
+    assert.equal(pickTip(pool, [], counter([0.1, 0.9])).tip?.source, "shipped");
+    assert.equal(pickTip(pool, [], counter([0.7, 0])).tip?.source, "command", "0.6 to 0.85: a command, key, agent or chat tip");
+    assert.equal(pickTip(pool, [], counter([0.9, 0])).tip?.source, "option", "above 0.85: an option or setting, however many there are");
+    const onlyOptions = pool.filter((t) => t.source !== "model" && t.source !== "shipped");
+    assert.equal(pickTip(onlyOptions, [], counter([0.1, 0])).tip?.source, "command", "a kind with nothing unseen gives its share away");
+    let shown: string[] = [];
+    const counts = new Map<string, number>();
+    let seed = 7;
+    const rand = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    for (let i = 0; i < 20; i++) {
+      const r = pickTip(pool, shown, rand);
+      shown = r.shown;
+      counts.set(r.tip?.source ?? "", (counts.get(r.tip?.source ?? "") ?? 0) + 1);
+    }
+    // 3 other tips against 50 options: an even pick would show about one of them in 20, the weights show all three
+    assert.equal(counts.get("option"), 17, "options do not crowd out the rest");
     assert.equal(pickTip(tips("only shipped tips here"), [], () => 0.1).tip?.text, "only shipped tips here");
     assert.deepEqual(pickTip([], [], () => 0).tip, undefined);
   });

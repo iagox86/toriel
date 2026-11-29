@@ -7,6 +7,7 @@ import { dispatch } from "./daemon-dispatch.ts";
 import { historyOf } from "./daemon-history.ts";
 import { log } from "./log.ts";
 import { type ClientCommand, LineSplitter } from "./shared.ts";
+import { scopeOf } from "./daemon-schedule.ts";
 import { classifyPeer, type PeerVerdict } from "./socket-peer.ts";
 import { errText } from "./util.ts";
 
@@ -19,6 +20,52 @@ const GRANT_CHANGES: ReadonlySet<string> = new Set(["permission_add", "permissio
  * dialog, a grant change, a prompt to a session, a setting) needs the peer check to say the connection comes from outside every session.
  */
 export const SESSION_COMMANDS: ReadonlySet<string> = new Set(["list", "external_register", "message", "permission_check", "agent_spawn", "agents_op", "goal", "schedule_add", "schedule_list", "schedule_op", "watch_add"]);
+
+/**
+ * The session a command changes or fires into, for the commands of SESSION_COMMANDS that name one (ticket 379): from inside a
+ * session they must name that same session, so an agent cannot schedule prompts into, watch for, set the goal of, or spend the
+ * subagents of another, nor plant the grant rows of another's next permission prompt (a `permission_check` that is not a `probe`
+ * remembers its suggestion for that session's dialog). `null`: this command does not act on a session (a read: a goal
+ * `get`/`history`, a probe, `schedule_list`, and the other session commands), so it needs no peer check. `undefined`: it names
+ * none it can be pinned to (a schedule op over every session), which only a peer outside the sessions may send.
+ */
+export function boundSession(ctx: DaemonContext, cmd: ClientCommand): string | undefined | null {
+  switch (cmd.type) {
+    case "goal":
+      return cmd.action === "get" || cmd.action === "history" ? null : cmd.sessionId;
+    case "permission_check":
+      return cmd.probe === true ? null : typeof cmd.uuid === "string" ? cmd.uuid : undefined;
+    case "agent_spawn":
+    case "agents_op":
+      return cmd.from;
+    case "schedule_add":
+    case "schedule_op":
+    case "watch_add":
+      try {
+        return scopeOf(ctx, cmd);
+      } catch {
+        return undefined;
+      }
+    default:
+      return null;
+  }
+}
+
+/** Why `cmd` is refused from a peer with verdict `v`, or undefined when it may run. */
+export function peerRefusal(ctx: DaemonContext, cmd: ClientCommand, v: PeerVerdict): string | undefined {
+  if (v.kind !== "session" && v.kind !== "gone") {
+    return undefined;
+  }
+  const where = v.kind === "gone" ? "its process could not be found" : v.why;
+  if (!SESSION_COMMANDS.has(cmd.type)) {
+    return `"${cmd.type}" comes only from a toriel controller, and this connection comes from inside a session (${where}); the user types the command in toriel instead`;
+  }
+  const target = boundSession(ctx, cmd);
+  if (target === null || (v.kind === "session" && v.sessionId !== undefined && target === v.sessionId)) {
+    return undefined;
+  }
+  return `"${cmd.type}" from inside a session acts only on that session, and this one names ${target === undefined ? "no single session" : `session ${target}`} (${where})`;
+}
 
 /** A new controller's initial sync: its own session view, then the transcript of every live child. */
 function syncController(ctx: DaemonContext, socket: net.Socket): void {
@@ -56,7 +103,8 @@ function releaseAttaches(ctx: DaemonContext, socket: net.Socket): void {
 export function createServer(ctx: DaemonContext): net.Server {
   return net.createServer((socket) => {
     const splitter = new LineSplitter();
-    // the peer check (ticket 375) runs once, at the first command a session may not send; until it settles, later lines wait behind it
+    // the peer check (ticket 375) runs once, at the first command a session may not send or that must name the caller's own session
+    // (ticket 379); until it settles, later lines wait behind it
     let verdict: Promise<PeerVerdict> | undefined;
     let queue: Promise<void> = Promise.resolve();
     let waiting = 0;
@@ -71,20 +119,24 @@ export function createServer(ctx: DaemonContext): net.Server {
           log(`bad client line: ${err}`);
           continue;
         }
-        if (waiting === 0 && SESSION_COMMANDS.has(cmd.type)) {
+        // free: a session command that acts on no session, which needs no peer check
+        const free = SESSION_COMMANDS.has(cmd.type) && boundSession(ctx, cmd) === null;
+        if (waiting === 0 && free) {
           handleLine(ctx, socket, cmd);
           continue;
         }
-        if (!SESSION_COMMANDS.has(cmd.type)) {
+        if (!free) {
           verdict ??= peerVerdict(ctx, socket);
         }
-        const check = SESSION_COMMANDS.has(cmd.type) ? undefined : verdict;
+        const check = free ? undefined : verdict;
         waiting++;
         queue = queue.then(async () => {
           const v = check ? await check : undefined;
           waiting--;
-          if (v && (v.kind === "session" || v.kind === "gone")) {
-            makeResponder(ctx.hub, socket, cmd.id)(false, `"${cmd.type}" comes only from a toriel controller, and this connection comes from inside a session (${v.kind === "gone" ? "its process could not be found" : v.why}); the user types the command in toriel instead`);
+          const refusal = v ? peerRefusal(ctx, cmd, v) : undefined;
+          if (refusal !== undefined) {
+            log(`refused ${cmd.type} from a socket peer: ${refusal}`);
+            makeResponder(ctx.hub, socket, cmd.id)(false, refusal);
             return;
           }
           handleLine(ctx, socket, cmd);
@@ -109,14 +161,14 @@ async function peerVerdict(ctx: DaemonContext, socket: net.Socket): Promise<Peer
   if (!ctx.peers) {
     return { kind: "outside" };
   }
-  const hosted = { childPids: new Set<number>(), sessionIds: new Set<string>() };
+  const hosted = { childPids: new Map<number, string | undefined>(), sessionIds: new Set<string>() };
   for (const s of ctx.registry.all()) {
     if (s.sessionId !== undefined) {
       hosted.sessionIds.add(s.sessionId);
     }
     const pid = (s.child as unknown as { process?: { pid?: number } } | undefined)?.process?.pid;
     if (typeof pid === "number") {
-      hosted.childPids.add(pid);
+      hosted.childPids.set(pid, s.sessionId);
     }
   }
   const fd = (socket as unknown as { _handle?: { fd?: number } })._handle?.fd;

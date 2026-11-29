@@ -8,7 +8,12 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 
 /** What a connection's peer turned out to be. `unchecked`: the check could not run here (no `ss`, no /proc), so nothing is refused. */
-export type PeerVerdict = { kind: "outside" } | { kind: "session"; why: string } | { kind: "gone" } | { kind: "unchecked"; why: string };
+export type PeerVerdict =
+  | { kind: "outside" }
+  /** `sessionId`: the hosted session the peer belongs to (ticket 379); absent when it is not known yet or the holders disagree. */
+  | { kind: "session"; why: string; sessionId?: string }
+  | { kind: "gone" }
+  | { kind: "unchecked"; why: string };
 
 /** One `ss -xnpH` line: the local and peer inodes and the pids holding the local end. */
 export interface SsLine {
@@ -79,26 +84,40 @@ export function parentOf(stat: string): number | undefined {
   return Number.isInteger(ppid) ? ppid : undefined;
 }
 
-/** What the daemon knows about its sessions: the pids of its live pi children and the ids of every session it hosts. */
+/**
+ * What the daemon knows about its sessions: its live pi children (pid -> the session's UUID, undefined while pi has not reported
+ * it yet) and the ids of every session it hosts.
+ */
 export interface Hosted {
-  childPids: ReadonlySet<number>;
+  childPids: ReadonlyMap<number, string | undefined>;
   sessionIds: ReadonlySet<string>;
 }
 
-/** Why `pid` is inside a session (an ancestor is one of the daemon's pi children, or it carries a hosted TORIEL_SESSION_ID), or undefined. */
-export function sessionSide(io: PeerIo, pid: number, hosted: Hosted): string | undefined {
-  const env = io.environ(pid);
-  const id = env?.split("\0").find((e) => e.startsWith("TORIEL_SESSION_ID="))?.slice("TORIEL_SESSION_ID=".length);
-  if (id !== undefined && hosted.sessionIds.has(id)) {
-    return `process ${pid} carries session ${id}'s environment`;
-  }
+/** A process found inside a session: why, and which session when that is known. */
+export interface SessionSide {
+  why: string;
+  sessionId?: string;
+}
+
+/**
+ * Why `pid` is inside a session (an ancestor is one of the daemon's pi children, or it carries a hosted TORIEL_SESSION_ID), or undefined.
+ * The ancestry decides first: any process can set TORIEL_SESSION_ID, so one under session A that claims B's id still belongs to A
+ * (ticket 379). The environment speaks only for a process that has left every pi child's tree.
+ */
+export function sessionSide(io: PeerIo, pid: number, hosted: Hosted): SessionSide | undefined {
   let cur: number | undefined = pid;
   for (let i = 0; i < 128 && cur !== undefined && cur > 1; i++) {
     if (hosted.childPids.has(cur)) {
-      return `process ${pid} runs under session process ${cur}`;
+      const owner = hosted.childPids.get(cur);
+      return { why: `process ${pid} runs under session process ${cur}`, ...(owner !== undefined ? { sessionId: owner } : {}) };
     }
     const stat = io.stat(cur);
     cur = stat === undefined ? undefined : parentOf(stat);
+  }
+  const env = io.environ(pid);
+  const id = env?.split("\0").find((e) => e.startsWith("TORIEL_SESSION_ID="))?.slice("TORIEL_SESSION_ID=".length);
+  if (id !== undefined && hosted.sessionIds.has(id)) {
+    return { why: `process ${pid} carries session ${id}'s environment`, sessionId: id };
   }
   return undefined;
 }
@@ -132,11 +151,12 @@ export async function classifyPeer(io: PeerIo, fd: number | undefined, hosted: H
     // every holder exited between ss and now (or /proc hides it): what sent the command cannot be told, as for a closed peer
     return { kind: "gone" };
   }
-  for (const pid of pids) {
-    const why = sessionSide(io, pid, hosted);
-    if (why !== undefined) {
-      return { kind: "session", why };
-    }
+  // every holder counts: one inside a session makes the connection a session's, and holders in two sessions name neither
+  const sides = pids.map((pid) => sessionSide(io, pid, hosted)).filter((s): s is SessionSide => s !== undefined);
+  if (sides.length === 0) {
+    return { kind: "outside" };
   }
-  return { kind: "outside" };
+  const ids = new Set(sides.map((s) => s.sessionId));
+  const only = ids.size === 1 ? sides[0].sessionId : undefined;
+  return { kind: "session", why: sides[0].why, ...(only !== undefined ? { sessionId: only } : {}) };
 }

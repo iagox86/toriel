@@ -237,12 +237,19 @@ ticket). What the design does:
    process (`ss -xnp`, then /proc; `socket-peer.ts`) and refuses the command when that process
    runs under one of its pi children or carries a hosted session's `TORIEL_SESSION_ID`, or
    when it cannot be found (a caller that wrote and exited). That covers answering a
-   permission dialog, every grant change, prompts and settings. It is a strong speed bump,
+   permission dialog, every grant change, prompts and settings. Since ticket 379 the same check
+   also pins the extensions' commands that act on a session to the caller's own: from inside
+   a session, a schedule or watch add, a schedule op, a goal change, `agent_spawn` and
+   `agents_op`, and a `permission_check` that is not a probe (it leaves a suggestion for that
+   session's next dialog) must name the session the process runs under (its pi child's
+   ancestry decides, its `TORIEL_SESSION_ID` only for a process outside every pi child's
+   tree), and a schedule op over every session is refused. Reads (a goal `get`, a probe,
+   `schedule_list`) and `message` are not checked. It is a strong speed bump,
    not a wall: a process that double-forks away from its pi parent and scrubs its
    environment is not recognized, and without `ss` the check is skipped (the doctor's
-   `socket-peer-check`). The sandbox, which hides the socket, is the wall. Connections
-   otherwise carry no identity, so `permission_check` trusts the session UUID in its payload;
-   probing another session's grants is possible and reveals only whether a pattern is granted.
+   `socket-peer-check`). The sandbox, which hides the socket, is the wall. Probing another
+   session's grants (`permission_check` with `probe`) is possible and reveals only whether a
+   pattern is granted.
 4. File mode 0600, atomic writes.
 5. Path rules in pi's config (first line of defense; the package does not protect its
    own config or any file by default, and Ron's config has no `path` key today). A `path`
