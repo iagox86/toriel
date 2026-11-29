@@ -595,6 +595,20 @@ describe("daemon: /new --permissions (ticket 358)", () => {
     await assert.rejects(c.request({ type: "spawn", cwd: h.dir, preset: " " }), /is not a preset name/);
     assert.equal(c.sessions().length, before, "nothing was started");
   });
+
+  it("corrects the summary when a --permissions session fails to start (review)", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "review:\n  - { surface: bash, pattern: gh pr view * }\n");
+    const c = await controller(h);
+    await c.request({ type: "permission_preset", action: "reload" });
+    const pending = c.waitFor((m) => m.type === "notice" && /was not loaded/.test(m.text));
+    await c.request({ type: "spawn", cwd: path.join(h.dir, "gone"), preset: "review" });
+    const n = await pending;
+    assert.match(n.text, /permission preset review was not loaded: the session failed to start/);
+    assert.equal(n.durable, true);
+  });
 });
 
 describe("daemon: connections from inside a session (ticket 375)", () => {

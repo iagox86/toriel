@@ -153,11 +153,7 @@ export class GoalIdleReminders {
       return;
     }
     const now = this.now();
-    if (!underHourlyCap(this.sentAt, now)) {
-      drop("the hourly cap on idle reminders across sessions is reached");
-      return;
-    }
-    // deliverToSession would await this; done first, so the busy check below is the last thing before the delivery (ticket 371)
+    // deliverToSession would await this; done first, so the busy and cap checks below are the last things before the delivery (ticket 371)
     if (s.sessionBridge === undefined) {
       await c.children.detectBridge(s);
     }
@@ -175,11 +171,16 @@ export class GoalIdleReminders {
       drop("the session is busy");
       return;
     }
+    // checked and reserved here, with nothing awaited in between: concurrent fires cannot all pass the cap (ticket 369). A slot
+    // is given back if the delivery fails.
+    if (!underHourlyCap(this.sentAt, now)) {
+      drop("the hourly cap on idle reminders across sessions is reached");
+      return;
+    }
     const goal = c.goals.get(s.sessionId);
     const minutes = Math.max(1, Math.round(this.delayMs / 60_000));
     const label = idleReminderLabel(minutes);
     this.timers.fired(id, true);
-    // counted before the await, so concurrent fires cannot all pass the cap; given back if the delivery fails
     this.sentAt = [...this.sentAt.filter((t) => now - t < 60 * 60_000), now];
     try {
       await deliverToSession(c, s, idleReminderText(goal?.text ?? "", minutes), { type: IDLE_REMINDER_TYPE, data: { label }, label });

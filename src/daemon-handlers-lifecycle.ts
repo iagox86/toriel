@@ -240,6 +240,7 @@ export async function handleSpawn(
     // Respond as soon as the session is registered (startChild has already
     // broadcast it as spawning) so the controller can open it immediately;
     // prompts arriving before the child is up wait on s.starting.
+    let presetBound = false;
     const starting = ctx.children.start(s, { sessionFile: cmd.sessionFile, name: wanted ?? cmd.name, agent, model }).then(async () => {
       // bound before s.starting settles, so the first prompt (it waits on starting) already runs with the preset's grants
       if (preset) {
@@ -250,6 +251,7 @@ export async function handleSpawn(
           log(`session ${s.id}: permission preset ${preset.name} not loaded: ${why}`);
           ctx.hub.broadcast({ type: "notice", session: s.id, text: `permission preset ${preset.name} was not loaded: ${why}`, durable: true });
         } else {
+          presetBound = true;
           ctx.grants.presetSet(uuid, preset.name);
           log(`permission preset ${preset.name} loaded in new session ${uuid}`);
         }
@@ -268,6 +270,10 @@ export async function handleSpawn(
     s.starting = started;
     s.starting.catch((err: unknown) => {
       log(`session ${s.id} spawn failed: ${errText(err)}`);
+      // the reply (with the preset's summary) already went out without `ready`: correct the record when the session never came up
+      if (preset && !presetBound) {
+        ctx.hub.broadcast({ type: "notice", session: s.id, text: `permission preset ${preset.name} was not loaded: the session failed to start`, durable: true });
+      }
       s.attachedTo = undefined;
       ctx.naming.release(s);
       ctx.hub.broadcastSessions();
