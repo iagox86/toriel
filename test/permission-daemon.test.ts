@@ -663,6 +663,8 @@ describe("daemon: connections from inside a session (ticket 375)", () => {
       { type: "goal", action: "set", sessionId: target, text: "take over" },
       { type: "agent_spawn", from: target, agent: "nope", task: "t", description: "d" },
       { type: "agents_op", from: target, action: "list" },
+      // not a probe: it would leave its grant rows on the target's next permission prompt
+      { type: "permission_check", uuid: target, grants: [{ surface: "bash", pattern: "*" }], value: " " },
     ];
     for (const cmd of cmds(b)) {
       const r = await peer(h, inA, cmd);
@@ -676,6 +678,7 @@ describe("daemon: connections from inside a session (ticket 375)", () => {
       assert.doesNotMatch(String(r.error ?? ""), /acts only on that session/, `${cmd.type} naming its own session runs`);
     }
     assert.equal((await peer(h, inA, { type: "goal", action: "get", sessionId: b })).ok, true, "a read needs no binding");
+    assert.equal((await peer(h, inA, { type: "permission_check", uuid: b, grants: [{ surface: "bash", pattern: "*" }], value: "ls", probe: true })).ok, true, "nor does a probe");
     assert.equal((await c.request({ type: "goal", action: "get", sessionId: b })) ?? null, null, "b's goal was never set");
     const listed = (await c.request({ type: "schedule_list", uuid: b })).schedules as Msg[];
     assert.equal(listed.length, 0, "nothing was scheduled into b");

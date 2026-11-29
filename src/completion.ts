@@ -37,3 +37,24 @@ export function flagValueAt(typed: string, short: string, long: string): { head:
   const [, flag = "", sep, value = ""] = m;
   return { head: `${flag}${sep ?? " "}`, prefix: value };
 }
+
+/**
+ * Whether the word being typed at the end of `typed` is still read as an option or an option's value: a command with
+ * passThroughOptions (/new, ticket 328) takes everything from its first other word, or `--`, as the prompt, so a flag after that
+ * is prompt text and has no value to complete. `valued` lists the flags whose next word is their value.
+ */
+export function inOptions(typed: string, valued: readonly string[]): boolean {
+  const words = typed.match(/"(?:[^"\\]|\\.)*"?|\S+/g) ?? [];
+  // the word still being typed is not judged, only the ones before it
+  const done = /\s$/.test(typed) ? words : words.slice(0, -1);
+  for (let i = 0; i < done.length; i++) {
+    const w = done[i];
+    if (w === "--" || !w.startsWith("-")) {
+      return false;
+    }
+    if (valued.includes(w)) {
+      i++;
+    }
+  }
+  return true;
+}

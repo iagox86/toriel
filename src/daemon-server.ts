@@ -24,14 +24,17 @@ export const SESSION_COMMANDS: ReadonlySet<string> = new Set(["list", "external_
 /**
  * The session a command changes or fires into, for the commands of SESSION_COMMANDS that name one (ticket 379): from inside a
  * session they must name that same session, so an agent cannot schedule prompts into, watch for, set the goal of, or spend the
- * subagents of another. `null`: this command does not act on a session (a read: a goal `get`/`history`, `schedule_list`, and the
- * other session commands), so it needs no peer check. `undefined`: it names none it can be pinned to (a schedule op over every
- * session), which only a peer outside the sessions may send.
+ * subagents of another, nor plant the grant rows of another's next permission prompt (a `permission_check` that is not a `probe`
+ * remembers its suggestion for that session's dialog). `null`: this command does not act on a session (a read: a goal
+ * `get`/`history`, a probe, `schedule_list`, and the other session commands), so it needs no peer check. `undefined`: it names
+ * none it can be pinned to (a schedule op over every session), which only a peer outside the sessions may send.
  */
 export function boundSession(ctx: DaemonContext, cmd: ClientCommand): string | undefined | null {
   switch (cmd.type) {
     case "goal":
       return cmd.action === "get" || cmd.action === "history" ? null : cmd.sessionId;
+    case "permission_check":
+      return cmd.probe === true ? null : typeof cmd.uuid === "string" ? cmd.uuid : undefined;
     case "agent_spawn":
     case "agents_op":
       return cmd.from;
@@ -100,7 +103,8 @@ function releaseAttaches(ctx: DaemonContext, socket: net.Socket): void {
 export function createServer(ctx: DaemonContext): net.Server {
   return net.createServer((socket) => {
     const splitter = new LineSplitter();
-    // the peer check (ticket 375) runs once, at the first command a session may not send; until it settles, later lines wait behind it
+    // the peer check (ticket 375) runs once, at the first command a session may not send or that must name the caller's own session
+    // (ticket 379); until it settles, later lines wait behind it
     let verdict: Promise<PeerVerdict> | undefined;
     let queue: Promise<void> = Promise.resolve();
     let waiting = 0;

@@ -459,8 +459,7 @@ export class SubagentManager {
       // a background spawn waits on after its call returned (ticket 353): a parent that stopped running meanwhile gets none
       if (held && !parent.child) {
         throw new Error("its parent session stopped running while it waited for a free subagent slot");
-      }
-      // from here on synchronous with the record below, so parallel calls cannot both slip past a limit
+      }      // from here on synchronous with the record below, so parallel calls cannot both slip past a limit
       if (held) {
         refuse(); // the per-parent count may have moved while it waited
       }
@@ -600,6 +599,12 @@ export async function handleAgentSpawn(ctx: DaemonContext, cmd: Cmd<"agent_spawn
   const waitAbort = new AbortController();
   const stopWaiting = (): void => waitAbort.abort();
   socket.once("close", stopWaiting);
+  if (socket.destroyed) {
+    // the call waited behind the peer check (ticket 379) and its caller left meanwhile: "close" has fired already, and nobody
+    // was answered, so nothing starts for it
+    cancel();
+    stopWaiting();
+  }
   let detached = false;
   const onQueued = cmd.background
     ? (): void => {

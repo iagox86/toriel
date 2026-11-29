@@ -11,7 +11,7 @@ import { dirCompletions } from "./dir-completion.ts";
 import type { Command } from "commander";
 import type { CommandSpec } from "./cli.ts";
 import { agentCompletions } from "./agents-completion.ts";
-import { flagValueAt, matching, modelFlagCompletions } from "./completion.ts";
+import { flagValueAt, inOptions, matching, modelFlagCompletions } from "./completion.ts";
 import { mcpCompletions } from "./mcp.ts";
 import { permissionCompletions } from "./permission-commands.ts";
 
@@ -159,8 +159,12 @@ export const SWITCHER_COMMANDS = [
         .option("--permissions <preset>", "start it on a permission preset: the preset's grants apply from its first prompt (see /permissions presets; tab completes the name)")
         .argument("[prompt...]", "first message for the new session, after any options (a dash word inside it is text); put -- before one that starts with -");
     },
-    // flags are not completed in general; these two values are worth it
+    // flags are not completed in general; these values are worth it
     complete: async (typed, src) => {
+      // past the first prompt word a flag is prompt text (passThroughOptions above), so there is no value to complete
+      if (!inOptions(typed, ["-n", "--name", "-m", "--model", "-C", "--cwd", "-a", "--agent", "--permissions"])) {
+        return [];
+      }
       const agents = agentCompletions(typed, src.agents());
       if (agents.length > 0) {
         return agents;

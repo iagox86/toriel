@@ -187,7 +187,8 @@ describe("picking a tip", () => {
       shown = r.shown;
       counts.set(r.tip?.source ?? "", (counts.get(r.tip?.source ?? "") ?? 0) + 1);
     }
-    assert.ok((counts.get("option") ?? 0) < 20, "options do not crowd out the rest");
+    // 3 other tips against 50 options: an even pick would show about one of them in 20, the weights show all three
+    assert.equal(counts.get("option"), 17, "options do not crowd out the rest");
     assert.equal(pickTip(tips("only shipped tips here"), [], () => 0.1).tip?.text, "only shipped tips here");
     assert.deepEqual(pickTip([], [], () => 0).tip, undefined);
   });

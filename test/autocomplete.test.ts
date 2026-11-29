@@ -120,6 +120,14 @@ describe("argument completion", () => {
     assert.deepEqual(await suggest(ctx, "/new -a explore --permissions git"), ["-a explore --permissions github-review"], "preset names after --permissions (ticket 358)");
   });
 
+  it("completes no /new flag value inside the prompt, where the flag is prompt text (ticket 328)", async () => {
+    const ctx = { ...base, switcher: true, sources };
+    assert.deepEqual(await suggest(ctx, "/new switch the -m glm"), []);
+    assert.deepEqual(await suggest(ctx, "/new -n work fix -a ex"), []);
+    assert.deepEqual(await suggest(ctx, "/new -- -m glm"), []);
+    assert.deepEqual(await suggest(ctx, '/new -n "two words" -m glm'), ['-n "two words" -m zai/glm-5.3-flash', '-n "two words" -m zai/glm-5.3'], "a quoted value is still an option's");
+  });
+
   describe("with Tab (an explicit request) after the command name, ticket 247", () => {
     // pi-tui sends Tab on a line with a space to FILE completion unless the provider downgrades the request
     const tab = async (ctx: AutocompleteContext, text: string) => {

@@ -99,13 +99,12 @@ export interface SessionSide {
   sessionId?: string;
 }
 
-/** Why `pid` is inside a session (an ancestor is one of the daemon's pi children, or it carries a hosted TORIEL_SESSION_ID), or undefined. */
+/**
+ * Why `pid` is inside a session (an ancestor is one of the daemon's pi children, or it carries a hosted TORIEL_SESSION_ID), or undefined.
+ * The ancestry decides first: any process can set TORIEL_SESSION_ID, so one under session A that claims B's id still belongs to A
+ * (ticket 379). The environment speaks only for a process that has left every pi child's tree.
+ */
 export function sessionSide(io: PeerIo, pid: number, hosted: Hosted): SessionSide | undefined {
-  const env = io.environ(pid);
-  const id = env?.split("\0").find((e) => e.startsWith("TORIEL_SESSION_ID="))?.slice("TORIEL_SESSION_ID=".length);
-  if (id !== undefined && hosted.sessionIds.has(id)) {
-    return { why: `process ${pid} carries session ${id}'s environment`, sessionId: id };
-  }
   let cur: number | undefined = pid;
   for (let i = 0; i < 128 && cur !== undefined && cur > 1; i++) {
     if (hosted.childPids.has(cur)) {
@@ -114,6 +113,11 @@ export function sessionSide(io: PeerIo, pid: number, hosted: Hosted): SessionSid
     }
     const stat = io.stat(cur);
     cur = stat === undefined ? undefined : parentOf(stat);
+  }
+  const env = io.environ(pid);
+  const id = env?.split("\0").find((e) => e.startsWith("TORIEL_SESSION_ID="))?.slice("TORIEL_SESSION_ID=".length);
+  if (id !== undefined && hosted.sessionIds.has(id)) {
+    return { why: `process ${pid} carries session ${id}'s environment`, sessionId: id };
   }
   return undefined;
 }

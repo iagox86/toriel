@@ -56,6 +56,12 @@ describe("who is on the other end of the daemon socket", () => {
     assert.equal(v.kind === "session" ? v.sessionId : "", "abc");
   });
 
+  it("names the session a process runs under, whatever session id its environment claims (ticket 379)", async () => {
+    const v = await classifyPeer(io({ 40: [10, "TORIEL_SESSION_ID=def\0"], 41: [40, "TORIEL_SESSION_ID=def\0"], 10: [1, ""] }), 500, hosted);
+    assert.equal(v.kind, "session");
+    assert.equal(v.kind === "session" ? v.sessionId : "", "abc", "the ancestry, not the forgeable environment");
+  });
+
   it("names no session when the holders sit in two sessions, or under a child whose id is not known yet", async () => {
     const two = await classifyPeer(io({ 40: [10, ""], 41: [1, "TORIEL_SESSION_ID=def\0"], 10: [1, ""] }), 500, hosted);
     assert.equal(two.kind, "session");

@@ -3,10 +3,13 @@
 //   - derived tips, made from the code and docs with no model: every /command's description and every option of it
 //     (commands.ts), each settings key's comment (settings-file.ts), the README's keys table, the shipped agent
 //     profiles, and the chat bridge's commands when chat is set up. Always true, since they come from the source.
-//   - a few hand-written ones (SHIPPED_TIPS), for things no single description says.
+//   - hand-written ones (SHIPPED_TIPS), for things no single description says: single features, and how they
+//     combine into ways of working (ticket 372).
 //   - model-written ones: the cheap lane reads README.md plus one section of docs/reference.md per refill (the
 //     section rotates, so the deep features the README never mentions turn up over time) and returns a batch.
-//     A cheap model invents commands, so a tip naming a /command that does not exist is dropped.
+//     A cheap model invents things, so a tip naming a /command, key, camelCase setting or chat command the
+//     code and docs do not have is dropped (tipProblem).
+// Picking weighs the kinds (TIP_WEIGHTS), so the hundreds of one-option tips do not crowd out the rest.
 // The daemon keeps the backlog (daemon-tips.ts); this module is pure: strings in, values out.
 import { createHash } from "node:crypto";
 import { Command } from "commander";
@@ -86,13 +89,13 @@ export const SHIPPED_TIPS: readonly string[] = [
   "Work on several branches at once with one session per git worktree: /new -C <dir> starts a session there, so their edits never collide.",
   "Plan mode (shift+tab until it says plan) makes the agent look and propose first; nothing changes until you approve the plan.",
   "Auto mode (shift+tab) lets routine permission prompts through, but still asks about credentials, destructive commands and pushes.",
-  "Grow a permission preset as you go: approve a prompt with its save row, and every session on that preset has the grant from then on.",
+  "Grow a permission preset as you go: approve a prompt with its 'save it to preset' row, and every session on that preset has the grant from then on.",
   "Start a reviewer ready to work: /new -a code-review --permissions <preset> gives it the preset's grants before its first prompt.",
   "Instead of having an agent poll for a file another tool writes, /watch it: the session gets a prompt when it changes.",
   "Agents run long builds and tests in the background and wait on them in one call, so a slow command never costs polling turns.",
   "Questions you do not want in a session's context go to /btw: the answer opens in a panel and the agent never sees it.",
-  "Keep the list tidy: ctrl-g groups sessions by project, /park files finished ones under Archive, and names fade as sessions age.",
-  "Timed prompts never interrupt: /in, /at and /every wait until the session is idle, and /schedules shows them for every session.",
+  "Keep the list tidy: ctrl-g puts a session in a group, /park files finished ones under Archive, and names fade as sessions age.",
+  "Timed prompts never interrupt: /in, /at and /every wait until the session is idle, and /schedules in the switcher lists every session's.",
   "After a long session, /performance points out context bloat, repeated commands and the permission prompts a grant would remove.",
   "With the chat bridge set up, /publish gives a session its own channel, so you can answer its prompts from your phone.",
 ];
