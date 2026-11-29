@@ -42,7 +42,8 @@ export interface DialogRequest {
    * What the daemon knows about this ask (docs/permissions.md): the grants pi would record for it, or `protectedAsk` when
    * it is about the grants file or pi's own configuration, which no grant ever covers.
    */
-  toriel?: { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean; denyAt?: number; value?: string };
+  /** `preset`: the session's current permission preset, when the grants could go into it (tickets 364-367): the prompt then offers a "save to" row. */
+  toriel?: { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean; denyAt?: number; value?: string; preset?: string };
   /** toriel's own "allow for ..." rows, among `options` (see withOwnLayout). */
   extraRows?: GrantRow[];
   /** When toriel relabelled the options: what pi is told for each label, since pi only understands its own wording. */
@@ -54,6 +55,8 @@ export interface GrantRow {
   label: string;
   /** A duration ("1h") or "session". */
   for: string;
+  /** Also write the grant into this preset (the session's current one): the only way a prompt answer outlasts the session (tickets 364-367). */
+  preset?: string;
 }
 
 /** Lifetimes of the allow rows when the setting does not say. */
@@ -68,7 +71,10 @@ export function isPermissionPrompt(d: DialogRequest): boolean {
 /**
  * A permission prompt in toriel's own layout, the same whatever pi offered:
  *
- *   Yes, this once  /  Yes, and allow ... for 1 hour  /  ... for this session  /  No  /  No, with a reason
+ *   Yes, this once  /  Yes, and allow ... for 1 hour  /  ... for this session  /  ... and save it to preset P  /  No  /  No, with a reason
+ *
+ * The "save to" row is there only when the session works on a preset (loaded, or made with /permissions new) and the daemon put its name
+ * in `toriel.preset`: the one answer that outlives the session, so it says where it goes.
  *
  * Each row maps to one of pi's literal answers (`answers`), or to "Yes" plus a stored grant (`extraRows`). pi's own "for this
  * session" rows are never shown, because pi keeps that answer in memory where toriel can neither see nor limit it - it would
@@ -94,9 +100,16 @@ export function withOwnLayout(d: DialogRequest, durations: readonly string[]): D
   add("Yes, this once", "Yes");
   if (grants.length > 0) {
     const what = grants.map((g) => JSON.stringify(g.pattern)).join(" + ");
-    // once, the allow rows, No and the reason must stay within nine, so every row has a digit
-    for (const life of durations.slice(0, 6)) {
+    const preset = d.toriel?.preset;
+    // once, the allow rows, the save row, No and the reason must stay within nine, so every row has a digit
+    for (const life of durations.slice(0, preset ? 5 : 6)) {
       const row = { label: `Yes, and allow ${what} for ${life === "session" ? "this session, kept across restarts" : durationWords(life)}`, for: life };
+      rows.push(row);
+      labels.push(row.label);
+      answers[row.label] = "Yes";
+    }
+    if (preset) {
+      const row = { label: `Yes, allow ${what} and save it to preset ${preset}`, for: "session", preset };
       rows.push(row);
       labels.push(row.label);
       answers[row.label] = "Yes";

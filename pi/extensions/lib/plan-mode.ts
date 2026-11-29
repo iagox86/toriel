@@ -102,11 +102,15 @@ export const NO_BWRAP = "plan mode runs commands read-only through bubblewrap, w
 
 /**
  * What to spawn for a command in plan mode: the whole filesystem read-only, a private /dev, /proc and /tmp, the socket directories
- * emptied and the daemon's socket hidden (as the sandbox does), nothing writable at all. Network is left alone: planning may read the web.
+ * emptied, the daemon's socket hidden, and toriel's sensitive files (`hide`: the grants, the presets and the chat token, from
+ * TORIEL_SANDBOX_HIDE) replaced by /dev/null as in the sandbox (ticket 365) - the path rules gate the file tools, not bash (#295),
+ * so a plan-mode command must not be able to read them either. Nothing writable at all. Network is left alone: planning may read the web.
  */
-export function planWrap(command: string, cwd: string, sock?: string, isDir: (p: string) => boolean = defaultIsDir, exists: (p: string) => boolean = fs.existsSync): Spawnable {
+export function planWrap(command: string, cwd: string, sock?: string, isDir: (p: string) => boolean = defaultIsDir, exists: (p: string) => boolean = fs.existsSync, hide: readonly string[] = []): Spawnable {
   const masked = MASKED_DIRS.filter((d) => isDir(d));
-  const hidden = sock !== undefined && path.isAbsolute(sock) && exists(sock) && !masked.some((d) => sock === d || sock.startsWith(`${d}/`)) ? [sock] : [];
+  // /dev/null can stand in only for a path that is there and not a directory (derivePolicy skips directories the same way: bwrap refuses a bind over one, and the command would not run at all), and one under an emptied directory is already gone.
+  // The directory test is the real fs's defaultIsDir, not the `isDir` argument: that one fakes the socket-directory layout of MASKED_DIRS (a fake that makes everything a directory would otherwise drop the socket from the list)
+  const hidden = [...new Set([sock, ...hide].flatMap((p) => (p !== undefined && path.isAbsolute(p) && exists(p) && !defaultIsDir(p) ? [p] : [])))].filter((p) => !masked.some((d) => p === d || p.startsWith(`${d}/`)));
   return { file: "bwrap", args: [...bwrapArgs({ writable: [], readOnly: [], masked, hidden }, cwd), "bash", "-c", command], failure: NO_BWRAP };
 }
 

@@ -109,6 +109,12 @@ describe("the sandbox and shared-directory variables (board 190)", () => {
     assert.equal(childEnv({}, "/sock", {}, undefined, { sandboxWritable: ["/x"] }).TORIEL_SANDBOX, undefined);
   });
 
+  it("sets TORIEL_SANDBOX_HIDE whatever the sandbox switch says, so plan mode sees the list (ticket 365)", () => {
+    const env = childEnv({}, "/sock", {}, undefined, { sandboxHide: ["/data/permissions.json", "/config/presets.yaml"] });
+    assert.equal(env.TORIEL_SANDBOX_HIDE, "/data/permissions.json:/config/presets.yaml");
+    assert.equal(env.TORIEL_SANDBOX, undefined);
+  });
+
   it("drops all three from the base, for the child and for a !command", () => {
     const leaked = { TORIEL_SANDBOX: "bwrap", TORIEL_SANDBOX_RW: "/x", TORIEL_SHARED_DIR: "/leaked", A: "1" };
     for (const env of [childEnv({}, "/sock", leaked), bangEnv({}, "/sock", leaked, "/pi/bin")]) {

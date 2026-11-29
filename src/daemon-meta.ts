@@ -13,7 +13,7 @@ import type { SessionMeta, UsageReport } from "./shared.ts";
 function metaFor(s: DaemonSession, socket: net.Socket, presence: Presence, usage: ReadonlyMap<string, UsageReport>, scheduler?: Scheduler, grants?: GrantStore, subagents?: SubagentBook, watchProblem?: (id: number) => string | undefined, published?: PublishedStore, goals?: GoalStore): SessionMeta {
   const isPublished = published?.has(s.sessionId) === true;
   const goal = s.sessionId ? goals?.get(s.sessionId) : undefined;
-  const granted = s.sessionId && grants ? grants.active(s.sessionId).length : 0;
+  const granted = s.sessionId && grants ? grants.effective(s.sessionId).length : 0;
   const saved = s.sessionId && grants ? grants.dormantCount(s.sessionId) : 0;
   const sub = subagents?.bySession(s.id);
   const active = s.sessionId && scheduler ? scheduler.list(s.sessionId).filter((x) => x.state === "active") : [];

@@ -13,7 +13,7 @@ import type { ScopeAssignment } from "./scope-root.ts";
 import { DEFAULT_SANDBOX_WRITABLE, type TorielSettings } from "./settings.ts";
 
 /** The daemon-owned variables that must never come from the daemon's own environment. */
-const OWNED_KEYS = [SCOPE_ENV, SCOPE_MODE_ENV, "TORIEL_SANDBOX", "TORIEL_SANDBOX_RW", "TORIEL_SHARED_DIR", "TORIEL_SANDBOX_TMP", MCP_FILE_ENV, MCP_DIRECT_ENV, MCP_SUMMARIES_ENV, MCP_RECORDS_ENV, FILE_HISTORY_ENV, PLAN_DIR_ENV, FRESHNESS_ENV];
+const OWNED_KEYS = [SCOPE_ENV, SCOPE_MODE_ENV, "TORIEL_SANDBOX", "TORIEL_SANDBOX_RW", "TORIEL_SANDBOX_HIDE", "TORIEL_SHARED_DIR", "TORIEL_SANDBOX_TMP", MCP_FILE_ENV, MCP_DIRECT_ENV, MCP_SUMMARIES_ENV, MCP_RECORDS_ENV, FILE_HISTORY_ENV, PLAN_DIR_ENV, FRESHNESS_ENV];
 
 /**
  * Every variable the daemon sets on a pi child: the owned ones above, the identity ones `childEnv` adds, and the
@@ -29,6 +29,8 @@ export interface ChildExtras {
   tmpDir?: string;
   /** Present = run the child's bash commands in the sandbox; the list is the extra writable roots (caches). */
   sandboxWritable?: string[];
+  /** Files a sandboxed command sees as empty (TORIEL_SANDBOX_HIDE; ticket 365). */
+  sandboxHide?: string[];
   /** Where mcp.yaml is, for the toriel-mcp extension to read (a path, not the contents: an entry's env may hold a secret); only for a session that has MCP support (tickets 209, 216). */
   mcpFile?: string;
   /** The MCP servers whose tools the session's agent profile lists: the toriel-mcp extension declares them at once (ticket 298). */
@@ -109,6 +111,12 @@ export function childEnv(s: EnvSession, sock: string, base: NodeJS.ProcessEnv = 
   }
   if (extras.planDir !== undefined) {
     env[PLAN_DIR_ENV] = extras.planDir;
+  }
+  // toriel's sensitive files (ticket 365): set whatever the sandbox switch says, so plan mode sees the list too - the
+  // permission package's bash-path gate does not fire for a plain read (#295), and a plan-mode command runs bwrap even
+  // when the session is not sandboxed; readSandbox ignores the variable without TORIEL_SANDBOX
+  if (extras.sandboxHide !== undefined && extras.sandboxHide.length > 0) {
+    env.TORIEL_SANDBOX_HIDE = extras.sandboxHide.join(delimiter);
   }
   if (scope !== undefined && extras.sandboxWritable !== undefined) {
     env.TORIEL_SANDBOX = "bwrap";

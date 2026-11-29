@@ -38,7 +38,7 @@ export const AUTO_DISMISSED_NOTICE = "dismissed automatically";
 /** How the notice for a skill the agent read begins (ticket 317): a controller docks the durable one under the read call. */
 export const SKILL_LOADED_NOTICE = "skill loaded(";
 
-export const PROTOCOL = 26; // 26: goal states (tickets 355, 360): the goal command's fail, needs_help and ack actions with `reason` and `at`; GoalRecord/GoalEvent/GoalSummary carry a state instead of done, SessionMeta.goalState/goalAt replace goalDone; 25: the tip command (the next startup tip or /tip, ticket 300); 24: the permission_preset command and SessionMeta.grantPreset (permission presets, ticket 357); 23: the goal command's `history` action (a session's goal events, kept after a clear) and GoalSummary.at, ticket 348; 22: the goal command (SessionMeta.goal/goalDone, the sessions broadcast's `goals` map, and clear answering the removed goal record; ticket 258); 21: notice's optional toolCallId (a skill load note docks under that call by id), ticket 317; 20: SessionMeta.subagent.note (why a subagent ended early, or anything else the parent should know; the switcher shows it on a limit/failed/stopped row, ticket 324); 19: chat_status's optional `problem` and `session`, and SessionMeta.chatProblem (what went wrong in the chat bridge, shown in the status line and as a durable notice, ticket 283); 18: the read_history command (a session's conversation as a digest, for the chat bridge to show a published session's past, ticket 279); 17: observe_dialogs, the ui_resolved message, and the optional `source` of ui_response and prompt (any controller can watch and answer a dialog, the first answer wins, ticket 270); 16: the publish command and SessionMeta.published/chatUp (a session shown in chat, ticket 269); 15: auto_mode/plan_mode's optional `quiet` and the mode_notice command (the shift+tab cycle announces only the mode it settles on, ticket 236); 14: spawn's optional `model` (a new session starts on that model, /new -m, ticket 247); 13: the feedback_snapshot command (the daemon's state for a /feedback bundle, ticket 239); 12: the plan_mode command and SessionMeta.plan/tasks (a read-only session until the user approves a plan, ticket 229; the agent's task list, ticket 228); 11: the deny_after command (deny a permission prompt nobody answers in time, ticket 88); 10: the auto_mode command and SessionMeta.auto/autoUntil (a session that allows its permission prompts except the sketchy ones, ticket 213); 9: watch_add's optional `by` ("agent": a file trigger an agent made through toriel_watch_create, held to the agent limits); 8: permission_check's optional `probe` (answer from the grants without remembering a suggestion for a dialog; the reply says `expiresAt`), for the toriel_permission_check tool; 7: spawn's optional `wake` (start a sleeping session because the user typed a command into it; answers `woke: false` with a reason instead of starting a file another pi may have open); 6: 6: rename and adopt answer with the applied `name` and `nameVerified` (the daemon makes names unique); 5: file-path prompts carry grant rows, and permission_add's `dialog` (4: the watch_add command (file-trigger schedules); 3: agent_spawn's optional cwd; 2: the `cd` command and adopt's `keepPermissions`)
+export const PROTOCOL = 28; // 28: permission_revoke's exact `pair` (a revoke pick-list row for a preset grant names its one surface and pattern - a preset pattern usually holds `*`, and a pattern ref would revoke every grant it covers); 27: presets save as you grant (tickets 364-367): permission_add's `preset`, permission_revoke's `fromPreset`, permission_preset's new and unload actions (save and force gone), the dialog's toriel.preset; 26: goal states (tickets 355, 360): the goal command's fail, needs_help and ack actions with `reason` and `at`; GoalRecord/GoalEvent/GoalSummary carry a state instead of done, SessionMeta.goalState/goalAt replace goalDone; 25: the tip command (the next startup tip or /tip, ticket 300); 24: the permission_preset command and SessionMeta.grantPreset (permission presets, ticket 357); 23: the goal command's `history` action (a session's goal events, kept after a clear) and GoalSummary.at, ticket 348; 22: the goal command (SessionMeta.goal/goalDone, the sessions broadcast's `goals` map, and clear answering the removed goal record; ticket 258); 21: notice's optional toolCallId (a skill load note docks under that call by id), ticket 317; 20: SessionMeta.subagent.note (why a subagent ended early, or anything else the parent should know; the switcher shows it on a limit/failed/stopped row, ticket 324); 19: chat_status's optional `problem` and `session`, and SessionMeta.chatProblem (what went wrong in the chat bridge, shown in the status line and as a durable notice, ticket 283); 18: the read_history command (a session's conversation as a digest, for the chat bridge to show a published session's past, ticket 279); 17: observe_dialogs, the ui_resolved message, and the optional `source` of ui_response and prompt (any controller can watch and answer a dialog, the first answer wins, ticket 270); 16: the publish command and SessionMeta.published/chatUp (a session shown in chat, ticket 269); 15: auto_mode/plan_mode's optional `quiet` and the mode_notice command (the shift+tab cycle announces only the mode it settles on, ticket 236); 14: spawn's optional `model` (a new session starts on that model, /new -m, ticket 247); 13: the feedback_snapshot command (the daemon's state for a /feedback bundle, ticket 239); 12: the plan_mode command and SessionMeta.plan/tasks (a read-only session until the user approves a plan, ticket 229; the agent's task list, ticket 228); 11: the deny_after command (deny a permission prompt nobody answers in time, ticket 88); 10: the auto_mode command and SessionMeta.auto/autoUntil (a session that allows its permission prompts except the sketchy ones, ticket 213); 9: watch_add's optional `by` ("agent": a file trigger an agent made through toriel_watch_create, held to the agent limits); 8: permission_check's optional `probe` (answer from the grants without remembering a suggestion for a dialog; the reply says `expiresAt`), for the toriel_permission_check tool; 7: spawn's optional `wake` (start a sleeping session because the user typed a command into it; answers `woke: false` with a reason instead of starting a file another pi may have open); 6: 6: rename and adopt answer with the applied `name` and `nameVerified` (the daemon makes names unique); 5: file-path prompts carry grant rows, and permission_add's `dialog` (4: the watch_add command (file-trigger schedules); 3: agent_spawn's optional cwd; 2: the `cd` command and adopt's `keepPermissions`)
 /** Which toriel code a process runs (build-id.ts). */
 export interface BuildInfo {
   /** Hash of the source; the only thing compared. */
@@ -162,7 +162,7 @@ export interface SessionMeta {
   autoUntil?: number;
   nextGrantExpiry?: number;
   grantsSaved?: number;
-  /** The permission preset the session is working with (ticket 357): the one it last loaded or saved, which a bare /permissions save updates. */
+  /** The permission preset the session works on (tickets 357, 364-367): the one it last loaded or made with /permissions new, where a prompt's "save it to preset" row writes. */
   grantPreset?: string;
   /** Subagent spawns this session asked for that wait for a free slot (ticket 345): they have no session yet, so the row counts them. */
   spawnsQueued?: number;
@@ -325,18 +325,30 @@ type ClientCommandBody =
   | { type: "permission_check"; id?: string; uuid: string; grants: PermissionGrantSpec[]; value?: string; probe?: boolean; rule?: AskRule }
   /** Permission grants of one session, or of all when neither `session` nor `uuid` is given. The response is {grants: GrantView[]}. */
   | { type: "permission_list"; id?: string; session?: number; uuid?: string }
-  /** Grant a surface/pattern in a session. `for` is a duration ("1h"), or "session"/"never" for no expiry (the default). `dialog` is the id of the file-path prompt being answered: required, and checked against the prompt the daemon holds, for a file-path surface (those grants come only from a prompt). */
-  | { type: "permission_add"; id?: string; session?: number; uuid?: string; surface: string; pattern: string; for?: string; note?: string; source?: "dialog" | "command"; dialog?: string }
-  /** Revoke grants: `ref` is "#3", "3" or an exact pattern (within the session when one is given); `all` takes every grant in scope. */
-  | { type: "permission_revoke"; id?: string; session?: number; uuid?: string; ref?: string; all?: boolean }
+  /**
+   * Grant a surface/pattern in a session. `for` is a duration ("1h"), or "session"/"never" for no expiry (the default). `dialog` is the id of the
+   * file-path prompt being answered: required, and checked against the prompt the daemon holds, for a file-path surface (those grants come only
+   * from a prompt). `preset` also writes the grant into that preset (until revoked): it must be the session's current preset, so a prompt shown
+   * before a load or an unload cannot write to a preset the session no longer works on.
+   */
+  | { type: "permission_add"; id?: string; session?: number; uuid?: string; surface: string; pattern: string; for?: string; note?: string; source?: "dialog" | "command"; dialog?: string; preset?: string }
+  /**
+   * Revoke grants: `ref` is "#3", "3", an exact pattern, or a glob (`*`, `?`) that revokes every grant whose pattern it covers (within the session
+   * when one is given); `all` takes every grant in scope; `pair` (the revoke pick list's preset rows) takes exactly the preset grants of that one
+   * surface and pattern, any `*` in it literal. `fromPreset` also takes the revoked grants out of the session's current preset.
+   */
+  | { type: "permission_revoke"; id?: string; session?: number; uuid?: string; ref?: string; all?: boolean; fromPreset?: boolean; pair?: PermissionGrantSpec }
   /** Activate the grants a session had saved before the daemon restarted. */
   | { type: "permission_restore"; id?: string; session?: number; uuid?: string }
   /**
-   * Permission presets (ticket 357), kept in ~/.config/toriel/permission-presets.yaml. `list` answers {presets: PresetView[], current?, problem?};
-   * `save` writes the session's active grants as `name` (or its current preset when `name` is left out); `load` grants a preset to the
-   * session (an unknown name grants nothing and starts a new preset); `delete` removes one. A user action: only a controller may send it.
+   * Permission presets (tickets 357, 364-367), kept in ~/.config/toriel/permission-presets.yaml and held by the daemon. A session on a preset
+   * has its grants by reference, live, on top of its own. `list` answers {presets: PresetView[], current?, problem?}; `new` creates `name`
+   * from the session's lasting grants (which move into it; timed and file-path grants stay the session's own) and binds the session; `load`
+   * binds the session to a preset; `unload` unbinds it (its own grants stay); `delete` removes one; `reload` reads the file again after an edit
+   * outside toriel and answers what changed. Grants reach a preset only through `new`, a prompt's "save to" row, `/permissions add --save`.
+   * A user action: only a controller may send it.
    */
-  | { type: "permission_preset"; id?: string; action: "list" | "save" | "load" | "delete"; session?: number; uuid?: string; name?: string; force?: boolean; for?: string }
+  | { type: "permission_preset"; id?: string; action: "list" | "new" | "load" | "unload" | "delete" | "reload"; session?: number; uuid?: string; name?: string }
   /** Find a session from a UUID, UUID prefix, `#number` or name; the response is {uuid, name, file, id?} (id = daemon number when the daemon holds it). */
   | { type: "resolve"; id?: string; query: string }
   /** Show a session in chat (`on` omitted: toggle) or stop showing it; keyed by UUID, so a sleeping session can be published. Answers `{ published }`. */
@@ -440,6 +452,8 @@ export interface GrantView {
   note?: string;
   /** Saved before a daemon restart and not active until /permissions restore. */
   dormant: boolean;
+  /** A grant the session has through this preset (id 0): revoked only with --from-preset, from the preset itself. */
+  preset?: string;
 }
 
 /** A schedule as controllers and the agent tool see it. */

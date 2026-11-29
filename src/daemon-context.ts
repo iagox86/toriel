@@ -16,6 +16,7 @@ import type { Scheduler } from "./scheduler.ts";
 import type { SubagentManager } from "./daemon-subagents.ts";
 import type { ClientCommand } from "./shared.ts";
 import type { GoalIdleReminders } from "./daemon-goal-idle.ts";
+import type { PresetBook } from "./permission-presets.ts";
 
 export interface DaemonContext {
   registry: SessionRegistry;
@@ -39,6 +40,8 @@ export interface DaemonContext {
   goalIdle?: GoalIdleReminders;
   /** Permission grants (docs/permissions.md). */
   grants: GrantStore;
+  /** The permission presets, held in memory and written by the daemon alone (by-reference presets, tickets 364-367). */
+  presets: PresetBook;
   /** Subagents started by the toriel_agent tool (docs/design.md item 9). */
   subagents: SubagentManager;
   /** The one authority on session names (docs/design.md "Naming"). */

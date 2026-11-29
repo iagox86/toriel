@@ -7,7 +7,7 @@ import net from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { bwrapArgs, derivePolicy, gitPolicy, makeWrap, readSandbox, SANDBOX_ENV, SANDBOX_RW_ENV, SHARED_DIR_ENV, sandboxNote } from "../pi/extensions/lib/sandbox.ts";
+import { bwrapArgs, derivePolicy, gitPolicy, hidePaths, makeWrap, readSandbox, SANDBOX_ENV, SANDBOX_HIDE_ENV, SANDBOX_RW_ENV, SHARED_DIR_ENV, sandboxNote } from "../pi/extensions/lib/sandbox.ts";
 import { FIXTURE_BASE, FIXTURE_SKIP } from "./fixture-base.ts";
 
 // Test trees live under /var/tmp (a scope root under /tmp is refused, tested below). Only the tests that build fixtures skip
@@ -49,6 +49,19 @@ function repoWithWorktree() {
 const cfgFor = (root: string, extra: { shared?: string; staticRw?: string[]; sock?: string; tmp?: string } = {}) => ({ kind: "bwrap" as const, root, shared: extra.shared, staticRw: extra.staticRw ?? [], sock: extra.sock, tmp: extra.tmp });
 
 describe("readSandbox", () => {
+  it("reads the files to hide, absolute paths only (ticket 365)", () => {
+    const root = realpathSync(mkdtempSync(join(FIXTURE_BASE, "hide-")));
+    const r = readSandbox({ [SANDBOX_ENV]: "bwrap", TORIEL_SCOPE_ROOT: root, [SANDBOX_HIDE_ENV]: ["/a/p.yaml", "relative", "/b/t"].join(delimiter) });
+    assert.equal(r.kind, "bwrap");
+    assert.deepEqual(r.kind === "bwrap" ? r.hide : undefined, ["/a/p.yaml", "/b/t"]);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("hidePaths reads the hide list wherever a policy needs it, absolute paths only", () => {
+    assert.deepEqual(hidePaths({ [SANDBOX_HIDE_ENV]: ["/a/p.yaml", "relative", "/b/t"].join(delimiter) }), ["/a/p.yaml", "/b/t"]);
+    assert.deepEqual(hidePaths({}), []);
+  });
+
   it("is off when TORIEL_SANDBOX is absent", () => {
     assert.deepEqual(readSandbox({}), { kind: "off" });
     assert.deepEqual(readSandbox({ TORIEL_SCOPE_ROOT: "/x" }), { kind: "off" });
@@ -165,6 +178,20 @@ describe("bwrapArgs and makeWrap", () => {
     assert.deepEqual(p.masked, ["/run/user", "/run/dbus"].filter((d) => existsSync(d)));
     assert.deepEqual(derivePolicy({ ...cfgFor(root), sock: join(sockDir, "missing.sock") }).hidden, [], "no socket, nothing to hide");
     assert.deepEqual(derivePolicy({ ...cfgFor(root), sock: "/run/user/1000/toriel.sock" }).hidden, [], "inside a masked directory it is gone already");
+  });
+
+  it("puts /dev/null over toriel's own files a command must not read: the ones that exist and are files, also inside a writable area (ticket 365)", FIXTURE, () => {
+    const root = mk();
+    const other = mk();
+    const presets = join(other, "permission-presets.yaml");
+    const grants = join(root, "permissions.json");
+    writeFileSync(presets, "r: []\n");
+    writeFileSync(grants, "{}");
+    const p = derivePolicy({ ...cfgFor(root), hide: [presets, grants, join(other, "missing.token"), other] });
+    assert.deepEqual(p.hidden, [presets, grants], "a missing file has nothing to stand in for, and a directory is not a file");
+    const args = bwrapArgs(p, root);
+    assert.ok(args.join(" ").includes(`--ro-bind /dev/null ${grants}`));
+    assert.ok(args.lastIndexOf(grants) > args.indexOf(root), "bound after the writable root it sits in, so it stays hidden");
   });
 
   it("is undefined when off, and refuses every command when invalid", () => {

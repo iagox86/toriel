@@ -49,18 +49,56 @@ const refArgument = (verb: string) => (cmd: Command) => {
 const permissionsSpec = (scope: "session" | "all") =>
   ({
     name: "permissions",
-    description: scope === "session" ? "list, add and revoke this session's permission grants, and save or load them as presets" : "list and revoke every session's permission grants, and list or delete presets",
-    help: `Permission grants let something run without a prompt: the toriel daemon keeps them (they survive /reload and daemon restarts) and pi-permission-system consults them before it asks. They belong to one session and optionally expire. Pick "allow for 1 hour" in a permission prompt to make one, or add one here.\n\nActions:\n  list                      show the grants (the default)\n  add <surface> <pattern>   grant something; surfaces: bash, mcp, tool, skill. The pattern is what pi's prompt offers, e.g. bash "git status"; a glob, so * widens it. MCP tools are named mcp__<server>__<tool> (github:* never matches)\n  revoke [id|pattern]       take a grant away; with no argument, pick from a list\n  restore                   turn on grants saved before the daemon restarted (they stay off until you do)\n  save [NAME] [--force]     keep this session's grants as a preset (no NAME: its current preset)\n  load [NAME] [--for 1h]    grant a preset to this session (no NAME: pick from a list; a new NAME starts a new preset)\n  presets                   list the presets\n  preset delete [NAME]      delete a preset\n\nPresets live in ~/.config/toriel/permission-presets.yaml (yours to edit; agents are always asked before writing it). The way to grow one: load it, let the agent work, approve what it asks for that the preset lacks, then a bare /permissions save adds those approvals. A session remembers the preset it last loaded or saved (the status line shows it), and a bare save writes to that one; after loading two different presets you have to name it.\n\nGrants cannot cover file-path requests (pi does not allow it) and are never made by an agent.\n\nExamples:\n  /permissions\n  /permissions add bash "git status" --for 1h\n  /permissions add mcp "mcp__github__*" --session\n  /permissions revoke 3\n  /permissions revoke --all\n  /permissions load github-review\n  /permissions save\n  /permissions save board-comment --force\n  /permissions preset delete old-review\n\nTo make agents' attempts to edit the grants file ask first, add a path rule for it (toriel's startup check prints the line).`,
+    description: scope === "session" ? "list, add and revoke this session's permission grants, and keep them in presets" : "list and revoke every session's permission grants, and list or delete presets",
+    help: `Permission grants let something run without a prompt: the toriel daemon keeps them (they survive /reload and daemon restarts) and pi-permission-system consults them before it asks. They belong to one session and optionally expire. Pick "allow for 1 hour" or "for this session" in a permission prompt to make one, or add one here.
+
+Actions:
+  list                       show the grants (the default)
+  add <surface> <pattern>    grant something; surfaces: bash, mcp, tool, skill. The pattern is what pi's prompt offers, e.g. bash "git status"; a glob, so * widens it. MCP tools are named mcp__<server>__<tool> (github:* never matches). --save also keeps it in the session's preset
+  revoke [id|pattern|glob]   take grants away: an id, an exact pattern, or a glob that takes every grant it covers (* is all of them); with no argument, pick from a list. --from-preset also takes them out of the session's preset
+  restore                    turn on what was saved before the daemon restarted, the session's own grants and its preset's (they stay off until you do), and list it
+  new NAME                   make a preset from this session's lasting grants (they move into it; timed and file-path grants stay the session's own) and work on it
+  load [NAME]                work on a preset: its grants apply to this session, live (no NAME: pick from a list)
+  unload                     stop working on the session's preset: its grants no longer apply, the session's own stay
+  presets [reload]           list the presets; reload reads the file again after you edited it by hand
+  preset delete [NAME]       delete a preset (sessions on it lose its grants)
+
+A session on a preset has the preset's grants as a baseline, live: what any session saves into the preset, every session on it has at once. On top of that a session has its own grants, from the "1 hour" and "this session" rows and add. A grant goes into a preset only when you say so: /permissions new, the "save it to preset NAME" row a permission prompt offers while the session works on a preset, or add --save. A preset grant cannot be revoked from one session alone: revoke --from-preset takes it out of the preset, unload drops the preset.
+
+Presets live in ~/.config/toriel/permission-presets.yaml (yours to edit; agents are always asked before reading or writing it). toriel reads it when the daemon starts and on /permissions presets reload, never behind your back, and will not write over an edit it has not read. After a daemon restart a session's preset grants stay off until /permissions restore, which lists them. The status line shows the session's preset.
+
+Grants cannot cover file-path requests (pi does not allow it) and are never made by an agent.
+
+Examples:
+  /permissions
+  /permissions add bash "git status" --for 1h
+  /permissions add mcp "mcp__github__*" --session
+  /permissions add mcp "mcp__github__add_issue_comment" --save
+  /permissions revoke 3
+  /permissions revoke "mcp__github__*"
+  /permissions revoke "git *" --from-preset
+  /permissions revoke --all
+  /permissions new github-review
+  /permissions load github-review
+  /permissions unload
+  /permissions presets reload
+  /permissions preset delete old-review
+
+To make agents' attempts to read or edit the grants and presets files ask first, add a path rule for them (toriel doctor --fix does).`,
     build: (cmd: Command) => {
-      cmd.argument("[action]", "list (default), add, revoke, restore, save, load, presets or preset").argument("[words...]", "for add: the surface and pattern; for revoke: an id (3 or #3) or exact pattern; for save and load: a preset name; for preset: delete and a name");
-      cmd.option("--force", "save: replace a preset that is not this session's current one");
+      cmd.argument("[action]", "list (default), add, revoke, restore, new, load, unload, presets or preset").argument("[words...]", "for add: the surface and pattern; for revoke: an id (3 or #3), an exact pattern or a glob; for new and load: a preset name; for presets: reload; for preset: delete and a name");
       cmd.option("-a, --all", scope === "session" ? "list every session's grants; with revoke, remove every grant in this session" : "revoke: remove every grant in every session");
       if (scope === "session") {
-        cmd.option("--for <time>", "add and load: how long the grants last, e.g. 30m, 1h, 8h (default: until revoked)").option("--session", "add: until revoked or the session is deleted (the default)").option("--note <text>", "add: a reminder of why");
+        cmd
+          .option("--for <time>", "add: how long the grant lasts, e.g. 30m, 1h, 8h (default: until revoked)")
+          .option("--session", "add: until revoked or the session is deleted (the default)")
+          .option("--note <text>", "add: a reminder of why")
+          .option("--save", "add: also keep the grant in the session's preset (until revoked)")
+          .option("--from-preset", "revoke: also take the grants out of the session's preset");
       }
     },
     // the preset list is fetched only after an action that takes a preset name (completion asks on every keystroke)
-    complete: async (typed, src) => permissionCompletions(typed, /^(load|save|preset)\s/i.test(typed.trimStart()) && src.presets ? await src.presets() : undefined),
+    complete: async (typed, src) => permissionCompletions(typed, /^(load|preset)\s/i.test(typed.trimStart()) && src.presets ? await src.presets() : undefined),
   }) satisfies CommandSpec;
 
 /** /goal is the same command in a session and in the switcher; only its scope differs (this session, or the highlighted one). */

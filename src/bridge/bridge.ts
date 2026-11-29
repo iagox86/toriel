@@ -1115,10 +1115,10 @@ export class Bridge {
    * does. The grants are stored first (a file-path grant is only made while the prompt is open), and pi is answered only when that
    * worked; a failure is said and leaves the prompt open to try again.
    */
-  private async answerWithGrant(d: OpenDialog, life: string, label: string): Promise<void> {
+  private async answerWithGrant(d: OpenDialog, life: string, label: string, preset?: string): Promise<void> {
     for (const g of d.request.toriel?.grants ?? []) {
       try {
-        await this.daemon.request({ type: "permission_add", session: d.session, surface: g.surface, pattern: g.pattern, for: life, source: "dialog", ...(isCappedSurface(g.surface) ? { dialog: d.request.id } : {}) });
+        await this.daemon.request({ type: "permission_add", session: d.session, surface: g.surface, pattern: g.pattern, for: life, source: "dialog", ...(isCappedSurface(g.surface) ? { dialog: d.request.id } : {}), ...(preset ? { preset } : {}) });
       } catch (err) {
         await this.problem("could not keep the permission grant (the prompt is still open)", err, { roomId: d.roomId, session: d.session });
         return;
@@ -1153,7 +1153,7 @@ export class Bridge {
       }
       const row = grantRowFor(d.request, option);
       if (row) {
-        await this.answerWithGrant(d, row.for, choice.emoji ?? String(n));
+        await this.answerWithGrant(d, row.for, choice.emoji ?? String(n), row.preset);
       } else {
         await this.answer(d, { value: answerValue(d.request, option) }, choice.emoji ?? String(n));
       }

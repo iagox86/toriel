@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { didYouMean, presetDiff, presetFromGrants, presetNameProblem, presetSummary, presetsFile, readPresets, writePresets } from "../src/permission-presets.ts";
+import { PresetBook, unsaveable, didYouMean, presetDiff, presetFromGrants, presetNameProblem, presetSummary, presetsFile, readPresets, writePresets } from "../src/permission-presets.ts";
 import { protectedPaths, touchesProtected } from "../src/daemon-permissions.ts";
 import { type Grant, GrantStore } from "../src/permissions.ts";
 
@@ -94,16 +94,28 @@ describe("the permission preset file (ticket 357)", () => {
   });
 });
 
-describe("what a save captures (ticket 357)", () => {
-  it("keeps surface, pattern and the user's own note; drops ids, times, expiry, session, file-path grants and the load note", () => {
-    const { keep, skipped } = presetFromGrants([
-      grant({ id: 1, expiresAt: 123, note: "post it" }),
-      grant({ id: 2, surface: "bash", pattern: "npm test", note: "preset github-review" }),
-      grant({ id: 3, surface: "path_write", pattern: "/etc/*" }),
-      grant({ id: 4, note: "again" }),
+describe("what a new preset captures (tickets 357, 364)", () => {
+  it("keeps surface, pattern and the user's own note; leaves out timed and file-path grants, with why, and drops ids, session and the load note", () => {
+    const { keep, skipped } = presetFromGrants(
+      [
+        grant({ id: 1, expiresAt: 1000 + 27 * 60_000, note: "post it" }),
+        grant({ id: 2, surface: "bash", pattern: "npm test", note: "preset github-review" }),
+        grant({ id: 3, surface: "path_write", pattern: "/etc/*" }),
+        grant({ id: 4, note: "again" }),
+      ],
+      1000,
+    );
+    assert.deepEqual(keep, [{ surface: "bash", pattern: "npm test" }, { surface: "mcp", pattern: "mcp__github__add_issue_comment", note: "again" }]);
+    assert.deepEqual(skipped.map((s) => [s.grant.id, s.reason]), [
+      [1, "timed grant, 27m left: a preset grants until revoked"],
+      [3, "a file-path grant comes only from answering a prompt"],
     ]);
-    assert.deepEqual(keep, [{ surface: "mcp", pattern: "mcp__github__add_issue_comment", note: "post it" }, { surface: "bash", pattern: "npm test" }]);
-    assert.deepEqual(skipped.map((g) => g.id), [3]);
+  });
+
+  it("says why a grant cannot be saved, and nothing for one that can", () => {
+    assert.equal(unsaveable(grant({}), 0), undefined);
+    assert.match(unsaveable(grant({ expiresAt: 3_600_000 }), 0) ?? "", /^timed grant, 1h left/);
+    assert.match(unsaveable(grant({ surface: "workflow", pattern: "x" }), 0) ?? "", /not saveable in a preset/);
   });
 
   it("skips a grant a preset file could not hold - unknown surface or a control character - and a read of the written file finds no problem", () => {
@@ -112,7 +124,7 @@ describe("what a save captures (ticket 357)", () => {
       grant({ id: 2, surface: "bash", pattern: "ma\tke" }),
       grant({ id: 3, surface: "bash", pattern: "make" }),
     ]);
-    assert.deepEqual(skipped.map((g) => g.id), [1, 2], "a save reports what it left out");
+    assert.deepEqual(skipped.map((s) => s.grant.id), [1, 2], "it reports what it left out");
     assert.deepEqual(keep, [{ surface: "bash", pattern: "make" }]);
     const file = path.join(tmp(), "p.yaml");
     writePresets(new Map([["r", keep]]), file);
@@ -143,62 +155,52 @@ describe("what a save captures (ticket 357)", () => {
   });
 });
 
-describe("a session's current preset (ticket 357)", () => {
+describe("a session's current preset (tickets 357, 367)", () => {
   const store = (file: string) => {
     const s = new GrantStore(file, () => 1000);
     s.load();
     return s;
   };
 
-  it("is set by load and by save, counts the presets loaded since the last save, and outlives a restart", () => {
+  it("is set by load or new, replaced by the next one, cleared by unload, and outlives a restart", () => {
     const file = path.join(tmp(), "permissions.json");
     const s = store(file);
     assert.equal(s.preset(A), undefined);
-    s.presetLoaded(A, "review");
-    s.presetLoaded(A, "review");
-    assert.deepEqual(s.preset(A), { name: "review", loaded: ["review"] });
-    s.presetLoaded(A, "board");
-    assert.deepEqual(s.preset(A), { name: "board", loaded: ["review", "board"] }, "two loads: a bare save must be refused");
-    s.presetSaved(A, "board");
-    assert.deepEqual(s.preset(A), { name: "board", loaded: ["board"] });
-    assert.deepEqual(store(file).preset(A), { name: "board", loaded: ["board"] }, "kept across a daemon restart");
+    s.presetSet(A, "review");
+    s.presetSet(A, "board");
+    assert.deepEqual(s.preset(A), { name: "board" });
+    assert.deepEqual(store(file).preset(A), { name: "board" }, "kept across a daemon restart");
+    assert.equal(s.presetCleared(A), "board");
+    assert.equal(s.preset(A), undefined);
+    assert.equal(s.presetCleared(A), undefined, "unloading twice says there was none");
+    assert.equal(store(file).preset(A), undefined, "the unload is kept too");
   });
 
   it("goes with a fork's or subagent's copy of the grants, and with the session", () => {
     const s = store(path.join(tmp(), "permissions.json"));
-    s.presetLoaded(A, "review");
+    s.presetSet(A, "review");
     s.copySession(A, B);
-    assert.deepEqual(s.preset(B), { name: "review", loaded: ["review"] }, "even with no grants to copy");
+    assert.deepEqual(s.preset(B), { name: "review" }, "even with no grants to copy");
     s.removeSession(A);
     assert.equal(s.preset(A), undefined);
     assert.equal(s.preset(B)?.name, "review");
   });
 
-  it("clears the current name of the sessions holding it, but keeps the record and its loaded names for the bare-save refusal", () => {
+  it("is gone from every session working on a preset that was deleted", () => {
     const s = store(path.join(tmp(), "permissions.json"));
-    s.presetLoaded(A, "review");
-    s.presetLoaded(B, "review");
-    s.presetLoaded(B, "board");
-    assert.deepEqual(s.presetGone("review").sort(), [A]);
-    assert.deepEqual(s.preset(A), { name: undefined, loaded: ["review"] }, "the session whose current it was has no named current, but the record and its loaded names stay");
-    assert.deepEqual(s.preset(B), { name: "board", loaded: ["review", "board"] }, "the deleted name is not taken out of loaded: the session still holds review's grants, so a bare save must stay refused");
+    s.presetSet(A, "review");
+    s.presetSet(B, "board");
+    assert.deepEqual(s.presetGone("review"), [A]);
+    assert.equal(s.preset(A), undefined);
+    assert.deepEqual(s.preset(B), { name: "board" });
   });
 
-  it("keeps the loaded list across a restart after its current preset was deleted", () => {
+  it("reads an older permissions.json: a record with a name keeps it, one whose preset was deleted (no name) is dropped", () => {
     const file = path.join(tmp(), "permissions.json");
+    fs.writeFileSync(file, JSON.stringify({ version: 1, nextId: 1, grants: [], presets: { [A]: { name: "review", loaded: ["review", "board"] }, [B]: { loaded: ["board"] } } }));
     const s = store(file);
-    s.presetLoaded(A, "review");
-    s.presetGone("review");
-    assert.deepEqual(store(file).preset(A), { name: undefined, loaded: ["review"] }, "the current-less record is still there after a daemon restart");
-  });
-
-  it("refuses a bare save's precondition through the kept loaded list after a delete", () => {
-    const s = store(path.join(tmp(), "permissions.json"));
-    s.presetLoaded(A, "review");
-    s.presetLoaded(A, "board");
-    s.presetGone("review");
-    // savePreset refuses a bare save when loaded holds more than one (daemon-permissions.ts); the store's part is keeping the list
-    assert.deepEqual(s.preset(A), { name: "board", loaded: ["review", "board"] });
+    assert.deepEqual(s.preset(A), { name: "review" });
+    assert.equal(s.preset(B), undefined);
   });
 });
 
@@ -206,5 +208,30 @@ describe("the preset file is protected (ticket 357)", () => {
   it("is among the files no grant, auto answer or allow row ever covers", () => {
     assert.ok(protectedPaths().includes(presetsFile()));
     assert.equal(touchesProtected(`echo 'x: []' >> ${presetsFile()}`), true);
+  });
+});
+
+describe("the daemon's preset book (by-reference presets)", () => {
+  it("writes what it is told, says what a reload changed, and refuses to write over an edit made outside toriel or a broken file", () => {
+    const file = path.join(tmp(), "presets.yaml");
+    const book = new PresetBook(file);
+    book.load();
+    book.put("work", [{ surface: "bash", pattern: "make" }]);
+    assert.deepEqual(book.get("work"), [{ surface: "bash", pattern: "make" }]);
+    assert.equal(book.changedOutside(), false, "its own write is not an outside edit");
+    fs.writeFileSync(file, "work:\n  - { surface: bash, pattern: make }\n  - { surface: bash, pattern: planted }\n");
+    assert.equal(book.changedOutside(), true);
+    assert.deepEqual(book.get("work")?.map((g) => g.pattern), ["make"], "an outside edit is not picked up by itself");
+    assert.throws(() => book.put("other", []), /changed outside toriel: \/permissions presets reload/);
+    const diff = book.load();
+    assert.deepEqual([...diff.added.entries()], [["work", [{ surface: "bash", pattern: "planted" }]]]);
+    assert.deepEqual(diff.removed.size, 0);
+    book.put("work", undefined);
+    assert.equal(book.get("work"), undefined);
+    fs.writeFileSync(file, "work: [\n");
+    book.load();
+    assert.match(book.problem ?? "", /not valid YAML/);
+    assert.throws(() => book.put("x", []), /not valid YAML.*fix the file, then \/permissions presets reload/);
+    assert.equal(fs.readFileSync(file, "utf8"), "work: [\n", "a broken file is never overwritten");
   });
 });

@@ -68,7 +68,7 @@ export const SHIPPED_TIPS: readonly string[] = [
   "/goal sets what a session is working towards; the switcher row shows it and the agent is reminded of it.",
   "/park files a session under Archive and stops it when idle; using it again brings it back.",
   "/fork --keep-permissions continues in a copy of the session that keeps its permission grants.",
-  "/permissions save keeps this session's grants as a named preset; /permissions load grants them in another session.",
+  "/permissions new NAME keeps this session's grants as a preset; /permissions load NAME grants them in another session.",
   "/watch <path> <prompt> sends the prompt whenever a file or directory changes.",
   "/every 30m <prompt> repeats a prompt; /schedules lists timed prompts and /cancel removes one.",
   "!command in a session runs a shell command there and hands the output to the agent.",

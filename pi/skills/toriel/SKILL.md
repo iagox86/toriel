@@ -15,7 +15,7 @@ Configuration and setup
 - `/model` and `/think` - pick the model or thinking level from a list, or name one.
 - `/reload` - restart pi on this session to pick up new extensions, skills, settings or MCP config. The conversation is kept.
 - `/doctor` - check toriel's setup and say how to fix each problem (`--fix` applies the safe ones). Suggest it when a toriel tool or feature seems missing.
-- `/permissions` - list, add and revoke this session's permission grants (what you may run without asking).
+- `/permissions` - list, add and revoke this session's permission grants (what you may run without asking), and presets: `new NAME`, `load NAME`, `unload`. Only the user keeps a grant in a preset (a prompt's "save it to preset" row, `add --save`); you cannot.
 - `/cd [dir]` - move the session to another directory (not while you are working).
 - `/mouse` - mouse handling on, off or toggle.
 

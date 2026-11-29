@@ -4,7 +4,7 @@ import { parseCommandLine } from "../src/cli.ts";
 import { SESSION_COMMANDS, SWITCHER_COMMANDS } from "../src/commands.ts";
 import type { Host } from "../src/host.ts";
 import { durationWords, grantChoice, grantLabel, grantListing } from "../src/permission-format.ts";
-import { loadedText, permissionCompletions, presetListing, runPermissions, savedText } from "../src/permission-commands.ts";
+import { loadedText, newText, permissionCompletions, presetListing, revokedText, runPermissions } from "../src/permission-commands.ts";
 import type { GrantView } from "../src/shared.ts";
 
 const NOW = new Date(2026, 10, 1, 12, 0, 0);
@@ -29,7 +29,7 @@ function fakeHost(grants: GrantView[] = []) {
         return { echo: `granted ${cmd.surface} "${cmd.pattern}"` };
       }
       if (cmd.type === "permission_restore") {
-        return { count: grants.length };
+        return { count: grants.length, grants };
       }
       return { grants: grants.filter((g) => String(g.id) === cmd.ref || cmd.all), count: grants.filter((g) => String(g.id) === cmd.ref || cmd.all).length };
     },
@@ -67,7 +67,7 @@ describe("/permissions parsing", () => {
 
 describe("/permissions completion", () => {
   it("completes the action, then the surface after add, then the lifetime after --for", () => {
-    assert.deepEqual(permissionCompletions("").map((c) => (typeof c === "string" ? c : c.value)), ["list", "add", "revoke", "restore", "save", "load", "presets", "preset"]);
+    assert.deepEqual(permissionCompletions("").map((c) => (typeof c === "string" ? c : c.value)), ["list", "add", "revoke", "restore", "new", "load", "unload", "presets", "preset"]);
     assert.deepEqual(permissionCompletions("re").map((c) => (typeof c === "string" ? c : c.value)), ["revoke", "restore"]);
     assert.deepEqual(permissionCompletions("add b").map((c) => (typeof c === "string" ? c : c.value)), ["add bash"]);
     assert.deepEqual(permissionCompletions("add bash git --for ").map((c) => (typeof c === "string" ? c : c.value)), ["add bash git --for 30m", "add bash git --for 1h", "add bash git --for 8h", "add bash git --for session"]);
@@ -141,11 +141,52 @@ describe("/permissions actions", () => {
     assert.deepEqual(f.requests.at(-1), { type: "permission_revoke", ref: "4", all: false, session: undefined });
   });
 
-  it("restores saved grants in the viewed session and says how many", async () => {
-    const f = fakeHost([grant({ dormant: true }), grant({ id: 4, dormant: true })]);
+  it("picks a preset grant as its exact pair, even with a wildcard pattern, and leaves preset grants out of the switcher's list", async () => {
+    const f = fakeHost([grant({ id: 0, pattern: "git *", preset: "build" })]);
+    await runPermissions(f.host, parse("/permissions revoke --from-preset"), 7);
+    assert.equal(f.panels.length, 1);
+    assert.match(f.panels[0]?.choices[0] ?? "", /^bash "git \*" \(preset build\)/);
+    f.panels[0]?.pick(f.panels[0].choices[0] as string);
+    await settle();
+    const r = f.requests.at(-1) as Record<string, unknown>;
+    assert.equal(r.ref, undefined, "a preset row names no id");
+    assert.deepEqual(r.pair, { surface: "bash", pattern: "git *" }, "the pair, not the pattern as a glob: the row is one grant, not everything the pattern covers");
+    assert.deepEqual([r.type, r.all, r.session, r.fromPreset], ["permission_revoke", false, 7, true]);
+
+    const s = fakeHost([grant({ id: 0, pattern: "make", preset: "build" })]);
+    await runPermissions(s.host, parse("/permissions revoke", "switcher"), undefined);
+    assert.match(s.notices[0] ?? "", /only preset grants/);
+  });
+
+  it("the revoke pick list shows own and preset rows in a session, and only own rows in the switcher", async () => {
+    const s = fakeHost([grant(), grant({ id: 0, pattern: "make", preset: "build" })]);
+    await runPermissions(s.host, parse("/permissions revoke"), undefined);
+    assert.equal(s.panels[0]?.choices.length, 1, "a preset grant cannot be revoked from the every-session scope; --from-preset needs a session");
+    assert.match(s.panels[0]?.choices[0] ?? "", /^#3 bash "git status"/);
+
+    const f = fakeHost([grant(), grant({ id: 0, pattern: "make", preset: "build" })]);
+    await runPermissions(f.host, parse("/permissions revoke"), 7);
+    assert.equal(f.panels[0]?.choices.length, 2);
+    assert.match(f.panels[0]?.choices[1] ?? "", /\(preset build\)/);
+  });
+
+  it("picking a preset row without --from-preset still names the exact pair, so the daemon's own grants of it go too and its hint can point at the flag", async () => {
+    const f = fakeHost([grant({ id: 0, pattern: "make", preset: "build" })]);
+    await runPermissions(f.host, parse("/permissions revoke"), 7);
+    f.panels[0]?.pick(f.panels[0].choices[0] as string);
+    await settle();
+    const r = f.requests.at(-1) as Record<string, unknown>;
+    assert.equal(r.ref, undefined);
+    assert.deepEqual(r.pair, { surface: "bash", pattern: "make" });
+    assert.deepEqual([r.type, r.all, r.session], ["permission_revoke", false, 7]);
+    assert.equal(r.fromPreset, undefined, "no --from-preset was given");
+  });
+
+  it("restores saved grants in the viewed session and lists every one it turned on, a preset's included", async () => {
+    const f = fakeHost([grant({ dormant: true }), grant({ id: 0, pattern: "make", dormant: true, preset: "build" })]);
     await runPermissions(f.host, parse("/permissions restore"), 7);
     assert.deepEqual(f.requests, [{ type: "permission_restore", session: 7 }]);
-    assert.match(f.notices[0] ?? "", /turned on 2 saved grants/);
+    assert.match(f.info[0] ?? "", /^Turned on 2 saved grants:\n\n {2}#3 bash "git status"\n {2}bash "make" \(preset build\)/);
   });
 
   it("reports the daemon's refusal as a notice instead of throwing", async () => {
@@ -205,12 +246,8 @@ describe("/permissions presets (ticket 357)", () => {
     assert.deepEqual(values(permissionCompletions("load ")), [], "no list fetched: nothing offered");
   });
 
-  it("says in the save dropdown what a save will do", () => {
-    const cs = permissionCompletions("save ", choices);
-    assert.deepEqual(values(cs), ["save review", "save board", "save release"]);
-    assert.equal(notes(cs)[0], "(current: adds this session's new grants)");
-    assert.match(notes(cs)[1] as string, /^\(exists: replaces it, needs --force\)/);
-    assert.deepEqual(values(permissionCompletions("save --force b", choices)), ["save --force board"]);
+  it("completes presets reload", () => {
+    assert.deepEqual(values(permissionCompletions("presets r", choices)), ["presets reload"]);
   });
 
   it("completes preset delete and its names", () => {
@@ -241,18 +278,18 @@ describe("/permissions presets (ticket 357)", () => {
   const list = { ...choices, file: "/home/u/.config/toriel/permission-presets.yaml" };
 
   it("a bare load opens a pick list of the presets, current first; picking one loads it", async () => {
-    const f = presetHost((cmd) => (cmd.action === "list" ? list : { name: cmd.name, created: false, added: ['bash "npm run *"'], skipped: [] }));
+    const f = presetHost((cmd) => (cmd.action === "list" ? list : { name: cmd.name, added: ['bash "npm run *"'], skipped: [] }));
     await runPermissions(f.host, parse("/permissions load"), 4);
     assert.equal(f.panels[0]?.title, "Load which permission preset?");
     assert.match(f.panels[0]?.choices[0] ?? "", /^review \(current\) {2}2 grants/);
     f.panels[0]?.pick(f.panels[0].choices[1] as string);
     await new Promise((r) => setImmediate(r));
-    assert.deepEqual(f.requests.at(-1), { type: "permission_preset", action: "load", session: 4, name: "board", for: undefined });
+    assert.deepEqual(f.requests.at(-1), { type: "permission_preset", action: "load", session: 4, name: "board" });
     assert.equal(f.changed.length, 1, "the load replies: the preset completion cache is dropped");
-    assert.equal(f.notices.at(-1), 'loaded board: granted bash "npm run *"');
+    assert.equal(f.notices.at(-1), 'this session works on preset board: it grants bash "npm run *"');
   });
 
-  it("drops the preset completion cache after a save or a delete replies, and not for a bare list or a refusal", async () => {
+  it("drops the preset completion cache after a new, an unload or a delete replies, and not for a bare list or a refusal", async () => {
     const f = presetHost((cmd) => {
       if (cmd.action === "list") {
         return list;
@@ -260,11 +297,11 @@ describe("/permissions presets (ticket 357)", () => {
       if (cmd.action === "delete" && cmd.name === "nope") {
         throw new Error('no preset "nope"');
       }
-      return { name: cmd.name, created: false, added: [], skipped: [] };
+      return { name: cmd.name, kept: [], skipped: [], added: [], grants: 0 };
     });
     await runPermissions(f.host, parse("/permissions presets"), 4);
     assert.equal(f.changed.length, 0, "a list is what feeds the cache");
-    await runPermissions(f.host, parse("/permissions save board --force"), 4);
+    await runPermissions(f.host, parse("/permissions new board"), 4);
     assert.equal(f.changed.length, 1);
     await runPermissions(f.host, parse("/permissions preset delete board"), 4);
     assert.equal(f.changed.length, 2);
@@ -272,27 +309,55 @@ describe("/permissions presets (ticket 357)", () => {
     assert.equal(f.changed.length, 2, "a refusal drops nothing");
     await runPermissions(f.host, parse("/permissions load board"), 4);
     assert.equal(f.changed.length, 3);
+    await runPermissions(f.host, parse("/permissions unload"), 4);
+    assert.equal(f.changed.length, 4);
   });
 
-  it("sends save with its name and --force, and needs a session for save and load", async () => {
-    const f = presetHost(() => ({ name: "board", created: false, count: 2, added: ['mcp "x"'], removed: [], skipped: [] }));
-    await runPermissions(f.host, parse("/permissions save board --force"), 4);
-    assert.deepEqual(f.requests[0], { type: "permission_preset", action: "save", session: 4, name: "board", force: true });
-    assert.equal(f.notices[0], 'board: +1 grant (mcp "x")');
-    await runPermissions(f.host, parse("/permissions save", "switcher"), undefined);
+  it("sends new with its name and unload bare, and needs a session and a name", async () => {
+    const f = presetHost((cmd) => (cmd.action === "unload" ? { name: "board", grants: 2, lost: 3 } : { name: "board", kept: ['mcp "x"'], skipped: [] }));
+    await runPermissions(f.host, parse("/permissions new board"), 4);
+    assert.deepEqual(f.requests[0], { type: "permission_preset", action: "new", session: 4, name: "board" });
+    assert.match(f.notices[0] ?? "", /^made preset board with 1 grant \(mcp "x"\), and this session works on it/);
+    await runPermissions(f.host, parse("/permissions new"), 4);
+    assert.match(f.notices.at(-1) ?? "", /name the preset/);
+    await runPermissions(f.host, parse("/permissions unload"), 4);
+    assert.deepEqual(f.requests.at(-1), { type: "permission_preset", action: "unload", session: 4 });
+    assert.match(f.notices.at(-1) ?? "", /no longer works on preset board: its 3 grants no longer apply here; the session's own 2 stay/);
+    await runPermissions(f.host, parse("/permissions new x", "switcher"), undefined);
     assert.match(f.notices.at(-1) ?? "", /open the session first/);
     await runPermissions(f.host, parse("/permissions preset remove x"), 4);
     assert.match(f.notices.at(-1) ?? "", /the action is delete/);
   });
 
-  it("words what a save and a load did", () => {
-    assert.equal(savedText({ name: "r", created: true, count: 3, added: [], removed: [], skipped: [] }), "saved preset r: 3 grants");
-    assert.equal(savedText({ name: "r", created: false, count: 3, added: [], removed: [], skipped: ["path_write"] }), "r: no change; 1 grant not saved (file-path and unknown-surface grants go only through a prompt or by hand; see the grant list)");
-    assert.equal(savedText({ name: "r", created: false, count: 1, added: ["a"], removed: ["b", "c"], skipped: [] }), "r: +1 grant (a), -2 grants (b, c)");
-    assert.equal(loadedText({ name: "github-reveiw", created: true, suggest: "github-review", added: [], skipped: [] }), "github-reveiw is a new preset: what you approve here goes into it on /permissions save (did you mean github-review?)");
-    assert.equal(loadedText({ name: "r", created: false, added: [], skipped: ['bash "ls" (already granted)'], denied: [] }), 'loaded r: nothing new; skipped bash "ls" (already granted)');
-    assert.match(loadedText({ name: "r", created: false, added: ['bash "git push"'], skipped: [], denied: ['bash "git push"'] }), /your pi permission rules deny bash "git push", so that grant can never take effect/);
-    assert.match(loadedText({ name: "r", created: false, added: ['bash "*"'], skipped: [], denied: [], wildcardWarning: 'bash "*"' }), /WARNING: the preset grants bash \"\*\", allowing everything on that surface: this grant came from the preset file, not a prompt answer/);
+  it("add --save sends the session's current preset, and refuses --for or a session without one", async () => {
+    let current: string | undefined = "review";
+    const f = presetHost((cmd) => (cmd.type === "permission_preset" ? { ...list, current } : { echo: "granted" }));
+    await runPermissions(f.host, parse('/permissions add bash "make" --save'), 4);
+    assert.equal(f.requests.at(-1)?.preset, "review");
+    await runPermissions(f.host, parse('/permissions add bash "make" --save --for 1h'), 4);
+    assert.match(f.notices.at(-1) ?? "", /takes no --for/);
+    current = undefined;
+    await runPermissions(f.host, parse('/permissions add bash "make" --save'), 4);
+    assert.match(f.notices.at(-1) ?? "", /works on no preset/);
+    assert.notEqual(f.requests.at(-1)?.type, "permission_add");
+  });
+
+  it("revoke --from-preset sends the flag and says what left the preset", async () => {
+    const f = presetHost(() => ({ grants: [grant()], count: 1, preset: "review", presetRemoved: ['bash "git status"'] }));
+    await runPermissions(f.host, parse('/permissions revoke "git *" --from-preset'), 4);
+    assert.deepEqual(f.requests[0], { type: "permission_revoke", ref: "git *", all: false, session: 4, fromPreset: true });
+    assert.equal(f.changed.length, 1);
+    assert.match(f.notices[0] ?? "", /^revoked #3 bash "git status"; removed from preset review: bash "git status"$/);
+  });
+
+  it("words what a new, a revoke and a load did", () => {
+    assert.match(newText({ name: "r", kept: [], skipped: ['bash "x" (timed grant, 5m left: a preset grants until revoked)'] }), /^made preset r with no grants yet.*; kept as this session's own: bash "x" \(timed grant/);
+    assert.match(revokedText({ grants: [grant(), grant({ id: 4, pattern: "git log" })], count: 2 }), /^revoked 2 grants \(/);
+    assert.match(revokedText({ grants: [grant()], count: 1, preset: "r", presetRemoved: [] }), /; preset r did not hold it$/);
+    assert.equal(loadedText({ name: "r", added: [], skipped: ['bash "/x" (a file-path grant comes only from answering a prompt)'], denied: [] }), 'this session works on preset r: it grants nothing yet; skipped bash "/x" (a file-path grant comes only from answering a prompt)');
+    assert.match(revokedText({ grants: [], count: 0, presetKept: ['mcp "x"'] }), /the preset's mcp "x" stays \(--from-preset takes it out of the preset/);
+    assert.match(loadedText({ name: "r", added: ['bash "git push"'], skipped: [], denied: ['bash "git push"'] }), /your pi permission rules deny bash "git push", so that grant can never take effect/);
+    assert.match(loadedText({ name: "r", added: ['bash "*"'], skipped: [], denied: [], wildcardWarning: 'bash "*"' }), /WARNING: the preset grants bash \"\*\", allowing everything on that surface: this grant came from the preset file, not a prompt answer/);
   });
 
   it("lists the presets with their grants and marks the current one", () => {
