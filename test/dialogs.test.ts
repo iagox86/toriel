@@ -212,6 +212,17 @@ describe("toriel's own layout on a permission prompt", () => {
     assert.deepEqual(d.extraRows?.map((r) => r.for), ["1h", "session"]);
   });
 
+  it("offers \"save it to preset P\" only when the daemon named the session's preset, as a lasting grant row that answers Yes", () => {
+    const d = withOwnLayout({ ...ask, toriel: { ...ask.toriel, preset: "review" } }, ["1h", "session"]);
+    assert.deepEqual(rows(d), ["Yes, this once", 'Yes, and allow "sudo -V" for 1 hour', 'Yes, and allow "sudo -V" for this session, kept across restarts', 'Yes, allow "sudo -V" and save it to preset review', "No", "No, with a reason"]);
+    assert.deepEqual(grantRowFor(d, rows(d)[3]), { label: 'Yes, allow "sudo -V" and save it to preset review', for: "session", preset: "review" });
+    assert.equal(answerValue(d, rows(d)[3]), "Yes");
+    assert.equal(grantRowFor(d, rows(d)[2])?.preset, undefined, "the session row never touches a preset");
+    const many = withOwnLayout({ ...ask, toriel: { ...ask.toriel, preset: "review" } }, ["1m", "5m", "10m", "1h", "8h", "session"]);
+    assert.ok(rows(many).length <= 9, "every row keeps a digit");
+    assert.equal(rows(many).filter((r) => r.includes("save it to preset")).length, 1);
+  });
+
   it("maps each row to what pi understands: once and the allow rows are Yes, the reason row is pi's own reason option", () => {
     const d = withOwnLayout(ask, ["1h", "session"]);
     assert.deepEqual(rows(d).map((o) => answerValue(d, o)), ["Yes", "Yes", "Yes", "No", "No, provide reason"]);

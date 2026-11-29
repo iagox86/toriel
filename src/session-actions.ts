@@ -465,7 +465,7 @@ export class SessionActions {
     }
     const row = grantRowFor(dialog, fields.value);
     if (row) {
-      this.answerWithGrant(meta.id, view, dialog, row.for);
+      this.answerWithGrant(meta.id, view, dialog, row.for, undefined, row.preset);
       return true;
     }
     this.answerDialog(meta.id, view, dialog, { ...fields, ...("value" in fields ? { value: answerValue(dialog, fields.value) } : {}) });
@@ -503,7 +503,7 @@ export class SessionActions {
    * when it was edited). A file-path grant is stored first, because the daemon makes it only while the prompt is still open, and pi is
    * answered only once that worked; the other kinds answer at once and store after.
    */
-  private answerWithGrant(session: number, view: SessionView, dialog: DialogRequest, life: string, pattern?: string): void {
+  private answerWithGrant(session: number, view: SessionView, dialog: DialogRequest, life: string, pattern?: string, preset?: string): void {
     if (this.storing.has(dialog)) {
       this.refused(dialog, "a grant store is already in flight", "still keeping the permission grant: one moment");
       return;
@@ -514,13 +514,15 @@ export class SessionActions {
       }
       this.answerDialog(session, view, dialog, { value: "Yes" });
     };
-    if (!(dialog.toriel?.grants ?? []).some((g) => isCappedSurface(g.surface))) {
+    // a save to a preset is stored before pi hears the answer, like a file-path grant: a refused save (the preset changed, the file is
+    // broken) must leave the prompt open rather than run the command on a promise that was not kept
+    if (preset === undefined && !(dialog.toriel?.grants ?? []).some((g) => isCappedSurface(g.surface))) {
       answer();
       this.rememberGrants(session, dialog, life, pattern);
       return;
     }
     this.storing.add(dialog);
-    void this.storeGrants(session, dialog, life, pattern)
+    void this.storeGrants(session, dialog, life, pattern, preset)
       .then((ok) => (ok ? answer() : undefined))
       .finally(() => this.storing.delete(dialog));
   }
@@ -531,11 +533,11 @@ export class SessionActions {
   }
 
   /** `rememberGrants`, saying whether every grant was kept. A file-path grant names the prompt it comes from. */
-  private async storeGrants(session: number, dialog: DialogRequest, life: string, pattern?: string): Promise<boolean> {
+  private async storeGrants(session: number, dialog: DialogRequest, life: string, pattern?: string, preset?: string): Promise<boolean> {
     let ok = true;
     for (const g of (dialog.toriel?.grants ?? []).map((x) => (pattern === undefined ? x : { ...x, pattern }))) {
       try {
-        const r = await this.h.request({ type: "permission_add", session, surface: g.surface, pattern: g.pattern, for: life, source: "dialog", ...(isCappedSurface(g.surface) ? { dialog: dialog.id } : {}) });
+        const r = await this.h.request({ type: "permission_add", session, surface: g.surface, pattern: g.pattern, for: life, source: "dialog", ...(isCappedSurface(g.surface) ? { dialog: dialog.id } : {}), ...(preset ? { preset } : {}) });
         this.h.notify((r as { echo: string }).echo);
       } catch (err) {
         ok = false;
@@ -588,7 +590,7 @@ export class SessionActions {
           return true;
         }
         panel.edit(null);
-        this.answerWithGrant(session, view, dialog, row.for, reason);
+        this.answerWithGrant(session, view, dialog, row.for, reason, row.preset);
         return true;
       }
       view.pendingReason = reason ? { text: reason, at: Date.now() } : undefined;

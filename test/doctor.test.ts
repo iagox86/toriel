@@ -822,7 +822,7 @@ describe("doctor report", () => {
     const text = renderDoctor(runDoctor(setup({ config: {} }).opts));
     assert.match(text, /^toriel doctor\n\nRequired \(toriel does not work without these\)\n {2}ok /);
     assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants are switched on[\s\S]*\[fixable: add "toriel-grants" to "authorizerChain"\]/);
-    assert.match(text, /Hardening[\s\S]*PROBLEM {2}an agent cannot edit the permission grants file[\s\S]*PROBLEM {2}an agent cannot edit the permission presets file/);
+    assert.match(text, /Hardening[\s\S]*PROBLEM {2}an agent cannot read or edit the permission grants file[\s\S]*PROBLEM {2}an agent cannot read or edit the permission presets file/);
     assert.match(text, /3 problems, 3 fixable automatically \(toriel doctor --fix, or \/doctor --fix\)\.$/);
   });
 

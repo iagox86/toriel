@@ -205,7 +205,7 @@ describe("permission grants audit", () => {
     const [f] = audit({ authorizerChain: ["toriel-grants"], permission: { "*": "allow" } });
     assert.equal(f?.id, "grants-path-rule");
     assert.equal(f?.level, "hardening");
-    assert.match(f?.message ?? "", /nothing stops an agent editing the permission grants file: add "~\/\.local\/share\/toriel\/permissions\.json": "ask"/);
+    assert.match(f?.message ?? "", /nothing stops an agent reading or editing the permission grants file: add "~\/\.local\/share\/toriel\/permissions\.json": "ask"/);
     assert.match(f?.message ?? "", /last matching rule wins: put it after any catch-all allow entry/);
   });
 
@@ -254,7 +254,7 @@ describe("permission grants audit", () => {
     const [f] = audit({ authorizerChain: ["toriel-grants"], permission: { path: { [grantsFile]: "ask" } } });
     assert.equal(f?.id, "presets-path-rule");
     assert.equal(f?.level, "hardening");
-    assert.match(f?.message ?? "", /nothing stops an agent editing the permission presets file: add "~\/\.config\/toriel\/permission-presets\.yaml": "ask"/);
+    assert.match(f?.message ?? "", /nothing stops an agent reading or editing the permission presets file: add "~\/\.config\/toriel\/permission-presets\.yaml": "ask"/);
   });
 
   it("stays quiet when a rule covers the presets file, whether it is there or not", () => {

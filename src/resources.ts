@@ -367,12 +367,12 @@ function pathRuleFinding(json: Record<string, unknown>, file: string, target: st
     return {
       id,
       level: "hardening",
-      message: `nothing stops an agent editing ${what}${pathOpen ? "" : " from a bash command"}: ${fixText} in ${file} (last matching rule wins: put it after any catch-all allow entry)`,
+      message: `nothing stops an agent ${pathOpen ? "reading or editing" : "editing"} ${what}${pathOpen ? "" : " from a bash command"}: ${fixText} in ${file} (last matching rule wins: put it after any catch-all allow entry)`,
       ...resolution(
         fixable
           ? {
               file,
-              summary: `make writes to ${shown} ask first${outside.length > 0 ? ", from commands too" : ""}`,
+              summary: `make ${pathOpen ? "reads and writes of" : "writes to"} ${shown} ask first${outside.length > 0 ? ", from commands too" : ""}`,
               edit: (c) => {
                 const perm = isObject(c.permission) ? c.permission : {};
                 const withRule = (name: string): Record<string, unknown> => {

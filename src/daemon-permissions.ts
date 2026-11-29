@@ -8,8 +8,8 @@ import { mcpYamlFile } from "./config-dir.ts";
 import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
 import { scopeOf } from "./daemon-schedule.ts";
 import { log } from "./log.ts";
-import { type Grant, type GrantStore, isCappedSurface, mcpPatternHint } from "./permissions.ts";
-import { didYouMean, loadNote, type PresetGrant, presetDiff, presetEntryProblem, presetFromGrants, presetNameProblem, presetsFile, readPresets, writePresets } from "./permission-presets.ts";
+import { coversPattern, type Grant, type GrantStore, isCappedSurface, mcpPatternHint } from "./permissions.ts";
+import { didYouMean, loadNote, type PresetGrant, presetFromGrants, presetNameProblem, presetsFile, readPresets, unsaveable, writePresets } from "./permission-presets.ts";
 import { piAgentDir } from "./pi-dir.ts";
 import { pathActionAny, permissionConfig } from "./resources.ts";
 import { loadSettings } from "./settings.ts";
@@ -91,6 +91,15 @@ export function chatTokenFile(): string | undefined {
  * ticket 246. Deliberately narrow: sessions.db, MEMORY.md, USER.md, the standing-instructions file,
  * pi's user `skills/`, `extensions/`, `bin/` and everything else under `~/.pi/agent` stay protected.
  */
+/**
+ * The files a sandboxed command sees as empty (ticket 365): the permission grants (every session's), the presets (stored yeses) and the
+ * chat token. A read rule makes file tools and plain bash reads ask, but a command can build a path the permission package never sees
+ * (a variable, a script); for a sandboxed session, these are simply not there to read.
+ */
+export function hiddenFromSandbox(): string[] {
+  return [PERMISSIONS_FILE, presetsFile(), chatTokenFile()].filter((p): p is string => p !== undefined);
+}
+
 export function exemptPaths(): string[] {
   const dir = piAgentDir();
   return [join(dir, "pi-hermes-memory", "skills"), join(dir, "projects-memory")];
@@ -203,16 +212,52 @@ export function handlePermissionAdd(ctx: DaemonContext, cmd: Cmd<"permission_add
   if (fromPrompt) {
     checkPromptFor(ctx, uuid, cmd);
   }
-  const g = ctx.grants.add({ session: uuid, surface: cmd.surface, pattern: cmd.pattern, expiresIn, source: fromPrompt ? "dialog" : cmd.source, note: cmd.note }, fromPrompt);
+  // "save it to preset P" (tickets 364-367): every check before anything is granted, so a refused save grants nothing either
+  const saveTo = cmd.preset !== undefined ? presetToSaveTo(ctx, uuid, cmd, expiresIn) : undefined;
+  const g = ctx.grants.add({ session: uuid, surface: cmd.surface, pattern: cmd.pattern, expiresIn, source: fromPrompt ? "dialog" : cmd.source, note: cmd.note ?? (saveTo ? loadNote(saveTo.name) : undefined) }, fromPrompt);
   const now = new Date();
   log(`permission grant #${g.id} (${g.source}) for session ${uuid}: ${g.surface} ${JSON.stringify(g.pattern)}${g.expiresAt === null ? "" : ` until ${fmtClock(g.expiresAt, now)}`}`);
+  let saved = "";
+  if (saveTo) {
+    const had = saveTo.grants.some((p) => p.surface === g.surface && p.pattern === g.pattern);
+    if (!had) {
+      saveTo.presets.set(saveTo.name, [...saveTo.grants, { surface: g.surface, pattern: g.pattern, ...(cmd.note ? { note: cmd.note } : {}) }]);
+      writePresets(saveTo.presets, saveTo.file);
+      log(`permission preset ${saveTo.name}: + ${specText(g)} (from session ${uuid})`);
+    }
+    saved = had ? `, already in preset ${saveTo.name}` : `, and saved to preset ${saveTo.name}`;
+  }
   ctx.hub.broadcastSessions();
   // a pattern pi suggested always fits; a typed one may be in a shape pi never asks with (ticket 356)
   const hint = g.source === "dialog" ? undefined : mcpPatternHint(g.surface, g.pattern);
-  // answering a prompt in a session that works on a preset: say how to keep the answer in it (a hint; saving stays the user's command)
-  const preset = g.source === "dialog" && !isCappedSurface(g.surface) ? ctx.grants.preset(uuid)?.name : undefined;
-  const nudge = preset ? ` - /permissions save adds it to ${preset}` : "";
-  res(true, undefined, { grant: viewOfGrant(ctx, g), echo: `granted ${g.surface} ${JSON.stringify(g.pattern)} ${g.expiresAt === null ? "until revoked" : `until ${fmtClock(g.expiresAt, now)}`}${nudge}${hint ? `; note: ${hint}` : ""}` });
+  res(true, undefined, { grant: viewOfGrant(ctx, g), echo: `granted ${g.surface} ${JSON.stringify(g.pattern)} ${g.expiresAt === null ? "until revoked" : `until ${fmtClock(g.expiresAt, now)}`}${saved}${hint ? `; note: ${hint}` : ""}` });
+}
+
+/**
+ * The preset a grant is also saved to, read and checked (tickets 364-367): it must be the session's current preset (a prompt shown
+ * before a load or an unload names a preset the session no longer works on), the grant must be one a preset can hold (no file-path
+ * grant, no expiry), and the file must parse (a broken one is never overwritten).
+ */
+function presetToSaveTo(ctx: DaemonContext, uuid: string, cmd: Cmd<"permission_add">, expiresIn: number | null): { name: string; presets: Map<string, PresetGrant[]>; grants: PresetGrant[]; file: string } {
+  const name = cmd.preset?.trim() ?? "";
+  const current = ctx.grants.preset(uuid)?.name;
+  if (name !== current) {
+    throw new Error(current ? `this session works on preset ${current} now, not ${name}: nothing was granted` : `this session works on no preset now (it was ${name}): nothing was granted; /permissions load ${name} first`);
+  }
+  const why = unsaveable({ surface: cmd.surface, pattern: cmd.pattern, note: cmd.note, expiresAt: expiresIn === null ? null : Date.now() + expiresIn }, Date.now());
+  if (why) {
+    throw new Error(`cannot save to preset ${name}: ${why}`);
+  }
+  const file = presetsFile();
+  const { presets, problem } = readPresets(file);
+  if (problem) {
+    throw new Error(`${problem} - fix the file first; nothing was granted`);
+  }
+  const grants = presets.get(name);
+  if (!grants) {
+    throw new Error(`preset ${name} is not in ${file} any more (deleted, or renamed by hand): nothing was granted; /permissions new ${name} makes it again`);
+  }
+  return { name, presets, grants, file };
 }
 
 /** The grants `ref` names within `scope`; throws on no match or an ambiguous pattern. */
@@ -226,12 +271,22 @@ function pickGrants(ctx: DaemonContext, scope: string | undefined, ref: string):
     }
     return [hit];
   }
-  const named = inScope.filter((g) => g.pattern === ref.trim());
+  const typed = ref.trim();
+  // a typed glob matches in reverse (ticket 366): every grant whose pattern it covers, in the same dialect grants use; revoke only removes
+  // power, so a wide glob cannot widen anything. `*` alone is every grant in scope, like --all
+  if (/[*?]/.test(typed)) {
+    const covered = inScope.filter((g) => coversPattern(typed, g.pattern));
+    if (covered.length === 0) {
+      throw new Error(`no permission grant matches "${typed}"${scope ? " in this session" : ""} (/permissions lists them)`);
+    }
+    return covered;
+  }
+  const named = inScope.filter((g) => g.pattern === typed);
   if (named.length === 0) {
-    throw new Error(`no permission grant for "${ref.trim()}"${scope ? " in this session" : ""} (/permissions lists them)`);
+    throw new Error(`no permission grant for "${typed}"${scope ? " in this session" : ""} (/permissions lists them)`);
   }
   if (named.length > 1) {
-    throw new Error(`${named.length} grants match "${ref.trim()}" (ids ${named.map((g) => `#${g.id}`).join(", ")}) - use the id`);
+    throw new Error(`${named.length} grants match "${typed}" (ids ${named.map((g) => `#${g.id}`).join(", ")}) - use the id, or a wildcard or --all to take them all`);
   }
   return named;
 }
@@ -246,13 +301,42 @@ export function handlePermissionRevoke(ctx: DaemonContext, cmd: Cmd<"permission_
   } else {
     throw new Error(`revoke which grant? Give an id or pattern (/permissions lists them)${scope ? ", or --all" : ""}`);
   }
+  // --from-preset (tickets 364-367): the revoked grants also leave the session's current preset; checked first, so a refusal revokes nothing
+  const fromPreset = cmd.fromPreset ? presetToShrink(ctx, scope) : undefined;
   const views = targets.map((g) => viewOfGrant(ctx, g));
   for (const g of targets) {
     ctx.grants.revoke(g.id);
   }
   log(`permission revoke: ${targets.map((g) => `#${g.id}`).join(", ") || "(none)"}`);
+  let presetRemoved: string[] | undefined;
+  if (fromPreset) {
+    const gone = (p: PresetGrant) => targets.some((g) => g.surface === p.surface && g.pattern === p.pattern);
+    presetRemoved = fromPreset.grants.filter(gone).map(specText);
+    if (presetRemoved.length > 0) {
+      fromPreset.presets.set(fromPreset.name, fromPreset.grants.filter((p) => !gone(p)));
+      writePresets(fromPreset.presets, fromPreset.file);
+      log(`permission preset ${fromPreset.name}: - ${presetRemoved.join(", ")}`);
+    }
+  }
   ctx.hub.broadcastSessions();
-  res(true, undefined, { grants: views, count: targets.length });
+  res(true, undefined, { grants: views, count: targets.length, ...(fromPreset ? { preset: fromPreset.name, presetRemoved } : {}) });
+}
+
+/** The preset `revoke --from-preset` takes grants out of: the session's current one, from a file that parses. */
+function presetToShrink(ctx: DaemonContext, scope: string | undefined): { name: string; presets: Map<string, PresetGrant[]>; grants: PresetGrant[]; file: string } {
+  if (!scope) {
+    throw new Error("--from-preset works in a session (its current preset): open one first");
+  }
+  const name = ctx.grants.preset(scope)?.name;
+  if (!name) {
+    throw new Error("this session works on no preset, so --from-preset has nothing to take the grants out of: nothing was revoked");
+  }
+  const file = presetsFile();
+  const { presets, problem } = readPresets(file);
+  if (problem) {
+    throw new Error(`${problem} - fix the file first; nothing was revoked`);
+  }
+  return { name, presets, grants: presets.get(name) ?? [], file };
 }
 
 export function handlePermissionRestore(ctx: DaemonContext, cmd: Cmd<"permission_restore">, res: Responder): void {
@@ -316,8 +400,9 @@ function deniedByPolicy(config: unknown, g: PresetGrant): boolean {
 }
 
 /**
- * Permission presets (ticket 357): list, save, load and delete. All of it is a user action (the server lets only a controller send
- * this), so an agent that got something approved once cannot make it permanent.
+ * Permission presets (tickets 357, 364-367): list, new, load, unload and delete. All of it is a user action (the server lets only a
+ * controller send this), so an agent that got something approved once cannot make it permanent. Grants reach a preset only when the
+ * user says so: /permissions new, a prompt's "save it to preset" row, /permissions add --save.
  */
 export function handlePermissionPreset(ctx: DaemonContext, cmd: Cmd<"permission_preset">, res: Responder): void {
   const file = presetsFile();
@@ -358,8 +443,17 @@ export function handlePermissionPreset(ctx: DaemonContext, cmd: Cmd<"permission_
   if (!uuid) {
     throw new Error(`${cmd.action} needs a session: open one first`);
   }
-  if (cmd.action === "save") {
-    savePreset(ctx, cmd, res, uuid, presets, file);
+  if (cmd.action === "unload") {
+    const typed = cmd.name?.trim() || undefined;
+    if (typed !== undefined && typed !== current?.name) {
+      throw new Error(current ? `this session works on preset ${current.name}, not ${typed}` : "this session works on no preset");
+    }
+    const had = ctx.grants.presetCleared(uuid);
+    if (had) {
+      log(`permission preset ${had} unloaded from session ${uuid}`);
+    }
+    ctx.hub.broadcastSessions();
+    res(true, undefined, { name: had, grants: ctx.grants.active(uuid).length });
     return;
   }
   const name = cmd.name?.trim() ?? "";
@@ -367,14 +461,14 @@ export function handlePermissionPreset(ctx: DaemonContext, cmd: Cmd<"permission_
   if (bad) {
     throw new Error(bad);
   }
+  if (cmd.action === "new") {
+    newPreset(ctx, res, uuid, name, presets, file);
+    return;
+  }
   const grants = presets.get(name);
   if (!grants) {
-    // generated on first use: nothing is written until the first save, so a mistyped name leaves nothing behind
-    ctx.grants.presetLoaded(uuid, name);
-    log(`permission preset ${name} started (new) in session ${uuid}`);
-    ctx.hub.broadcastSessions();
-    res(true, undefined, { name, created: true, suggest: didYouMean(name, presets.keys()), added: [], skipped: [] });
-    return;
+    const suggest = didYouMean(name, presets.keys());
+    throw new Error(`no preset ${name}${suggest ? ` (did you mean ${suggest}?)` : ""}: /permissions new ${name} makes one from this session's grants`);
   }
   const lifetime = lifetimeOf(cmd.for);
   const config = permissionConfig(piAgentDir());
@@ -406,47 +500,26 @@ export function handlePermissionPreset(ctx: DaemonContext, cmd: Cmd<"permission_
       skipped.push(`${specText(g)} (${err instanceof Error ? err.message : String(err)})`);
     }
   }
-  ctx.grants.presetLoaded(uuid, name);
+  ctx.grants.presetSet(uuid, name);
   log(`permission preset ${name} loaded in session ${uuid}: ${added.length} added, ${skipped.length} skipped`);
   ctx.hub.broadcastSessions();
-  res(true, undefined, { name, created: false, added, skipped, denied, ...(wildcards.length > 0 ? { wildcardWarning: wildcards.join(", ") } : {}) });
+  res(true, undefined, { name, added, skipped, denied, ...(wildcards.length > 0 ? { wildcardWarning: wildcards.join(", ") } : {}) });
 }
 
-function savePreset(ctx: DaemonContext, cmd: Cmd<"permission_preset">, res: Responder, uuid: string, presets: Map<string, PresetGrant[]>, file: string): void {
-  const current = ctx.grants.preset(uuid);
-  const typed = cmd.name?.trim() || undefined;
-  const existing = () => ([...presets.keys()].length > 0 ? ` (presets: ${[...presets.keys()].join(", ")})` : "");
-  if (!typed && !current) {
-    throw new Error(`name it: /permissions save NAME${existing()}`);
-  }
-  if (!typed && current && current.loaded.length > 1) {
-    throw new Error(`this session loaded ${current.loaded.join(" and ")} since its last save, so a bare save could merge one into the other: name it, /permissions save NAME`);
-  }
-  const name = typed ?? current?.name;
-  if (name === undefined) {
-    // the session's current preset was deleted and it holds no named current any more: a bare save has nowhere to go
-    throw new Error(`this session's current preset was deleted, so a bare save has nowhere to go: name it, /permissions save NAME${existing()}`);
-  }
-  const bad = presetNameProblem(name);
-  if (bad) {
-    throw new Error(bad);
-  }
-  const before = presets.get(name);
-  // the session's own preset is updated freely; replacing another one is deliberate
-  if (before && name !== current?.name && cmd.force !== true) {
-    throw new Error(`preset ${name} exists: /permissions save ${name} --force replaces it with this session's grants`);
+/**
+ * /permissions new NAME (tickets 364-367): a preset made from the session's lasting grants (timed and file-path grants stay out, each
+ * said with why), which the session then works on. An existing name is refused: a preset changes only by what you save into it.
+ */
+function newPreset(ctx: DaemonContext, res: Responder, uuid: string, name: string, presets: Map<string, PresetGrant[]>, file: string): void {
+  if (presets.has(name)) {
+    throw new Error(`preset ${name} exists: /permissions load ${name} works on it, or /permissions preset delete ${name} first`);
   }
   const { keep, skipped } = presetFromGrants(ctx.grants.active(uuid));
-  // what a save leaves out, with the reason, in the same shape the load's skip list uses
-  const skippedText = skipped.map((g) => `${specText(g)} (${isCappedSurface(g.surface) ? "a file-path grant comes only from answering a prompt" : `not saveable in a preset: ${presetEntryProblem({ surface: g.surface, pattern: g.pattern, note: g.note })}`})`);
-  if (keep.length === 0) {
-    throw new Error(`this session has no grants to save${skipped.length > 0 ? ` (${skippedText.join(", ")})` : ""}${before ? `; /permissions preset delete ${name} removes the preset` : ""}`);
-  }
-  const { added, removed } = presetDiff(before ?? [], keep);
   presets.set(name, keep);
   writePresets(presets, file);
-  ctx.grants.presetSaved(uuid, name);
-  log(`permission preset ${name} saved from session ${uuid}: ${keep.length} grant(s), +${added.length} -${removed.length}`);
+  ctx.grants.presetSet(uuid, name);
+  log(`permission preset ${name} made from session ${uuid}: ${keep.length} grant(s), ${skipped.length} left out`);
   ctx.hub.broadcastSessions();
-  res(true, undefined, { name, created: before === undefined, count: keep.length, added: added.map(specText), removed: removed.map(specText), skipped: skippedText });
+  res(true, undefined, { name, kept: keep.map(specText), skipped: skipped.map((s) => `${specText(s.grant)} (${s.reason})`) });
 }
+

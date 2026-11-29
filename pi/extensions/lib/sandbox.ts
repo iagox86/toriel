@@ -20,10 +20,12 @@ export const SHARED_DIR_ENV = "TORIEL_SHARED_DIR";
 export const SANDBOX_TMP_ENV = "TORIEL_SANDBOX_TMP";
 /** Extra always-writable roots (caches), joined with the path delimiter; the daemon fills it from the toriel settings. */
 export const SANDBOX_RW_ENV = "TORIEL_SANDBOX_RW";
+/** Files a sandboxed command must not read at all (ticket 365): toriel's permission grants and presets, the chat token. Path-delimited. */
+export const SANDBOX_HIDE_ENV = "TORIEL_SANDBOX_HIDE";
 
 export type SandboxConfig =
   | { kind: "off" }
-  | { kind: "bwrap"; root: string; shared?: string; staticRw: string[]; sock?: string; tmp?: string }
+  | { kind: "bwrap"; root: string; shared?: string; staticRw: string[]; sock?: string; tmp?: string; hide?: string[] }
   | { kind: "invalid"; why: string };
 
 type FsApi = {
@@ -66,6 +68,7 @@ export function readSandbox(env: Record<string, string | undefined>, fsApi: Pick
   const rw = env[SANDBOX_RW_ENV];
   const sock = env.TORIEL_SOCK;
   const tmp = env[SANDBOX_TMP_ENV];
+  const hide = env[SANDBOX_HIDE_ENV];
   return {
     kind: "bwrap",
     root: scope.root,
@@ -73,6 +76,7 @@ export function readSandbox(env: Record<string, string | undefined>, fsApi: Pick
     staticRw: rw ? rw.split(path.delimiter).filter((p) => path.isAbsolute(p)) : [],
     sock: sock !== undefined && path.isAbsolute(sock) ? sock : undefined,
     tmp: tmp !== undefined && path.isAbsolute(tmp) ? tmp : undefined,
+    ...(hide ? { hide: hide.split(path.delimiter).filter((p) => path.isAbsolute(p)) } : {}),
   };
 }
 
@@ -84,7 +88,7 @@ export interface SandboxPolicy {
   readOnly: string[];
   /** Directories replaced by an empty tmpfs: the places live unix sockets sit (see `MASKED_DIRS`). */
   masked: string[];
-  /** Socket files replaced by /dev/null, so connecting fails (the daemon's own socket, wherever it is). */
+  /** Files replaced by /dev/null: the daemon's own socket (connecting fails), and toriel's grants, presets and chat token (reading gives nothing; ticket 365). */
   hidden: string[];
   /** The directory bound over /tmp so scratch files persist; absent (or missing on disk) = an empty tmpfs per command. */
   tmp?: string;
@@ -208,6 +212,17 @@ export function derivePolicy(cfg: Extract<SandboxConfig, { kind: "bwrap" }>, ext
   const masked = MASKED_DIRS.filter((d) => isDir(fsApi, d));
   // the daemon's own socket, wherever it is; a socket inside a masked directory is already gone
   const hidden = cfg.sock !== undefined && fsApi.existsSync(cfg.sock) && !masked.some((d) => cfg.sock === d || cfg.sock?.startsWith(`${d}/`)) ? [cfg.sock] : [];
+  // toriel's own files a command must not read (ticket 365): /dev/null can only stand in for a file that exists (a bind needs its target),
+  // and one inside a writable area is bound after it, so it stays hidden there too
+  for (const p of cfg.hide ?? []) {
+    try {
+      if (!fsApi.statSync(p).isDirectory() && !masked.some((d) => p.startsWith(`${d}/`))) {
+        hidden.push(p);
+      }
+    } catch {
+      // not there: nothing to hide
+    }
+  }
   const tmp = cfg.tmp !== undefined ? realOrUndefined(fsApi, cfg.tmp) : undefined;
   // a writable root that is /tmp, lies under it, or contains it (such as /) is bound after the sandbox's own /tmp and would layer the REAL one back over it, sockets and all (board 190)
   const realTmp = realOrUndefined(fsApi, "/tmp");

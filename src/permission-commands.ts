@@ -1,5 +1,5 @@
 // The controller side of /permissions (docs/permissions.md): list, add, revoke and restore the
-// permission grants the daemon keeps, and save or load them as presets (ticket 357). The daemon
+// permission grants the daemon keeps, and the presets (tickets 357, 364-367): new, load, unload, list, delete. The daemon
 // does the work and owns the grants and the preset file; these functions turn a parsed command
 // into a request and its answer into a notice or panel. Shared by the session and switcher command tables.
 import type { Choice, Invocation, PresetChoices } from "./cli.ts";
@@ -15,8 +15,9 @@ const ACTIONS = [
   { value: "add", description: "allow something without asking: add <surface> <pattern> [--for 1h]" },
   { value: "revoke", description: "take a grant away (no argument: pick from a list)" },
   { value: "restore", description: "turn on the grants saved before the daemon restarted" },
-  { value: "save", description: "keep this session's grants as a preset: save [NAME] (no NAME: the current preset)" },
-  { value: "load", description: "grant a preset to this session: load [NAME] (no NAME: pick from a list)" },
+  { value: "new", description: "make a preset from this session's lasting grants, and work on it: new NAME" },
+  { value: "load", description: "grant a preset to this session and work on it: load [NAME] (no NAME: pick from a list)" },
+  { value: "unload", description: "stop working on the session's preset (its grants stay)" },
   { value: "presets", description: "list the permission presets" },
   { value: "preset", description: "preset delete NAME: delete a preset" },
 ];
@@ -30,7 +31,7 @@ const SURFACE_DESCRIPTIONS: Record<string, string> = {
 const SURFACES = GRANT_SURFACES.map((value) => ({ value, description: SURFACE_DESCRIPTIONS[value] }));
 const LIFETIMES = ["30m", "1h", "8h", "session"];
 
-const USAGE = "/permissions [list | add <surface> <pattern> [--for 1h] | revoke [id|pattern] | restore | save [NAME] [--force] | load [NAME] [--for 1h] | presets | preset delete NAME]";
+const USAGE = "/permissions [list | add <surface> <pattern> [--for 1h | --save] | revoke [id|pattern|glob] [--from-preset] | restore | new NAME | load [NAME] [--for 1h] | unload | presets | preset delete NAME]";
 
 /** The presets, the session's current one first. */
 function ordered(choices: PresetChoices): PresetView[] {
@@ -38,7 +39,7 @@ function ordered(choices: PresetChoices): PresetView[] {
 }
 
 /**
- * Tab completion: the action word, then the surface after `add`, a preset name after `load`, `save` and `preset delete`, and a
+ * Tab completion: the action word, then the surface after `add`, a preset name after `load` and `preset delete`, and a
  * `--for` lifetime. The value replaces the whole line after the command. `presets` is the preset list, fetched only for the
  * actions that take a name.
  */
@@ -62,11 +63,6 @@ export function permissionCompletions(typed: string, presets?: PresetChoices): C
   if (words.length === 2 && action === "load") {
     return named("load ", (p) => `${p.name === presets?.current ? "(current) " : ""}${presetSummary(p.grants)}`);
   }
-  if (action === "save" && (words.length === 2 || (words.length === 3 && words[1] === "--force"))) {
-    // the dropdown itself says what a save will do
-    const lead = words.length === 3 ? "save --force " : "save ";
-    return named(lead, (p) => (p.name === presets?.current ? "(current: adds this session's new grants)" : `(exists: replaces it, needs --force) ${presetSummary(p.grants, 40)}`));
-  }
   if (action === "preset") {
     if (words.length === 2) {
       return "delete".startsWith(prefix) ? [{ value: "preset delete ", description: "delete a preset" }] : [];
@@ -87,13 +83,15 @@ export async function runPermissions(h: Host, call: Invocation, session: number 
   } else if (action === "add") {
     await addGrant(h, call, rest, session);
   } else if (action === "revoke" || action === "remove") {
-    await revokeGrant(h, rest.join(" "), call.opts.all === true, session);
+    await revokeGrant(h, rest.join(" "), call.opts.all === true, session, call.opts.fromPreset === true);
   } else if (action === "restore") {
     await restoreGrants(h, session);
-  } else if (action === "save") {
-    await savePreset(h, rest[0], call.opts.force === true, session);
+  } else if (action === "new") {
+    await newPreset(h, rest[0], session);
   } else if (action === "load") {
     await loadPreset(h, rest[0], call.opts.for as string | undefined, session);
+  } else if (action === "unload") {
+    await unloadPreset(h, rest[0], session);
   } else if (action === "presets") {
     await showPresets(h, session);
   } else if (action === "preset") {
@@ -137,29 +135,58 @@ async function addGrant(h: Host, call: Invocation, rest: string[], session: numb
     h.notify("/permissions add: use --for <time> or --session, not both");
     return;
   }
+  const save = call.opts.save === true;
+  if (save && forText !== undefined) {
+    h.notify("/permissions add: --save keeps the grant in the preset until revoked, so it takes no --for");
+    return;
+  }
   try {
-    const r = (await h.request({ type: "permission_add", session, surface, pattern, for: call.opts.session === true ? "session" : forText, note: call.opts.note as string | undefined, source: "command" })) as { echo: string };
+    // --save: the session's current preset, which the daemon checks is still current (the status line shows it)
+    const preset = save ? await currentPreset(h, session) : undefined;
+    if (save && preset === undefined) {
+      h.notify("/permissions add --save: this session works on no preset - /permissions new NAME or /permissions load NAME first");
+      return;
+    }
+    const r = (await h.request({ type: "permission_add", session, surface, pattern, for: call.opts.session === true ? "session" : forText, note: call.opts.note as string | undefined, source: "command", ...(preset ? { preset } : {}) })) as { echo: string };
     h.notify(r.echo);
   } catch (err) {
     h.notify(`/permissions add: ${errText(err)}`);
   }
 }
 
-async function revokeGrant(h: Host, ref: string, all: boolean, session: number | undefined): Promise<void> {
+/** The session's current preset, if any (the daemon's preset list says it). */
+async function currentPreset(h: Host, session: number): Promise<string | undefined> {
+  return (await listPresets(h, session)).current;
+}
+
+/** The notice after a revoke: what fell, and what left the preset with --from-preset. */
+export function revokedText(r: { grants: GrantView[]; count: number; preset?: string; presetRemoved?: string[] }): string {
+  const what = r.count === 0 ? "no grants to revoke" : r.count === 1 ? `revoked ${grantLabel(r.grants[0] as GrantView)}` : `revoked ${r.count} grants (${r.grants.map((g) => grantLabel(g)).join(", ")})`;
+  if (r.preset === undefined) {
+    return what;
+  }
+  const removed = r.presetRemoved ?? [];
+  return `${what}; ${removed.length === 0 ? `preset ${r.preset} did not hold ${r.count === 1 ? "it" : "them"}` : `removed from preset ${r.preset}: ${removed.join(", ")}`}`;
+}
+
+async function revokeGrant(h: Host, ref: string, all: boolean, session: number | undefined, fromPreset = false): Promise<void> {
   if (!ref && !all) {
-    await pickGrant(h, session);
+    await pickGrant(h, session, fromPreset);
     return;
   }
   try {
-    const r = (await h.request({ type: "permission_revoke", ref: ref || undefined, all, session })) as { grants: GrantView[]; count: number };
-    h.notify(r.count === 0 ? "no grants to revoke" : r.count === 1 ? `revoked ${grantLabel(r.grants[0] as GrantView)}` : `revoked ${r.count} grants`);
+    const r = (await h.request({ type: "permission_revoke", ref: ref || undefined, all, session, ...(fromPreset ? { fromPreset } : {}) })) as Parameters<typeof revokedText>[0];
+    if (fromPreset) {
+      h.presetsChanged();
+    }
+    h.notify(revokedText(r));
   } catch (err) {
     h.notify(`/permissions revoke: ${errText(err)}`);
   }
 }
 
 /** With no grant named: a dropdown of the grants in scope; picking one revokes it. */
-async function pickGrant(h: Host, session: number | undefined): Promise<void> {
+async function pickGrant(h: Host, session: number | undefined, fromPreset = false): Promise<void> {
   try {
     const r = (await h.request({ type: "permission_list", session })) as { grants: GrantView[] };
     if (r.grants.length === 0) {
@@ -171,7 +198,7 @@ async function pickGrant(h: Host, session: number | undefined): Promise<void> {
     h.choicePanel.open("Revoke which permission grant?", [...byLabel.keys()], undefined, (choice) => {
       const id = byLabel.get(choice);
       if (id !== undefined) {
-        void revokeGrant(h, String(id), false, session);
+        void revokeGrant(h, String(id), false, session, fromPreset);
       }
     });
     h.tui.requestRender();
@@ -211,7 +238,7 @@ export function presetListing(r: PresetList): string {
     lines.push(`problem: ${r.problem}`, "");
   }
   if (r.presets.length === 0) {
-    lines.push("No presets yet. /permissions load NAME starts one in a session; approve what the agent asks for, then /permissions save.");
+    lines.push("No presets yet. In a session, /permissions new NAME makes one from its lasting grants; then a prompt's \"save it to preset\" row adds to it.");
   }
   for (const p of r.presets) {
     lines.push(`${p.name}${p.name === r.current ? " (current)" : ""}`);
@@ -234,41 +261,47 @@ async function showPresets(h: Host, session: number | undefined): Promise<void> 
   }
 }
 
-/** The notice after a save: what changed in the preset. */
-export function savedText(r: { name: string; created: boolean; count: number; added: string[]; removed: string[]; skipped: string[] }): string {
-  const skipped = r.skipped.length > 0 ? `; ${r.skipped.length} grant${r.skipped.length === 1 ? "" : "s"} not saved (file-path and unknown-surface grants go only through a prompt or by hand; see the grant list)` : "";
-  if (r.created) {
-    return `saved preset ${r.name}: ${r.count} grant${r.count === 1 ? "" : "s"}${skipped}`;
-  }
-  if (r.added.length === 0 && r.removed.length === 0) {
-    return `${r.name}: no change${skipped}`;
-  }
-  const parts = [
-    ...(r.added.length > 0 ? [`+${r.added.length} grant${r.added.length === 1 ? "" : "s"} (${r.added.join(", ")})`] : []),
-    ...(r.removed.length > 0 ? [`-${r.removed.length} grant${r.removed.length === 1 ? "" : "s"} (${r.removed.join(", ")})`] : []),
-  ];
-  return `${r.name}: ${parts.join(", ")}${skipped}`;
+/** The notice after /permissions new: what went in, and what stayed out and why. */
+export function newText(r: { name: string; kept: string[]; skipped: string[] }): string {
+  const kept = r.kept.length === 0 ? "no grants yet" : `${r.kept.length} grant${r.kept.length === 1 ? "" : "s"} (${r.kept.join(", ")})`;
+  const skipped = r.skipped.length > 0 ? `; left out ${r.skipped.join(", ")}` : "";
+  return `made preset ${r.name} with ${kept}, and this session works on it: a prompt's "save it to preset ${r.name}" row adds to it${skipped}`;
 }
 
-async function savePreset(h: Host, name: string | undefined, force: boolean, session: number | undefined): Promise<void> {
+async function newPreset(h: Host, name: string | undefined, session: number | undefined): Promise<void> {
   if (session === undefined) {
-    h.notify("/permissions save: open the session first - a preset is saved from one session's grants");
+    h.notify("/permissions new: open the session first - a preset is made from one session's grants");
+    return;
+  }
+  if (!name) {
+    h.notify("/permissions new NAME: name the preset (letters, digits, - and _)");
     return;
   }
   try {
-    const r = (await h.request({ type: "permission_preset", action: "save", session, name, force })) as Parameters<typeof savedText>[0];
+    const r = (await h.request({ type: "permission_preset", action: "new", session, name })) as Parameters<typeof newText>[0];
     h.presetsChanged();
-    h.notify(savedText(r));
+    h.notify(newText(r), 10_000);
   } catch (err) {
-    h.notify(`/permissions save: ${errText(err)}`);
+    h.notify(`/permissions new: ${errText(err)}`);
+  }
+}
+
+async function unloadPreset(h: Host, name: string | undefined, session: number | undefined): Promise<void> {
+  if (session === undefined) {
+    h.notify("/permissions unload: open the session first - a session works on a preset, the switcher does not");
+    return;
+  }
+  try {
+    const r = (await h.request({ type: "permission_preset", action: "unload", session, ...(name ? { name } : {}) })) as { name?: string; grants: number };
+    h.presetsChanged();
+    h.notify(r.name ? `this session no longer works on preset ${r.name}; its ${r.grants} grant${r.grants === 1 ? "" : "s"} stay (the preset file is unchanged)` : "this session works on no preset");
+  } catch (err) {
+    h.notify(`/permissions unload: ${errText(err)}`);
   }
 }
 
 /** The notice after a load: what it granted and what it did not. */
-export function loadedText(r: { name: string; created: boolean; suggest?: string; added: string[]; skipped: string[]; denied?: string[]; wildcardWarning?: string }): string {
-  if (r.created) {
-    return `${r.name} is a new preset: what you approve here goes into it on /permissions save${r.suggest ? ` (did you mean ${r.suggest}?)` : ""}`;
-  }
+export function loadedText(r: { name: string; added: string[]; skipped: string[]; denied?: string[]; wildcardWarning?: string }): string {
   const parts = [`loaded ${r.name}: ${r.added.length === 0 ? "nothing new" : `granted ${r.added.join(", ")}`}`];
   if (r.skipped.length > 0) {
     parts.push(`skipped ${r.skipped.join(", ")}`);
@@ -319,7 +352,7 @@ async function pickPreset(h: Host, session: number | undefined, title: string, t
   try {
     const r = await listPresets(h, session);
     if (r.presets.length === 0) {
-      h.notify(r.problem ? `/permissions: ${r.problem}` : "no permission presets yet - /permissions load NAME starts one");
+      h.notify(r.problem ? `/permissions: ${r.problem}` : "no permission presets yet - /permissions new NAME makes one from this session's grants");
       return;
     }
     const byLabel = new Map(ordered(r).map((p) => [`${p.name}${p.name === r.current ? " (current)" : ""}  ${presetSummary(p.grants)}`, p.name]));

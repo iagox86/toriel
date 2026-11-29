@@ -8,6 +8,7 @@ import { parseDocument, stringify } from "yaml";
 import { configDir } from "./config-dir.ts";
 import { type Grant, GRANT_SURFACES, isCappedSurface } from "./permissions.ts";
 import { writeFileAtomic } from "./util.ts";
+import { fmtDuration } from "./when.ts";
 
 /** One grant of a preset: what a session gets when the preset is loaded. */
 export interface PresetGrant {
@@ -123,18 +124,37 @@ export function writePresets(presets: ReadonlyMap<string, readonly PresetGrant[]
       return `${stringify(name).trim()}:${lines.length > 0 ? `\n${lines.join("\n")}` : " []"}`;
     })
     .join("\n");
-  const head = "# toriel permission presets: /permissions save NAME writes one, /permissions load NAME grants it to a session.\n# Each entry is a grant: surface (bash, mcp, tool, skill) and pattern (a glob; MCP tools are mcp__<server>__<tool>).\n";
+  const head = "# toriel permission presets: /permissions new NAME makes one, /permissions load NAME grants it to a session, and a prompt's \"save it to preset\" row adds to it.\n# Each entry is a grant: surface (bash, mcp, tool, skill) and pattern (a glob; MCP tools are mcp__<server>__<tool>).\n";
   writeFileAtomic(file, `${head}${body}${body ? "\n" : ""}`, 0o600);
 }
 
-/** What a save keeps of a session's grants: surface, pattern and a note of the user's own; file-path grants are skipped (pi allows them only as a prompt answer), as are the ones a preset file could not hold (unknown surface or a control character) - the same test `readPresets` applies, so a save never writes what a load would reject. */
-export function presetFromGrants(grants: readonly Grant[]): { keep: PresetGrant[]; skipped: Grant[] } {
+/** Why a grant cannot go into a preset, or undefined when it can (tickets 357, 364). `now` is for a timed grant's time left. */
+export function unsaveable(g: Pick<Grant, "surface" | "pattern" | "note" | "expiresAt">, now: number): string | undefined {
+  if (isCappedSurface(g.surface)) {
+    return "a file-path grant comes only from answering a prompt";
+  }
+  if (g.expiresAt !== null) {
+    // a preset grants until revoked: saving a timed grant would turn a capped yes into a permanent one (ticket 364)
+    return `timed grant, ${fmtDuration(Math.max(0, g.expiresAt - now))} left: a preset grants until revoked`;
+  }
+  const bad = presetEntryProblem({ surface: g.surface, pattern: g.pattern, note: g.note });
+  return bad ? `not saveable in a preset: ${bad}` : undefined;
+}
+
+/**
+ * What a new preset keeps of a session's grants: surface, pattern and a note of the user's own. Left out, each with the reason:
+ * file-path grants (pi allows them only as a prompt answer), timed grants (a preset grants until revoked, ticket 364), and the ones
+ * a preset file could not hold (unknown surface or a control character) - the same test `readPresets` applies, so nothing is
+ * written that a load would reject.
+ */
+export function presetFromGrants(grants: readonly Grant[], now: number = Date.now()): { keep: PresetGrant[]; skipped: Array<{ grant: Grant; reason: string }> } {
   const keep: PresetGrant[] = [];
-  const skipped: Grant[] = [];
+  const skipped: Array<{ grant: Grant; reason: string }> = [];
   const seen = new Set<string>();
   for (const g of grants) {
-    if (isCappedSurface(g.surface) || presetEntryProblem({ surface: g.surface, pattern: g.pattern, note: g.note })) {
-      skipped.push(g);
+    const reason = unsaveable(g, now);
+    if (reason !== undefined) {
+      skipped.push({ grant: g, reason });
       continue;
     }
     const key = `${g.surface}\0${g.pattern}`;

@@ -50,15 +50,12 @@ export interface NewGrant {
 }
 
 /**
- * The preset a session is working with (ticket 357): the name it last loaded or saved, the default for a bare
- * `/permissions save`, and the distinct presets that went into its grants since then. It grants nothing. `name` is
- * absent when its current preset was deleted and nothing else is left named; the session may still hold that preset's
- * grants, and `loaded` keeps saying so.
+ * The preset a session works on (tickets 357, 364-367): the one it last loaded or made with /permissions new. It grants nothing;
+ * it is where a prompt's "save it to preset" row, `/permissions add --save` and `revoke --from-preset` write. /permissions unload
+ * and deleting the preset end it; the session's grants stay either way.
  */
 export interface SessionPreset {
-  name?: string;
-  /** Presets whose grants the session holds since its last save (the saved one counts); more than one refuses a bare save. */
-  loaded: string[];
+  name: string;
 }
 
 interface StoreFile {
@@ -176,8 +173,9 @@ export class GrantStore {
       this.nextId = Math.max(this.nextId, g.id + 1);
     }
     for (const [session, p] of Object.entries(data.presets && typeof data.presets === "object" ? data.presets : {})) {
-      if (p && (p.name === undefined || typeof p.name === "string") && Array.isArray(p.loaded)) {
-        this.presets.set(session, { name: p.name, loaded: p.loaded.filter((x): x is string => typeof x === "string") });
+      // a record from before (with a `loaded` list, or no name once its preset was deleted) keeps only a name it still has
+      if (p && typeof p.name === "string" && p.name !== "") {
+        this.presets.set(session, { name: p.name });
       }
     }
     this.save();
@@ -186,27 +184,25 @@ export class GrantStore {
   /** The preset a session is working with, if any (ticket 357). */
   preset(session: string): SessionPreset | undefined {
     const p = this.presets.get(session);
-    return p ? { name: p.name, loaded: [...p.loaded] } : undefined;
+    return p ? { name: p.name } : undefined;
   }
 
-  /** The session loaded `name`: it becomes current, and joins the presets loaded since the last save. */
-  presetLoaded(session: string, name: string): void {
-    const loaded = this.presets.get(session)?.loaded ?? [];
-    this.presets.set(session, { name, loaded: loaded.includes(name) ? loaded : [...loaded, name] });
+  /** The session works on `name` from now on (it loaded it, or made it with /permissions new). */
+  presetSet(session: string, name: string): void {
+    this.presets.set(session, { name });
     this.save();
   }
 
-  /** The session saved its grants as `name`: that is now current and all its grants are that preset's. */
-  presetSaved(session: string, name: string): void {
-    this.presets.set(session, { name, loaded: [name] });
-    this.save();
+  /** The session works on no preset any more (/permissions unload); its grants stay. Returns the name it had. */
+  presetCleared(session: string): string | undefined {
+    const had = this.presets.get(session)?.name;
+    if (this.presets.delete(session)) {
+      this.save();
+    }
+    return had;
   }
 
-  /**
-   * A preset was deleted: no session has it as current any more; the record keeps its `loaded` list (the session may still
-   * hold that preset's grants, and a bare save would silently merge them into whatever the session next loads). Returns the
-   * sessions whose current it was.
-   */
+  /** A preset was deleted: no session works on it any more. Returns the sessions that did. */
   presetGone(name: string): string[] {
     const had: string[] = [];
     for (const [session, p] of this.presets) {
@@ -214,10 +210,7 @@ export class GrantStore {
         continue;
       }
       had.push(session);
-      p.name = undefined;
-      if (p.loaded.length === 0) {
-        this.presets.delete(session);
-      }
+      this.presets.delete(session);
     }
     if (had.length > 0) {
       this.save();
@@ -316,10 +309,10 @@ export class GrantStore {
       this.grants.set(copy.id, copy);
       copies.push(copy);
     }
-    // the copy works on the same preset, so a save from it updates that preset (ticket 357)
+    // the copy works on the same preset, so its "save to" answers go into that preset (ticket 357)
     const preset = this.presets.get(from);
     if (preset) {
-      this.presets.set(to, { name: preset.name, loaded: [...preset.loaded] });
+      this.presets.set(to, { name: preset.name });
     }
     if (copies.length > 0 || preset) {
       this.save();

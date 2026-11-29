@@ -5,8 +5,8 @@ import { type ChildExtras, childEnv, sandboxWritableRoots } from "./child-env.ts
 import { mcpYamlFile } from "./config-dir.ts";
 import { scopeForSession } from "./scope-root.ts";
 import { DIALOG_METHODS, FILE_HISTORY_DIR, MCP_EXPLORE_RECORDS_FILE, MCP_SUMMARIES_FILE, PLAN_DIR, SANDBOX_TMP_DIR, SHARED_DIR, SOCK } from "./config.ts";
-import { answerablePrompt, exemptPaths, protectedPaths, touchesProtected } from "./daemon-permissions.ts";
-import { type GrantStore, ruleFor, withSuggestion } from "./permissions.ts";
+import { answerablePrompt, exemptPaths, hiddenFromSandbox, protectedPaths, touchesProtected } from "./daemon-permissions.ts";
+import { type GrantStore, isCappedSurface, ruleFor, withSuggestion } from "./permissions.ts";
 import { type BridgeTracker, INJECT_COMMAND, injectedId, mergedQueueTexts, parseBridgeReport } from "./daemon-bridge.ts";
 import type { ClientHub } from "./daemon-hub.ts";
 import { autoOn, heldQueueTexts, type DaemonSession } from "./daemon-session.ts";
@@ -199,7 +199,7 @@ export class ChildManager {
       cliPath: cfg.piCli,
       cwd: s.cwd,
       args,
-      env: { ...childEnv(s, SOCK, process.env, scope, { sharedDir: SHARED_DIR, tmpDir: SANDBOX_TMP_DIR, sandboxWritable: sandbox, ...mcpChildEnvOf(s.agent), fileHistoryDir: FILE_HISTORY_DIR, planDir: PLAN_DIR, freshness: settings.fileFreshness }), ...this.delegationEnv(s) },
+      env: { ...childEnv(s, SOCK, process.env, scope, { sharedDir: SHARED_DIR, tmpDir: SANDBOX_TMP_DIR, sandboxWritable: sandbox, sandboxHide: hiddenFromSandbox(), ...mcpChildEnvOf(s.agent), fileHistoryDir: FILE_HISTORY_DIR, planDir: PLAN_DIR, freshness: settings.fileFreshness }), ...this.delegationEnv(s) },
     });
     client.onEvent((event) => this.onEvent(s, event as Record<string, unknown>));
     this.launching.add(client);
@@ -818,7 +818,8 @@ export class ChildManager {
       // non-bash: without surface info stay strict, since if this disagrees with the grant gates the dialog offers rows that get refused - the bug it exists to prevent
       const surfaces = ((suggested.toriel as { grants?: Array<{ surface: string }> } | undefined)?.grants ?? []).map((g) => g.surface);
       const exempt = surfaces.length > 0 && !surfaces.includes("bash") ? exemptPaths() : [];
-      const request = event.method === "select" && touchesProtected(typeof event.title === "string" ? event.title : "", protectedPaths(), exempt) ? { ...suggested, toriel: { protectedAsk: true } } : suggested;
+      const guarded = event.method === "select" && touchesProtected(typeof event.title === "string" ? event.title : "", protectedPaths(), exempt) ? { ...suggested, toriel: { protectedAsk: true } } : suggested;
+      const request = this.withPreset(s, guarded);
       let shown: Record<string, unknown> = request;
       if (DIALOG_METHODS.has(event.method as string)) {
         // the reason for the ask (ticket 213) is read before the suggestion is used up below: most asks carry a grant to suggest, so it is cleared for them
@@ -918,6 +919,21 @@ export class ChildManager {
         void this.refreshMeta(s).then(() => this.hub.broadcastSessions());
       }
     }
+  }
+
+  /**
+   * A prompt whose suggested grants could go into the session's current permission preset carries its name, so the prompt offers
+   * "save it to preset P" (tickets 364-367): not for a protected file (no row at all) and not for a file-path grant (pi allows those
+   * only as a prompt answer, so a preset never holds one).
+   */
+  private withPreset(s: DaemonSession, request: Record<string, unknown>): Record<string, unknown> {
+    const toriel = request.toriel as { grants?: Array<{ surface: string }>; protectedAsk?: boolean } | undefined;
+    const grants = toriel?.grants ?? [];
+    const preset = s.sessionId ? this.grants?.preset(s.sessionId)?.name : undefined;
+    if (!preset || toriel?.protectedAsk || grants.length === 0 || grants.some((g) => isCappedSurface(g.surface))) {
+      return request;
+    }
+    return { ...request, toriel: { ...toriel, preset } };
   }
 
   /** Tell controllers how many messages pi holds so one that drifted can ask for a resync. */
