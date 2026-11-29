@@ -350,14 +350,16 @@ Declared once in `src/commands.ts` with help and completion like the other famil
 - Security: every action is a user action on the controller-only grant-change path (the
   save row is a user's answer; auto mode never picks a grant row); the file is in
   `protectedPaths()`, the doctor's `presets-path-rule` asks for a `path` rule (a bare `path`
-  rule expands to `path_read` and `path_write`, so reads ask too, from the file tools and
-  from bash commands that name the file). MCP grants must name the tool as pi does,
+  rule expands to `path_read` and `path_write`, so a file tool's read or edit of the file
+  asks; bash is a separate judge, see Reads below). MCP grants must name the tool as pi does,
   `mcp__<server>__<tool>` (ticket 356). `load` warns about grants the pi policy denies and
   a bare `*`.
-- Reads (ticket 365): the same `path` rule, plus, for sandboxed sessions, `/dev/null` over the
-  grants file, the presets file and the chat token file (`TORIEL_SANDBOX_HIDE`,
-  `hiddenFromSandbox()`). The boundary: an unsandboxed session's bash can still reach a file
-  by a path it constructs; the path rule sees only the paths a command names. mcp.yaml and
+- Reads (ticket 365): the `path` rule gates the file tools, but not bash: a plain `cat <file>`
+  reads it unasked (the permission package's bash-path gate does not fire; ticket #295 tracks
+  that). What is left is the hide list: the daemon sets `TORIEL_SANDBOX_HIDE` on every child,
+  and a sandboxed or plan-mode command sees `/dev/null` over the grants file, the presets file
+  and the chat token file (`hiddenFromSandbox()`; planWrap includes it). The boundary: a session that is neither
+  sandboxed nor in plan mode reads the files with a plain `cat` (and by any path its commands construct). mcp.yaml and
   the MCP state files stay readable (no stored yeses or secrets by design).
 
 ## Permission dialog layout (#82, tickets 194, 195)

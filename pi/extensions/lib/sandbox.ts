@@ -49,6 +49,12 @@ const defaultFs: FsApi = {
  * present that is not exactly "bwrap", or "bwrap" without a usable scope root, is "invalid" so the
  * caller fails closed (a typo must not silently mean unsandboxed). Never throws.
  */
+/** The files TORIEL_SANDBOX_HIDE names (absolute paths only): what a sandboxed or plan-mode command sees as /dev/null (ticket 365). */
+export function hidePaths(env: Record<string, string | undefined>): string[] {
+  const hide = env[SANDBOX_HIDE_ENV];
+  return hide ? hide.split(path.delimiter).filter((p) => path.isAbsolute(p)) : [];
+}
+
 export function readSandbox(env: Record<string, string | undefined>, fsApi: Pick<FsApi, "statSync" | "realpathSync"> = defaultFs): SandboxConfig {
   const mode = env[SANDBOX_ENV];
   if (mode === undefined) {
@@ -68,7 +74,7 @@ export function readSandbox(env: Record<string, string | undefined>, fsApi: Pick
   const rw = env[SANDBOX_RW_ENV];
   const sock = env.TORIEL_SOCK;
   const tmp = env[SANDBOX_TMP_ENV];
-  const hide = env[SANDBOX_HIDE_ENV];
+  const hidden = hidePaths(env);
   return {
     kind: "bwrap",
     root: scope.root,
@@ -76,7 +82,7 @@ export function readSandbox(env: Record<string, string | undefined>, fsApi: Pick
     staticRw: rw ? rw.split(path.delimiter).filter((p) => path.isAbsolute(p)) : [],
     sock: sock !== undefined && path.isAbsolute(sock) ? sock : undefined,
     tmp: tmp !== undefined && path.isAbsolute(tmp) ? tmp : undefined,
-    ...(hide ? { hide: hide.split(path.delimiter).filter((p) => path.isAbsolute(p)) } : {}),
+    ...(hidden.length > 0 ? { hide: hidden } : {}),
   };
 }
 

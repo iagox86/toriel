@@ -112,14 +112,17 @@ export function childEnv(s: EnvSession, sock: string, base: NodeJS.ProcessEnv = 
   if (extras.planDir !== undefined) {
     env[PLAN_DIR_ENV] = extras.planDir;
   }
+  // toriel's sensitive files (ticket 365): set whatever the sandbox switch says, so plan mode sees the list too - the
+  // permission package's bash-path gate does not fire for a plain read (#295), and a plan-mode command runs bwrap even
+  // when the session is not sandboxed; readSandbox ignores the variable without TORIEL_SANDBOX
+  if (extras.sandboxHide !== undefined && extras.sandboxHide.length > 0) {
+    env.TORIEL_SANDBOX_HIDE = extras.sandboxHide.join(delimiter);
+  }
   if (scope !== undefined && extras.sandboxWritable !== undefined) {
     env.TORIEL_SANDBOX = "bwrap";
     env.TORIEL_SANDBOX_RW = extras.sandboxWritable.join(delimiter);
     if (extras.tmpDir !== undefined) {
       env.TORIEL_SANDBOX_TMP = extras.tmpDir;
-    }
-    if (extras.sandboxHide !== undefined && extras.sandboxHide.length > 0) {
-      env.TORIEL_SANDBOX_HIDE = extras.sandboxHide.join(delimiter);
     }
   }
   return env;

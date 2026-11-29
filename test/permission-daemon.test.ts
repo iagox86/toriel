@@ -759,6 +759,28 @@ describe("daemon: permission presets (ticket 357)", () => {
     assert.equal(await allows(c, a, "bash", "ls"), true, "a refused --from-preset revokes nothing");
   });
 
+  it("revoke keeps a preset row's pair exact: a pattern with * in it is literal there, so picking a preset grant does not take the grants it covers", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    const { c, session } = await savedSession(h);
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "git status" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "ls", for: "1h" });
+    await c.request({ type: "permission_preset", action: "new", session, name: "work" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "git *", source: "command", preset: "work" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "git log", for: "1h" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "git *", for: "1h" });
+    await assert.rejects(c.request({ type: "permission_revoke", session, pair: { surface: "bash", pattern: "git *" } }), /comes from preset work, which every session on it shares: add --from-preset/);
+    await assert.rejects(c.request({ type: "permission_revoke", session, pair: { surface: "mcp", pattern: "nothing" } }), /no permission grant for mcp "nothing"/);
+    const off = await c.request({ type: "permission_revoke", session, pair: { surface: "bash", pattern: "git *" }, fromPreset: true });
+    assert.deepEqual(off.presetRemoved, ['bash "git *"']);
+    assert.deepEqual(off.count, 0, "the pair is one grant; the own grants it would cover as a glob stay");
+    assert.deepEqual(readPresets(file).presets.get("work"), [{ surface: "bash", pattern: "git status" }]);
+    const patterns = (await c.request({ type: "permission_list", session })).grants.filter((g: Msg) => g.surface === "bash").map((g: Msg) => g.pattern);
+    assert.ok(patterns.includes("git log"), "the own grant the wildcard would have covered survives");
+    assert.ok(patterns.includes("git status"), "the preset's other entry survives");
+    assert.ok(patterns.includes("git *"), "the session's own twin grant survives too: a pick row is the preset's grant, its own has its own row");
+  });
+
   it("never picks up an edit made outside toriel by itself: a save refuses until /permissions presets reload, which says what changed", async () => {
     const h = await start();
     const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");

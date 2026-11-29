@@ -177,13 +177,13 @@ export function revokedText(r: { grants: GrantView[]; count: number; preset?: st
   return `${what}; ${removed.length === 0 ? `preset ${r.preset} did not hold ${r.count === 1 ? "it" : "them"}` : `removed from preset ${r.preset}: ${removed.join(", ")}`}`;
 }
 
-async function revokeGrant(h: Host, ref: string, all: boolean, session: number | undefined, fromPreset = false): Promise<void> {
-  if (!ref && !all) {
+async function revokeGrant(h: Host, ref: string | undefined, all: boolean, session: number | undefined, fromPreset = false, pair?: { surface: string; pattern: string }): Promise<void> {
+  if (!ref && !all && pair === undefined) {
     await pickGrant(h, session, fromPreset);
     return;
   }
   try {
-    const r = (await h.request({ type: "permission_revoke", ref: ref || undefined, all, session, ...(fromPreset ? { fromPreset } : {}) })) as Parameters<typeof revokedText>[0];
+    const r = (await h.request({ type: "permission_revoke", ref: ref || undefined, all, session, ...(fromPreset ? { fromPreset } : {}), ...(pair ? { pair } : {}) })) as Parameters<typeof revokedText>[0];
     if (fromPreset) {
       h.presetsChanged();
     }
@@ -197,16 +197,21 @@ async function revokeGrant(h: Host, ref: string, all: boolean, session: number |
 async function pickGrant(h: Host, session: number | undefined, fromPreset = false): Promise<void> {
   try {
     const r = (await h.request({ type: "permission_list", session })) as { grants: GrantView[] };
-    if (r.grants.length === 0) {
-      h.notify("no permission grants to revoke");
+    // a preset grant has no id of its own (it is the preset's, and pickGrants refuses "#0"): in a session it is picked as an exact
+    // `pair` (a preset pattern usually holds `*`, and a pattern ref would revoke every grant it covers), and the daemon answers
+    // with the --from-preset or /permissions unload hint when that is what it needs; the switcher's every-session scope offers
+    // only id grants, since --from-preset works in a session and an exact pair would be ambiguous across sessions
+    const choices = r.grants.filter((g) => session !== undefined || g.preset === undefined);
+    if (choices.length === 0) {
+      h.notify(session === undefined && r.grants.length > 0 ? "only preset grants are listed here, and revoking one needs a session (/permissions revoke in a session; --from-preset takes it out of the preset)" : "no permission grants to revoke");
       return;
     }
     const now = new Date();
-    const byLabel = new Map(r.grants.map((g) => [grantChoice(g, now, session === undefined), g.id]));
+    const byLabel = new Map(choices.map((g): [string, { ref?: string; pair?: { surface: string; pattern: string } }] => [grantChoice(g, now, session === undefined), g.preset === undefined ? { ref: String(g.id) } : { pair: { surface: g.surface, pattern: g.pattern } }]));
     h.choicePanel.open("Revoke which permission grant?", [...byLabel.keys()], undefined, (choice) => {
-      const id = byLabel.get(choice);
-      if (id !== undefined) {
-        void revokeGrant(h, String(id), false, session, fromPreset);
+      const pick = byLabel.get(choice);
+      if (pick !== undefined) {
+        void revokeGrant(h, pick.ref, false, session, fromPreset, pick.pair);
       }
     });
     h.tui.requestRender();

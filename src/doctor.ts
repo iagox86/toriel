@@ -105,8 +105,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "truecolor", level: "feature", title: "the terminal shows toriel's theme as intended (truecolor)" },
   { id: "tips-refill", level: "feature", title: "the cheap lane can write startup tips (the tips backlog refills without failing)" },
   { id: "feedback-size", level: "feature", title: "the /feedback bundles do not take much disk (toriel feedback prune clears them)" },
-  { id: "grants-path-rule", level: "hardening", title: "an agent cannot read or edit the permission grants file unasked (a path rule)", needsPermissionPackage: true },
-  { id: "presets-path-rule", level: "hardening", title: "an agent cannot read or edit the permission presets file unasked (a path rule)", needsPermissionPackage: true },
+  { id: "grants-path-rule", level: "hardening", title: "an agent cannot read or edit the permission grants file with the file tools unasked (a path rule; bash reads need the sandbox hide)", needsPermissionPackage: true },
+  { id: "presets-path-rule", level: "hardening", title: "an agent cannot read or edit the permission presets file with the file tools unasked (a path rule; bash reads need the sandbox hide)", needsPermissionPackage: true },
   { id: "scope-guard-short-circuit", level: "hardening", title: 'no config allow short-circuits the scope guard for directory-scoped sessions (external_directory_write, the bare external_directory, the "*" fallback)', needsPermissionPackage: true },
 ];
 

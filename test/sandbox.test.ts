@@ -7,7 +7,7 @@ import net from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, describe, it } from "node:test";
-import { bwrapArgs, derivePolicy, gitPolicy, makeWrap, readSandbox, SANDBOX_ENV, SANDBOX_HIDE_ENV, SANDBOX_RW_ENV, SHARED_DIR_ENV, sandboxNote } from "../pi/extensions/lib/sandbox.ts";
+import { bwrapArgs, derivePolicy, gitPolicy, hidePaths, makeWrap, readSandbox, SANDBOX_ENV, SANDBOX_HIDE_ENV, SANDBOX_RW_ENV, SHARED_DIR_ENV, sandboxNote } from "../pi/extensions/lib/sandbox.ts";
 import { FIXTURE_BASE, FIXTURE_SKIP } from "./fixture-base.ts";
 
 // Test trees live under /var/tmp (a scope root under /tmp is refused, tested below). Only the tests that build fixtures skip
@@ -55,6 +55,11 @@ describe("readSandbox", () => {
     assert.equal(r.kind, "bwrap");
     assert.deepEqual(r.kind === "bwrap" ? r.hide : undefined, ["/a/p.yaml", "/b/t"]);
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it("hidePaths reads the hide list wherever a policy needs it, absolute paths only", () => {
+    assert.deepEqual(hidePaths({ [SANDBOX_HIDE_ENV]: ["/a/p.yaml", "relative", "/b/t"].join(delimiter) }), ["/a/p.yaml", "/b/t"]);
+    assert.deepEqual(hidePaths({}), []);
   });
 
   it("is off when TORIEL_SANDBOX is absent", () => {

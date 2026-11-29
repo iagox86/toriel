@@ -95,7 +95,8 @@ export function chatTokenFile(): string | undefined {
  */
 /**
  * The files a sandboxed command sees as empty (ticket 365): the permission grants (every session's), the presets (stored yeses) and the
- * chat token. A read rule makes file tools and plain bash reads ask, but a command can build a path the permission package never sees
+ * chat token. The `path` rule makes a file tool's reads and edits of them ask, but not plain bash reads (ticket #295: the
+ * package's bash-path gate does not fire for a `cat`); a command can also build a path the permission package never sees
  * (a variable, a script); for a sandboxed session, these are simply not there to read.
  */
 export function hiddenFromSandbox(): string[] {
@@ -308,6 +309,17 @@ export function handlePermissionRevoke(ctx: DaemonContext, cmd: Cmd<"permission_
   let targets: Grant[];
   if (cmd.all) {
     targets = grantsInScope(ctx, scope);
+  } else if (cmd.pair) {
+    if (!scope) {
+      throw new Error("a preset grant is revoked in its session (the every-session list leaves the preset rows out): open one first");
+    }
+    // the revoke pick list's preset rows: exactly one surface and pattern among the PRESET grants, any `*` in the pattern literal - a
+    // pattern ref would be read as a glob and revoke everything it covers, which is not what picking one row means, and the session's
+    // own grants of the same pair have their own rows (and a preset grant cannot be revoked from one session alone anyway)
+    targets = grantsInScope(ctx, scope).filter((g) => g.preset !== undefined && g.surface === cmd.pair?.surface && g.pattern === cmd.pair?.pattern);
+    if (targets.length === 0) {
+      throw new Error(`no permission grant for ${specText(cmd.pair)}${scope ? " in this session" : ""} (/permissions lists them)`);
+    }
   } else if (cmd.ref) {
     targets = pickGrants(ctx, scope, cmd.ref);
   } else {

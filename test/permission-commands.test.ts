@@ -141,6 +141,47 @@ describe("/permissions actions", () => {
     assert.deepEqual(f.requests.at(-1), { type: "permission_revoke", ref: "4", all: false, session: undefined });
   });
 
+  it("picks a preset grant as its exact pair, even with a wildcard pattern, and leaves preset grants out of the switcher's list", async () => {
+    const f = fakeHost([grant({ id: 0, pattern: "git *", preset: "build" })]);
+    await runPermissions(f.host, parse("/permissions revoke --from-preset"), 7);
+    assert.equal(f.panels.length, 1);
+    assert.match(f.panels[0]?.choices[0] ?? "", /^bash "git \*" \(preset build\)/);
+    f.panels[0]?.pick(f.panels[0].choices[0] as string);
+    await settle();
+    const r = f.requests.at(-1) as Record<string, unknown>;
+    assert.equal(r.ref, undefined, "a preset row names no id");
+    assert.deepEqual(r.pair, { surface: "bash", pattern: "git *" }, "the pair, not the pattern as a glob: the row is one grant, not everything the pattern covers");
+    assert.deepEqual([r.type, r.all, r.session, r.fromPreset], ["permission_revoke", false, 7, true]);
+
+    const s = fakeHost([grant({ id: 0, pattern: "make", preset: "build" })]);
+    await runPermissions(s.host, parse("/permissions revoke", "switcher"), undefined);
+    assert.match(s.notices[0] ?? "", /only preset grants/);
+  });
+
+  it("the revoke pick list shows own and preset rows in a session, and only own rows in the switcher", async () => {
+    const s = fakeHost([grant(), grant({ id: 0, pattern: "make", preset: "build" })]);
+    await runPermissions(s.host, parse("/permissions revoke"), undefined);
+    assert.equal(s.panels[0]?.choices.length, 1, "a preset grant cannot be revoked from the every-session scope; --from-preset needs a session");
+    assert.match(s.panels[0]?.choices[0] ?? "", /^#3 bash "git status"/);
+
+    const f = fakeHost([grant(), grant({ id: 0, pattern: "make", preset: "build" })]);
+    await runPermissions(f.host, parse("/permissions revoke"), 7);
+    assert.equal(f.panels[0]?.choices.length, 2);
+    assert.match(f.panels[0]?.choices[1] ?? "", /\(preset build\)/);
+  });
+
+  it("picking a preset row without --from-preset still names the exact pair, so the daemon's own grants of it go too and its hint can point at the flag", async () => {
+    const f = fakeHost([grant({ id: 0, pattern: "make", preset: "build" })]);
+    await runPermissions(f.host, parse("/permissions revoke"), 7);
+    f.panels[0]?.pick(f.panels[0].choices[0] as string);
+    await settle();
+    const r = f.requests.at(-1) as Record<string, unknown>;
+    assert.equal(r.ref, undefined);
+    assert.deepEqual(r.pair, { surface: "bash", pattern: "make" });
+    assert.deepEqual([r.type, r.all, r.session], ["permission_revoke", false, 7]);
+    assert.equal(r.fromPreset, undefined, "no --from-preset was given");
+  });
+
   it("restores saved grants in the viewed session and lists every one it turned on, a preset's included", async () => {
     const f = fakeHost([grant({ dormant: true }), grant({ id: 0, pattern: "make", dormant: true, preset: "build" })]);
     await runPermissions(f.host, parse("/permissions restore"), 7);

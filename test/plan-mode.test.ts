@@ -90,6 +90,17 @@ describe("planWrap", () => {
     assert.ok(spec.args.join(" ").includes(`--ro-bind /dev/null ${sock}`));
   });
 
+  it("also empties toriel's sensitive files, existing absolute ones only (ticket 365)", () => {
+    const grants = path.join(dir, "permissions.json");
+    fs.writeFileSync(grants, "");
+    const spec = planWrap("true", "/work", undefined, () => false, fs.existsSync, [grants, dir, "/gone/presets.yaml", "relative/file"]);
+    const args = spec.args.join(" ");
+    assert.ok(args.includes(`--ro-bind /dev/null ${grants}`));
+    assert.equal(spec.args.includes(dir), false, "a directory cannot take /dev/null: bwrap would refuse the bind");
+    assert.equal(args.includes("/gone/presets.yaml"), false, "a path that is not there has nothing to hide");
+    assert.equal(args.includes("relative/file"), false, "a relative path names nothing in the sandbox");
+  });
+
   const haveBwrap = spawnSync("bwrap", ["--ro-bind", "/", "/", "true"]).status === 0;
   it("really stops a write and still lets a read through (bubblewrap)", { skip: !haveBwrap && "bubblewrap cannot run here" }, () => {
     // not under /tmp: the sandbox's /tmp is its own, so a directory there does not exist inside it

@@ -346,8 +346,9 @@ function grantsFindings(agentDir: string, grantsFile: string, presets: string): 
 }
 
 /**
- * A file that is a stored "yes" (the grants file, the permission presets) needs a `path` rule that makes writes to it ask, and no
- * `external_directory_write` allow that lets a command write it unasked (ticket 218). The finding, with its fix, or undefined.
+ * A file that is a stored "yes" (the grants file, the permission presets) needs a `path` rule that makes file-tool writes (and reads)
+ * of it ask, and no `external_directory_write` allow that lets a command write it unasked (ticket 218). A bash read is not gated by
+ * the rule (the package's bash-path gate does not fire; #295) - that is what the sandbox hide list is for. The finding, with its fix, or undefined.
  */
 function pathRuleFinding(json: Record<string, unknown>, file: string, target: string, id: string, what: string): Finding | undefined {
   const action = pathAction(json, target);
@@ -367,12 +368,12 @@ function pathRuleFinding(json: Record<string, unknown>, file: string, target: st
     return {
       id,
       level: "hardening",
-      message: `nothing stops an agent ${pathOpen ? "reading or editing" : "editing"} ${what}${pathOpen ? "" : " from a bash command"}: ${fixText} in ${file} (last matching rule wins: put it after any catch-all allow entry)`,
+      message: `nothing stops an agent ${pathOpen ? "reading or editing" : "editing"} ${what}${pathOpen ? " with the file tools (a bash read is stopped only by the sandbox hide, ticket 365)" : " from a bash command"}: ${fixText} in ${file} (last matching rule wins: put it after any catch-all allow entry)`,
       ...resolution(
         fixable
           ? {
               file,
-              summary: `make ${pathOpen ? "reads and writes of" : "writes to"} ${shown} ask first${outside.length > 0 ? ", from commands too" : ""}`,
+              summary: `make ${pathOpen ? "file-tool reads and edits of" : "writes to"} ${shown} ask first${outside.length > 0 ? ", from commands too" : ""}`,
               edit: (c) => {
                 const perm = isObject(c.permission) ? c.permission : {};
                 const withRule = (name: string): Record<string, unknown> => {
