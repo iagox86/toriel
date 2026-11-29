@@ -89,7 +89,7 @@ export function derivedTips(readme: string): Tip[] {
 }
 
 /**
- * A stamp of what derivedTips reads besides the README (ticket 370): the settings file (chat tips) and the user's agent profiles.
+ * A stamp of what derivedTips reads besides the README (ticket 370): the settings file (chat tips) and the agent profile files.
  * Their modification times, so a new profile or chat set up shows in the tips without a daemon restart.
  */
 export function derivedStamp(): string {
@@ -100,15 +100,14 @@ export function derivedStamp(): string {
       return "-";
     }
   };
-  const agents = agentDirs(os.homedir()).dirs.find(([, source]) => source === "user")?.[0];
-  let profiles: string[] = [];
-  if (agents) {
+  // every directory loadAgents(os.homedir()) reads in derivedTips, so the stamp covers exactly what the tips were made from
+  const profiles = agentDirs(os.homedir()).dirs.flatMap(([dir]) => {
     try {
-      profiles = fs.readdirSync(agents).sort().map((f) => `${f}:${mtime(path.join(agents, f))}`);
+      return fs.readdirSync(dir).sort().map((f) => `${f}:${mtime(path.join(dir, f))}`);
     } catch {
-      profiles = [];
+      return [`${dir}:-`];
     }
-  }
+  });
   return [mtime(settingsFile()), ...profiles].join("|");
 }
 

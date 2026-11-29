@@ -679,4 +679,14 @@ describe("when a job's end notice goes out (ticket 362)", () => {
     assert.deepEqual(n.settled().map((j) => j.id), ["j2", "j3"], "a read that stopped short, or before the end, does not count");
     assert.deepEqual(n.settled(), [], "sent once");
   });
+
+  it("forgets the reads when a run settles, so one cannot drop a later run's notice", () => {
+    const n = new EndNotices();
+    n.runStarted();
+    n.read("j1", true);
+    assert.deepEqual(n.settled(), []);
+    n.runStarted();
+    assert.deepEqual(n.ended(job("j1")), []);
+    assert.deepEqual(n.settled().map((j) => j.id), ["j1"]);
+  });
 });

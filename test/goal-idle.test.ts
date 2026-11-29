@@ -1,7 +1,7 @@
 // The idle goal reminder (ticket 361): the pure arm/cancel rules and timers, then the daemon wiring against the fake pi.
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { IDLE_REMINDER_HOURLY_CAP, IdleTimers, idleReminderText, mayArm, settleStartsStretch, underHourlyCap } from "../src/goal-idle.ts";
+import { IDLE_REMINDER_HOURLY_CAP, IdleTimers, PROMPT_IN_FLIGHT_MS, idleReminderText, mayArm, settleStartsStretch, underHourlyCap } from "../src/goal-idle.ts";
 import { GoalIdleReminders } from "../src/daemon-goal-idle.ts";
 import type { DaemonContext } from "../src/daemon-context.ts";
 import type { DaemonSession } from "../src/daemon-session.ts";
@@ -120,10 +120,18 @@ const isReminder = (m: Msg) => m.type === "event" && m.event?.type === "message_
 
 describe("idle goal reminder: delivery guards (tickets 369, 371)", () => {
   /** A live, settled session with an open goal, in a context just big enough for the reminder service. */
-  function rig(opts: { now: () => number; bridge?: boolean }) {
+  function rig(opts: { now: () => number; bridge?: boolean; fail?: boolean }) {
     const sent: string[] = [];
-    const s = { id: 1, sessionId: "u1", dead: false, streaming: false, compacting: false, pendingDialog: false, spawning: false, sessionBridge: opts.bridge, child: { prompt: async (text: string) => void sent.push(text) } } as unknown as DaemonSession;
+    const logs: string[] = [];
+    const prompt = async (text: string) => {
+      if (opts.fail) {
+        throw new Error("the child is gone");
+      }
+      sent.push(text);
+    };
+    const s = { id: 1, sessionId: "u1", dead: false, streaming: false, compacting: false, pendingDialog: false, spawning: false, sessionBridge: opts.bridge, child: { prompt } } as unknown as DaemonSession;
     let detected = 0;
+    let reminders: GoalIdleReminders | undefined;
     const ctx = {
       goals: { get: () => ({ text: "ship it", setAt: 1 }) },
       subagents: { isSubagent: () => false },
@@ -133,48 +141,75 @@ describe("idle goal reminder: delivery guards (tickets 369, 371)", () => {
       children: {
         detectBridge: async (x: DaemonSession) => {
           detected++;
-          // a prompt lands while the bridge is looked for: the window ticket 371 closes
+          // a prompt lands while the bridge is looked for (the window ticket 371 closes): its run starts as the daemon would
+          reminders?.onRunStart(x);
           x.streaming = true;
           x.sessionBridge = false;
           return false;
         },
       },
     } as unknown as DaemonContext;
-    const reminders = new GoalIdleReminders(() => ctx, { delayMs: 5, parked: () => false, now: opts.now });
-    return { s, sent, reminders, detected: () => detected };
+    reminders = new GoalIdleReminders(() => ctx, { delayMs: 5, parked: () => false, now: opts.now, log: (line) => logs.push(line) });
+    /** Waits until the n-th fire is decided (delivered, dropped or failed). */
+    const fires = (n: number) => until(() => logs.filter((l) => /goal reminder/.test(l)).length >= n);
+    return { s, sent, logs, reminders, fires, detected: () => detected };
   }
-  const settle = () => new Promise((r) => setTimeout(r, 40));
 
   it("does not deliver into a prompt that was sent but whose run has not started", async () => {
-    const { s, sent, reminders } = rig({ now: () => 10_000, bridge: false });
-    s.promptSentAt = 9_000;
+    const { s, sent, reminders, fires } = rig({ now: () => 10_000, bridge: false });
+    s.promptSentAt = Date.now();
     reminders.onSettled(s);
-    await settle();
+    await fires(1);
     assert.deepEqual(sent, [], "the prompt in flight counts as busy");
     s.promptSentAt = undefined;
     reminders.goalChanged("u1", "set");
-    await settle();
+    await fires(2);
     assert.equal(sent.length, 1, "with nothing in flight, the reminder goes");
   });
 
-  it("looks for the session bridge before the busy check, so a run that starts meanwhile is seen", async () => {
-    const { s, sent, reminders, detected } = rig({ now: () => 10_000 });
+  it("no longer counts a prompt sent more than PROMPT_IN_FLIGHT_MS ago as in flight", async () => {
+    const { s, sent, reminders, fires } = rig({ now: () => 10_000, bridge: false });
+    s.promptSentAt = Date.now() - PROMPT_IN_FLIGHT_MS - 1;
     reminders.onSettled(s);
-    await settle();
-    assert.equal(detected(), 1);
-    assert.deepEqual(sent, [], "the session turned busy during the await: dropped");
+    await fires(1);
+    assert.equal(sent.length, 1);
   });
 
-  it("stops at the hourly cap across sessions", async () => {
+  it("looks for the session bridge before the busy check, so a run that starts meanwhile is seen and may be reminded after", async () => {
+    const { s, sent, reminders, fires, detected } = rig({ now: () => 10_000 });
+    reminders.onSettled(s);
+    await fires(1);
+    assert.equal(detected(), 1);
+    assert.deepEqual(sent, [], "the session turned busy during the await: dropped");
+    s.streaming = false;
+    reminders.onSettled(s);
+    assert.equal(reminders.armed(1), true, "the run that started meanwhile began a new stretch, so its settle arms again");
+    reminders.forget(s);
+  });
+
+  it("stops at the hourly cap, which counts every session's reminders", async () => {
     let now = 0;
-    const { s, sent, reminders } = rig({ now: () => now, bridge: false });
+    const { s, sent, reminders, fires } = rig({ now: () => now, bridge: false });
     for (let i = 0; i < IDLE_REMINDER_HOURLY_CAP + 1; i++) {
       now += 60_000;
       reminders.goalChanged("u1", "set");
-      await settle();
+      await fires(i + 1);
       s.promptSentAt = undefined;
     }
     assert.equal(sent.length, IDLE_REMINDER_HOURLY_CAP);
+  });
+
+  it("does not count a reminder whose delivery failed against the hourly cap", async () => {
+    let now = 0;
+    const { s, logs, reminders, fires } = rig({ now: () => now, bridge: false, fail: true });
+    for (let i = 0; i < IDLE_REMINDER_HOURLY_CAP + 1; i++) {
+      now += 60_000;
+      reminders.goalChanged("u1", "set");
+      await fires(i + 1);
+      s.promptSentAt = undefined;
+    }
+    assert.equal(logs.filter((l) => /goal reminder failed/.test(l)).length, IDLE_REMINDER_HOURLY_CAP + 1);
+    assert.equal(logs.some((l) => /hourly cap/.test(l)), false);
   });
 });
 

@@ -15,6 +15,7 @@ import { wasHandled } from "./handled-files.ts";
 import { profileOfSession } from "./session-agents.ts";
 import { log } from "./log.ts";
 import { presetLoadSummary } from "./daemon-permissions.ts";
+import { presetNameProblem } from "./permission-presets.ts";
 import { restoreTrashedSession, trashSessionFile } from "./trash.ts";
 import { cleanSource, errText } from "./util.ts";
 import { COMMAND_PROMPT_TYPE } from "./daemon-bridge.ts";
@@ -197,7 +198,12 @@ export async function handleSpawn(
   if (cmd.preset !== undefined && cmd.sessionFile) {
     throw new Error("a permission preset is chosen for a new session (this one has a file; use /permissions load in it)");
   }
-  const preset = cmd.preset !== undefined ? presetLoadSummary(ctx, cmd.preset.trim()) : undefined;
+  const presetName = cmd.preset?.trim();
+  const badName = presetName !== undefined ? presetNameProblem(presetName) : undefined;
+  if (badName) {
+    throw new Error(badName);
+  }
+  const preset = presetName !== undefined ? presetLoadSummary(ctx, presetName) : undefined;
   const existing = cmd.sessionFile
     ? ctx.registry.byFile(cmd.sessionFile)
     : undefined;
@@ -236,9 +242,17 @@ export async function handleSpawn(
     // prompts arriving before the child is up wait on s.starting.
     const starting = ctx.children.start(s, { sessionFile: cmd.sessionFile, name: wanted ?? cmd.name, agent, model }).then(async () => {
       // bound before s.starting settles, so the first prompt (it waits on starting) already runs with the preset's grants
-      if (preset && s.sessionId) {
-        ctx.grants.presetSet(s.sessionId, preset.name);
-        log(`permission preset ${preset.name} loaded in new session ${s.sessionId}`);
+      if (preset) {
+        // the preset was checked before the child started; a reload since then may have removed it
+        const uuid = s.sessionId;
+        const why = !uuid ? "the new session reported no id" : !ctx.presets.get(preset.name) ? "it was removed while the session started" : undefined;
+        if (!uuid || why) {
+          log(`session ${s.id}: permission preset ${preset.name} not loaded: ${why}`);
+          ctx.hub.broadcast({ type: "notice", session: s.id, text: `permission preset ${preset.name} was not loaded: ${why}`, durable: true });
+        } else {
+          ctx.grants.presetSet(uuid, preset.name);
+          log(`permission preset ${preset.name} loaded in new session ${uuid}`);
+        }
       }
       if (wanted !== undefined) {
         ctx.naming.applyInBackground(s);

@@ -454,11 +454,15 @@ export class EndNotices {
     this.busy = true;
   }
 
-  /** The run settled: the held jobs the agent did not already read to the end. */
+  /**
+   * The run settled: the held jobs the agent did not already read to the end. The reads are forgotten too: a job's end is held
+   * only within the run it ended in, so an older read can never matter again (and the set would otherwise grow for the session).
+   */
   settled(): Job[] {
     this.busy = false;
     const out = [...this.held.values()].filter((j) => !this.readAfterEnd.has(j.id));
     this.held.clear();
+    this.readAfterEnd.clear();
     return out;
   }
 }

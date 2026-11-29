@@ -296,7 +296,10 @@ export function refillDue(state: TipsState, readmeHash: string, now: number): bo
  */
 export const MIN_NEW_TIPS = 2;
 
-/** The backlog after a successful refill: a README change drops the old batch, the new tips go last, the oldest go past MAX_GENERATED. */
+/**
+ * The backlog after a refill that returned usable tips: a README change drops the old batch, the new tips go last, the oldest go
+ * past MAX_GENERATED. Fewer than MIN_NEW_TIPS new ones count as a failure (the back-off); otherwise the failures reset.
+ */
 export function withBatch(state: TipsState, batch: readonly string[], readmeHash: string, section: string | undefined, sectionCount: number, now: number): TipsState {
   const kept = state.generated.filter((t) => t.readme === readmeHash);
   const have = new Set(kept.map((t) => tipId(t.text)));

@@ -302,7 +302,7 @@ thinking off can be long (`floorActivity` in `activity.ts`):
   - **When it fires** it delivers only if, checked right before the delivery, the session is still live, idle (not
     working, compacting, starting or waiting on a dialog, and no prompt sent in the last minute whose run has not
     started yet; the session bridge is looked up before this check, not after, ticket 371), under the cross-session cap
-    (at most 6 reminders delivered in any hour across all sessions, `IDLE_REMINDER_HOURLY_CAP`, ticket 369; one past it
+    (at most 6 reminders delivered in any hour across all sessions, `IDLE_REMINDER_HOURLY_CAP`, ticket 369; a delivery that fails is not counted; one past it
     is dropped like any other), not parked (a reminder turn would unpark it and re-publish a
     parked published session), within the usage budget scheduled runs respect (`scheduleUsagePause`), and its goal is
     still open; otherwise the reminder is dropped, not retried. The timers are in memory only: a daemon restart re-arms
@@ -546,7 +546,7 @@ A tip about something toriel can do shows on the status line when a controller o
 - **Picking.** A tip not shown in this round; while unseen model tips exist, half the picks come from them (they are the fewest), the rest from the whole pool.
 - **Checking a model's tips.** One line, 20 to 200 characters, and every `/name` it mentions must be a toriel command (paths such as `/tmp/x` are not commands); anything else is dropped. A batch with no usable tip counts as a failed refill.
 - **Refills.** `tips.json` in the data directory (`TORIEL_TIPS_FILE`) keeps the model tips (at most 200, each with the README hash it came from), what was shown, the section cursor and the failures. A refill is due when fewer than 5 model tips are unseen or the README changed (the new batch then replaces the old one); it runs two minutes after the daemon starts, every half hour, and after a tip is taken, but only one at a time, only while no session is working, and never on the startup path. Each is one print-mode pi call (`runSummarizer`, up to 3 minutes) with the README as input.
-- **Failures.** Logged in the daemon log; a failure backs off an hour, doubling to a day. A refill that adds fewer than 2 new tips (`MIN_NEW_TIPS`: the cheap model repeated the backlog) counts as one, keeping what it added (ticket 368). The derived tips are rebuilt when the README, the settings file or a user agent profile changes (`derivedStamp`, ticket 370). After 3 in a row the doctor's `tips-refill` note says so, with the last error; the built-in tips keep working.
+- **Failures.** Logged in the daemon log; a failure backs off an hour, doubling to a day. A refill that adds fewer than 2 new tips (`MIN_NEW_TIPS`: the cheap model repeated the backlog) counts as one, keeping what it added (ticket 368). The derived tips are rebuilt when the README, the settings file or an agent profile file changes (`derivedStamp`, ticket 370). After 3 in a row the doctor's `tips-refill` note says so, with the last error; the built-in tips keep working.
 - **Turning it off.** `tips: false` (or `TORIEL_TIPS=0`): no startup tip, no refill, no model calls; `/tip` still shows the derived and hand-written tips.
 
 ## Side questions, performance reviews and mouse clicks

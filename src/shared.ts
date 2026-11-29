@@ -431,7 +431,6 @@ export interface PermissionGrantSpec {
   pattern: string;
 }
 
-/** A permission preset as controllers see it (ticket 357). */
 /** What loading a preset grants, and its warnings: permission_preset load's reply, and spawn's `preset` in its reply (ticket 358). */
 export interface PresetLoadSummary {
   name: string;
@@ -441,6 +440,7 @@ export interface PresetLoadSummary {
   wildcardWarning?: string;
 }
 
+/** A permission preset as controllers see it (ticket 357). */
 export interface PresetView {
   name: string;
   grants: Array<{ surface: string; pattern: string; note?: string }>;

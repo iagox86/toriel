@@ -161,10 +161,17 @@ export class GoalIdleReminders {
     if (s.sessionBridge === undefined) {
       await c.children.detectBridge(s);
     }
+    if (s.streaming) {
+      // a run started during the await: its start already ended this stretch (onRunStart), and its settle may arm the next one,
+      // so this fire must not mark the new stretch as reminded
+      this.log(`session ${id}: goal reminder dropped (a run started)`);
+      return;
+    }
     // checked right before the delivery, with nothing awaited in between: a reminder must never land mid-run. A prompt sent
-    // whose run has not started yet counts too (ticket 371): its agent_start is on the way, and the reminder would join that run
-    const inFlight = s.promptSentAt !== undefined && this.now() - s.promptSentAt < PROMPT_IN_FLIGHT_MS;
-    if (!mayArm(this.facts(s)) || s.streaming || s.compacting || s.pendingDialog || s.held || s.spawning || s.starting || inFlight) {
+    // whose run has not started yet counts too (ticket 371): its agent_start is on the way, and the reminder would join that run.
+    // promptSentAt is stamped with Date.now (handlePrompt, deliverToSession), so it is compared on that clock, not this.now
+    const inFlight = s.promptSentAt !== undefined && Date.now() - s.promptSentAt < PROMPT_IN_FLIGHT_MS;
+    if (!mayArm(this.facts(s)) || s.compacting || s.pendingDialog || s.held || s.spawning || s.starting || inFlight) {
       drop("the session is busy");
       return;
     }
@@ -172,12 +179,17 @@ export class GoalIdleReminders {
     const minutes = Math.max(1, Math.round(this.delayMs / 60_000));
     const label = idleReminderLabel(minutes);
     this.timers.fired(id, true);
+    // counted before the await, so concurrent fires cannot all pass the cap; given back if the delivery fails
     this.sentAt = [...this.sentAt.filter((t) => now - t < 60 * 60_000), now];
     try {
       await deliverToSession(c, s, idleReminderText(goal?.text ?? "", minutes), { type: IDLE_REMINDER_TYPE, data: { label }, label });
       this.log(`session ${id}: ${label}`);
     } catch (err) {
       this.timers.fired(id, false);
+      const at = this.sentAt.lastIndexOf(now);
+      if (at >= 0) {
+        this.sentAt.splice(at, 1);
+      }
       this.log(`session ${id}: goal reminder failed: ${errText(err)}`);
     }
   }

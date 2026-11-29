@@ -163,6 +163,7 @@ export const SWITCHER_COMMANDS = [
       if (agents.length > 0) {
         return agents;
       }
+      // --permissions has no short form: the "short" pattern is the long one again
       const presetAt = flagValueAt(typed, "-permissions", "permissions");
       if (presetAt && src.presets) {
         const { presets } = await src.presets();

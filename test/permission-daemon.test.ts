@@ -592,6 +592,7 @@ describe("daemon: /new --permissions (ticket 358)", () => {
     assert.equal(check.allow, true, "bound before the first prompt");
     const before = c.sessions().length;
     await assert.rejects(c.request({ type: "spawn", cwd: h.dir, preset: "reveiw" }), /no preset reveiw \(did you mean review\?\)/);
+    await assert.rejects(c.request({ type: "spawn", cwd: h.dir, preset: " " }), /is not a preset name/);
     assert.equal(c.sessions().length, before, "nothing was started");
   });
 });
