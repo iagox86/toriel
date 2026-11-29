@@ -9,6 +9,8 @@ import { renderSettings } from "../src/settings-file.ts";
 
 export const GRANTS_RULE = "~/.local/share/toriel/permissions.json";
 export const PRESETS_RULE = "~/.config/toriel/permission-presets.yaml";
+/** Covers each setup's own settings file (it lives in the setup's directory, not under the shared temp home). */
+export const SETTINGS_RULE = "*toriel-settings.yaml";
 export const GOOD_CONFIG = { authorizerChain: ["toriel-grants"], permission: { "*": "ask", path: { "*": "ask", [GRANTS_RULE]: "ask" } } };
 
 const mk = (p: string) => fs.mkdirSync(p, { recursive: true });
@@ -38,6 +40,8 @@ export interface Over {
   noResources?: boolean;
   noCli?: boolean;
   noInhibit?: boolean;
+  /** Leave `ss` off the fixture's PATH (ticket 375). */
+  noSs?: boolean;
   /** The git MCP server in mcp.yaml: "direct" (default, healthy), another exposure, or "none" for no mcp.yaml at all. */
   gitMcp?: string;
   /** Leave pi-web-access out of toriel's bundled packages (and out of pi's own). */
@@ -107,6 +111,9 @@ export function setup(home: string, over: Over = {}) {
   mk(bin);
   if (!over.noInhibit) {
     fs.writeFileSync(path.join(bin, "systemd-inhibit"), "#!/bin/sh\n", { mode: 0o755 });
+  }
+  if (!over.noSs) {
+    fs.writeFileSync(path.join(bin, "ss"), "#!/bin/sh\n", { mode: 0o755 });
   }
   const piCli = path.join(base, "cli.js");
   if (!over.noCli) {

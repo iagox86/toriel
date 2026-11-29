@@ -361,7 +361,7 @@ describe("touchesProtected: every spelling of a protected file", () => {
       assert.equal(touchesProtected("write /home/me/.config/toriel/mcp.yaml"), true);
       assert.equal(touchesProtected("cat ~/.config/toriel/mcp.yaml"), true);
       assert.equal(touchesProtected("cat ../toriel/mcp.yaml"), true, "the last two segments, as for pi's own directory");
-      assert.equal(touchesProtected("cat ~/.config/toriel/settings.yaml"), false, "the rest of the config dir is not covered");
+      assert.equal(touchesProtected(`cat ${os.homedir()}/.config/toriel/settings.yaml`), true, "the whole config dir is covered since ticket 376 (settings, agent profiles)");
     } finally {
       if (saved === undefined) {
         delete process.env.TORIEL_MCP;

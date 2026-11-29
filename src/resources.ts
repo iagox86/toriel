@@ -7,6 +7,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "
 import { join } from "node:path";
 import type { PackageState } from "./bundled-packages.ts";
 import { PERMISSIONS_FILE } from "./config.ts";
+import { yamlSettingsFile } from "./config-dir.ts";
 import { presetsFile } from "./permission-presets.ts";
 import { errText } from "./util.ts";
 
@@ -309,7 +310,7 @@ export function shownPath(file: string): string {
  * and a `path` rule makes writes to the grants file ask, since the file is a stored "yes". Each
  * finding carries a fix `toriel doctor --fix` can apply when the config has the usual shape.
  */
-function grantsFindings(agentDir: string, grantsFile: string, presets: string): Finding[] {
+function grantsFindings(agentDir: string, grantsFile: string, presets: string, settings: string): Finding[] {
   const file = join(agentDir, "extensions", PERMISSION_PACKAGE, "config.json");
   let json: unknown;
   try {
@@ -337,7 +338,9 @@ function grantsFindings(agentDir: string, grantsFile: string, presets: string): 
   }
   // the presets file is audited even before it exists: an agent that can write under the config directory can plant one, and the planted preset goes live at the first /permissions load
   const presetsRule = pathRuleFinding(json, file, presets, "presets-path-rule", "the permission presets file");
-  for (const rule of [pathRuleFinding(json, file, grantsFile, "grants-path-rule", "the permission grants file"), presetsRule]) {
+  // ticket 376: the settings can switch off the sandbox and the permission gate for every later session
+  const settingsRule = pathRuleFinding(json, file, settings, "settings-path-rule", "toriel's settings file", false);
+  for (const rule of [pathRuleFinding(json, file, grantsFile, "grants-path-rule", "the permission grants file"), presetsRule, settingsRule]) {
     if (rule) {
       findings.push(rule);
     }
@@ -350,7 +353,7 @@ function grantsFindings(agentDir: string, grantsFile: string, presets: string): 
  * of it ask, and no `external_directory_write` allow that lets a command write it unasked (ticket 218). A bash read is not gated by
  * the rule (the package's bash-path gate does not fire; #295) - that is what the sandbox hide list is for. The finding, with its fix, or undefined.
  */
-function pathRuleFinding(json: Record<string, unknown>, file: string, target: string, id: string, what: string): Finding | undefined {
+function pathRuleFinding(json: Record<string, unknown>, file: string, target: string, id: string, what: string, hidden = true): Finding | undefined {
   const action = pathAction(json, target);
   const pathOpen = action !== "ask" && action !== "deny";
   // ticket 218: a bash command that writes the file is an external_directory_write ask, not a path ask, so a rule that allows the file
@@ -368,7 +371,7 @@ function pathRuleFinding(json: Record<string, unknown>, file: string, target: st
     return {
       id,
       level: "hardening",
-      message: `nothing stops an agent ${pathOpen ? "reading or editing" : "editing"} ${what}${pathOpen ? " with the file tools (a bash read is stopped only by the sandbox hide, ticket 365)" : " from a bash command"}: ${fixText} in ${file} (last matching rule wins: put it after any catch-all allow entry)`,
+      message: `nothing stops an agent ${pathOpen ? "reading or editing" : "editing"} ${what}${pathOpen ? ` with the file tools (${hidden ? "a bash read is stopped only by the sandbox hide, ticket 365" : "a bash read is not gated by any rule, ticket 377; the write is what matters here"})` : " from a bash command"}: ${fixText} in ${file} (last matching rule wins: put it after any catch-all allow entry)`,
       ...resolution(
         fixable
           ? {
@@ -466,6 +469,8 @@ export interface AuditOptions {
   grantsFile?: string;
   /** Where toriel keeps permission presets (default `presetsFile()` of `env`; ticket 357). */
   presetsFile?: string;
+  /** toriel's settings file (default: settings.yaml in the config directory); a path rule on it is the settings-path-rule check (ticket 376). */
+  settingsFile?: string;
   /** The environment the presets file is derived from when `presetsFile` is not given (default process.env) - passed through, so a doctor over a test env audits that env's file. */
   env?: NodeJS.ProcessEnv;
   /** Config allows the scope-guard check treats as deliberate and does not flag (the toriel settings' `scopeGuardAcceptedAllows`). */
@@ -492,7 +497,7 @@ export function auditFindings(agentDir: string, root = PI_RESOURCES_DIR, opts: A
     if (permission) {
       out.push({ id: "permission-package", level: "recommended", message: permission, manual: "installing pi-permission-system (a package install) or repairing its config.json is yours to do; doctor does not run installs" });
     } else {
-      out.push(...grantsFindings(agentDir, opts.grantsFile ?? PERMISSIONS_FILE, opts.presetsFile ?? presetsFile(opts.env ?? process.env)));
+      out.push(...grantsFindings(agentDir, opts.grantsFile ?? PERMISSIONS_FILE, opts.presetsFile ?? presetsFile(opts.env ?? process.env), opts.settingsFile ?? yamlSettingsFile(opts.env ?? process.env)));
       out.push(...scopeGuardFindings(permissionConfig(agentDir), opts.scopeGuardAcceptedAllows));
     }
   }

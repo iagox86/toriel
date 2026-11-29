@@ -37,6 +37,8 @@ Searched in order, a later folder replacing an earlier agent of the same name:
 2. `~/.config/toriel/agents/` (yours)
 3. `<project>/.toriel/agents/` (this project only)
 
+A project profile sits inside the directory its sessions may write, so an agent (or a cloned repository) can put one there. Two limits follow (ticket 376): the toriel_agent tool refuses to start a project profile that sets `scope: none` or `extensions: false` (it would be a less restricted copy of the agent that asked; move a profile you trust to `~/.config/toriel/agents/`), and an agent's sandboxed commands and write tools cannot write `<project>/.toriel` (read-only, like `.pi`). Your own spawns are not limited.
+
 ```
 ---
 name: reverse-engineer          # required: lowercase letters, digits, - and _

@@ -134,6 +134,7 @@ describe("the project configuration directory (ticket 223)", () => {
     fs.mkdirSync(path.join(root, ".pi"));
     fs.symlinkSync(path.join(root, ".pi"), path.join(root, "alias"));
     assert.match(vetoVerdict(ask(root), "write", { path: ".pi" }, root) ?? "", /inside \.pi/);
+    assert.match(vetoVerdict(ask(root), "write", { path: ".toriel/agents/x.md" }, root) ?? "", /toriel's project agent profiles/, "project agent profiles too (ticket 376)");
     assert.match(vetoVerdict(ask(root), "write", { path: "sub/../.pi/x" }, root) ?? "", /inside \.pi/);
     assert.match(vetoVerdict(ask(root), "write", { path: "alias/config.json" }, root) ?? "", /inside \.pi/);
   });

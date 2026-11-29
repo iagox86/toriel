@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { PresetBook, unsaveable, didYouMean, presetDiff, presetFromGrants, presetNameProblem, presetSummary, presetsFile, readPresets, writePresets } from "../src/permission-presets.ts";
+import { PRESET_GRANT_LIMIT, PresetBook, unsaveable, didYouMean, presetDiff, presetFromGrants, presetNameProblem, presetSummary, presetsFile, readPresets, writePresets } from "../src/permission-presets.ts";
 import { protectedPaths, touchesProtected } from "../src/daemon-permissions.ts";
 import { type Grant, GrantStore } from "../src/permissions.ts";
 
@@ -233,5 +233,39 @@ describe("the daemon's preset book (by-reference presets)", () => {
     assert.match(book.problem ?? "", /not valid YAML/);
     assert.throws(() => book.put("x", []), /not valid YAML.*fix the file, then \/permissions presets reload/);
     assert.equal(fs.readFileSync(file, "utf8"), "work: [\n", "a broken file is never overwritten");
+  });
+});
+
+describe("preset size and repeats (ticket 378)", () => {
+  it("drops a repeated line a hand edit left in a preset, keeping the first", () => {
+    const file = path.join(tmp(), "presets.yaml");
+    fs.writeFileSync(file, "work:\n  - { surface: bash, pattern: make, note: first }\n  - { surface: bash, pattern: make }\n  - { surface: mcp, pattern: make }\n");
+    const r = readPresets(file);
+    assert.equal(r.problem, undefined, "a repeat is not a problem that blocks writes");
+    assert.deepEqual(r.presets.get("work"), [{ surface: "bash", pattern: "make", note: "first" }, { surface: "mcp", pattern: "make" }]);
+  });
+
+  it("holds at most PRESET_GRANT_LIMIT grants: a bigger file is a problem, and the book refuses to write one", () => {
+    const file = path.join(tmp(), "presets.yaml");
+    const many = Array.from({ length: PRESET_GRANT_LIMIT + 1 }, (_, i) => ({ surface: "bash", pattern: `cmd${i}` }));
+    writePresets(new Map([["big", many]]), file);
+    const r = readPresets(file);
+    assert.match(r.problem ?? "", /"big" holds 101 grants; a preset holds at most 100/);
+    assert.equal(r.presets.get("big")?.length, PRESET_GRANT_LIMIT);
+    const book = new PresetBook(path.join(tmp(), "presets.yaml"));
+    book.load();
+    assert.throws(() => book.put("big", many), /would hold 101 grants; a preset holds at most 100: nothing was changed/);
+    assert.equal(book.get("big"), undefined);
+  });
+
+  it("builds a session's preset grants once per version of the preset, and again after a change", () => {
+    const store = new GrantStore(path.join(tmp(), "permissions.json"), () => 1000);
+    let list: { surface: string; pattern: string }[] = [{ surface: "bash", pattern: "make" }];
+    store.setPresetSource(() => list);
+    store.presetSet("A", "work");
+    const first = store.presetGrants("A");
+    assert.equal(store.presetGrants("A"), first, "the same list: no rebuild per ask");
+    list = [...list, { surface: "bash", pattern: "ls" }];
+    assert.deepEqual(store.presetGrants("A").map((g) => g.pattern), ["make", "ls"], "a changed preset is seen at once");
   });
 });

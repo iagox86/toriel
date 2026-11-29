@@ -229,10 +229,20 @@ ticket). What the design does:
 3. Grant changes (`permission_add`, `permission_revoke`, `permission_restore`) are refused
    on a connection whose first line is not `list`: the real controller announces itself that
    way, a stray one-shot caller does not (the refused line does not even sync it as a
-   controller). This is a seatbelt against accidental self-granting, not a wall: a caller that
-   sends `list` first gets through, `nc -U` from bash included. Connections carry no
-   identity, so `permission_check` trusts the session UUID in its payload; probing another
-   session's grants is possible and reveals only whether a pattern is granted.
+   controller). A caller that sends `list` first used to get through, `nc -U` from bash
+   included; since ticket 375 the daemon also asks who the caller is. A connection that sends
+   anything beyond what toriel's own pi extensions send (`SESSION_COMMANDS` in
+   daemon-server.ts: `list`, `permission_check`, `message`, `agent_spawn`, `agents_op`,
+   `goal`, the schedule and watch adds, presence) is checked once: the daemon finds the peer
+   process (`ss -xnp`, then /proc; `socket-peer.ts`) and refuses the command when that process
+   runs under one of its pi children or carries a hosted session's `TORIEL_SESSION_ID`, or
+   when it cannot be found (a caller that wrote and exited). That covers answering a
+   permission dialog, every grant change, prompts and settings. It is a strong speed bump,
+   not a wall: a process that double-forks away from its pi parent and scrubs its
+   environment is not recognized, and without `ss` the check is skipped (the doctor's
+   `socket-peer-check`). The sandbox, which hides the socket, is the wall. Connections
+   otherwise carry no identity, so `permission_check` trusts the session UUID in its payload;
+   probing another session's grants is possible and reveals only whether a pattern is granted.
 4. File mode 0600, atomic writes.
 5. Path rules in pi's config (first line of defense; the package does not protect its
    own config or any file by default, and Ron's config has no `path` key today). A `path`
@@ -269,6 +279,46 @@ ticket). What the design does:
    `sed -i` are each blocked.
    toriel's resources audit warns when no `path` rule (`ask` or `deny`) covers
    `permissions.json`, and prints the suggested rules. It never edits the config.
+
+## Sensitive files (ticket 376)
+
+Every file toriel keeps gets a decision, in one table: `sensitiveFiles()` and `OPEN` in
+`src/sensitive-files.ts`, from which `protectedPaths()` and `hiddenFromSandbox()` are built.
+`test/sensitive-files.test.ts` fails when a `..._FILE` / `..._DIR` constant in config.ts is in
+neither, so a new file is a decision, not an accident. The protections:
+
+- **protect**: an ask about the file always reaches the user (no "allow ..." row, auto mode never
+  answers, no grant covers it). It does not create an ask: the sandbox (writes only under the
+  session's root), the scope guard and the doctor's `path` rules do that.
+- **hide**: a sandboxed or plan-mode command sees the file as empty.
+- What toriel cannot do: gate an unsandboxed bash read. pi-permission-system's bash path gate does
+  not fire for a `cat` (ticket 377), and toriel does not fork the package; a `path` rule only
+  gates the file tools.
+
+| File | Protect | Hide | Why |
+| --- | --- | --- | --- |
+| `permissions.json` (grants) | yes | yes | every session's grants: a stored yes |
+| `permission-presets.yaml` | yes | yes | stored yeses every session on a preset has |
+| the chat token file | yes | yes | the key to a bot that answers prompts and starts sessions |
+| the daemon socket | yes | (always hidden) | a controller answers prompts and changes grants; also the peer check (ticket 375) |
+| `~/.config/toriel/` (settings.yaml, agents/, mcp.yaml, presets) | yes | no | settings switch off the sandbox, codemode, the bundled permission gate; a user profile sets scope and extensions; mcp.yaml holds commands. The doctor's `settings-path-rule` adds a `path` rule for settings.yaml |
+| `~/.pi/agent/` | yes | no | pi's configuration, extensions and policy (the memory subtrees are exempt) |
+| pi's `auth.json`, `models.json` | yes | yes | API keys and OAuth tokens; pi reads them itself, no command needs them |
+| MCP summaries, explore records | yes | no | prompt injection that persists; a fake sighting |
+| `schedules.json` | yes | no | prompts run later as if sent |
+| `published.json` | yes | no | an entry mirrors a transcript to chat |
+| `session-agents.json`, `lineage.json` | yes | no | which profile a session respawns with; spawn depth and budgets |
+| `daemon.pid` | yes | no | `toriel kill-server` signals the pid in it |
+| `history.jsonl`, the key log | no | yes | what the user typed, pasted secrets included |
+| everything in `OPEN` | no | no | roots, agent-writable dirs (shared, sandbox tmp, plan), transcripts and copies readable anyway (trash, feedback), the daemon log (debugging toriel from a session), low-impact state (goals, tips, handled files, litellm routes); each with its reason in the code |
+
+Project directories: `<root>/.pi` and `<root>/.toriel` are read-only in the sandbox and refused
+by the write tools' scope guard (`PROTECTED_DIRS`), and the toriel_agent tool refuses a project
+profile that sets `scope: none` or `extensions: false` (`projectProfileWidens`), since an agent
+can put one there and spawn a less restricted copy of itself. AGENTS.md and CLAUDE.md are left
+out: they steer an agent but grant nothing. toriel's own checkout (`pi/extensions`, the bundled
+permission package) is not protected: sessions that work on toriel edit it all day, and a
+sandboxed session outside the checkout cannot write it anyway.
 
 ## /permissions
 
@@ -337,8 +387,8 @@ Declared once in `src/commands.ts` with help and completion like the other famil
   its preset grants come back off, like its own saved grants, until `/permissions restore`,
   which now lists everything it turned on (a line planted in either file shows up there).
   Load and new turn them on at once (the user asked). `/permissions restore` is the
-  boundary; that it is only one if agents cannot reach the daemon socket is ticket 375
-  (validate the socket protections for unsandboxed sessions).
+  boundary; it holds because a session's own processes cannot send `permission_restore` (or
+  any grant change) over the daemon socket: the peer check of ticket 375, Threat model item 3.
 - **Inheritance (Ron's pick).** `/fork --keep-permissions` and subagents stay bound to the
   parent's preset, on if the parent's is on.
 - The save row's target is checked when you answer: still the session's current preset (a
@@ -358,7 +408,8 @@ Declared once in `src/commands.ts` with help and completion like the other famil
   reads it unasked (the permission package's bash-path gate does not fire; ticket #295 tracks
   that). What is left is the hide list: the daemon sets `TORIEL_SANDBOX_HIDE` on every child,
   and a sandboxed or plan-mode command sees `/dev/null` over the grants file, the presets file
-  and the chat token file (`hiddenFromSandbox()`; planWrap includes it). The boundary: a session that is neither
+  and the chat token file, and since ticket 376 pi's `auth.json` and `models.json`, the typed-prompt
+  history and the key log (`hiddenFromSandbox()`; planWrap includes it). The boundary: a session that is neither
   sandboxed nor in plan mode reads the files with a plain `cat` (and by any path its commands construct). mcp.yaml and
   the MCP state files stay readable (no stored yeses or secrets by design).
 

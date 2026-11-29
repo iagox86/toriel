@@ -6,7 +6,7 @@
 // subagents.ts; this file starts, watches and stops the sessions.
 import * as fs from "node:fs";
 import type * as net from "node:net";
-import { findAgent, type AgentProfile, withResolvedModel } from "./agents.ts";
+import { findAgent, type AgentProfile, projectProfileWidens, withResolvedModel } from "./agents.ts";
 import { SEED_GRANTS } from "./seed-grants.ts";
 import { validateSubagentCwd } from "./subagent-cwd.ts";
 import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
@@ -395,6 +395,10 @@ export class SubagentManager {
     const parentUuid = parent.sessionId as string;
     // an explicit model replaces the profile's, so the profile's tier is not resolved (and not reported as unset) then
     const found = findAgent(cmd.agent, parent.cwd);
+    const widening = projectProfileWidens(found);
+    if (widening !== undefined) {
+      throw new Error(widening);
+    }
     const base = cmd.model !== undefined ? found : withResolvedModel(found, loadSettings().settings.agentLanes, log);
     if (cmd.model !== undefined && !cmd.model.includes("/")) {
       throw new Error("model must be provider/id");

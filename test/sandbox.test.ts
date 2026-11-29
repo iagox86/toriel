@@ -143,7 +143,7 @@ describe("derivePolicy", () => {
 
   it("keeps the root's .pi read-only (ticket 223); a missing one is skipped when bwrap binds it", FIXTURE, () => {
     const root = mk();
-    assert.deepEqual(derivePolicy(cfgFor(root)).readOnly, [join(root, ".pi")]);
+    assert.deepEqual(derivePolicy(cfgFor(root)).readOnly, [join(root, ".pi"), join(root, ".toriel")]);
     assert.ok(bwrapArgs(derivePolicy(cfgFor(root)), root).join(" ").includes(`--ro-bind-try ${join(root, ".pi")} ${join(root, ".pi")}`));
   });
 

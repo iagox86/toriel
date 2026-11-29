@@ -1,6 +1,7 @@
 // What every command handler works with: the daemon's collaborators, passed
 // explicitly instead of read from module-level state.
 import type * as net from "node:net";
+import type { PeerIo } from "./socket-peer.ts";
 import type { BridgeTracker } from "./daemon-bridge.ts";
 import type { DaemonNaming } from "./daemon-naming.ts";
 import type { ChildManager } from "./daemon-children.ts";
@@ -46,6 +47,8 @@ export interface DaemonContext {
   subagents: SubagentManager;
   /** The one authority on session names (docs/design.md "Naming"). */
   naming: DaemonNaming;
+  /** Finds who is on the other end of a socket connection (ticket 375); absent in a context built without it, which trusts every peer. */
+  peers?: PeerIo;
   shutdown(): void;
 }
 

@@ -173,8 +173,12 @@ export function writeEscape(root: string, raw: string, cwd: string, home: string
   return isInside(root, target) ? undefined : target;
 }
 
-/** pi's own project configuration directory: `<cwd>/.pi` holds the permission policy a trusted project layers over the user's (config.json, agents), packages and extensions. */
-export const PROTECTED_DIR = ".pi";
+/**
+ * The project configuration directories an agent must not write: `<cwd>/.pi` holds the permission policy a trusted project layers over
+ * the user's (config.json, agents), packages and extensions (ticket 223); `<cwd>/.toriel` holds project agent profiles, which choose a
+ * subagent's scope, extensions (the permission gate among them) and tools (ticket 376).
+ */
+export const PROTECTED_DIRS: readonly string[] = [".pi", ".toriel"];
 
 /**
  * Ticket 223: the resolved path of a write/edit target inside `<root>/.pi`, or undefined when it is elsewhere. The project layer of the
@@ -184,8 +188,12 @@ export const PROTECTED_DIR = ".pi";
  */
 export function protectedEscape(root: string, raw: string, cwd: string, home: string = process.env.HOME ?? "", realpath: (p: string) => string = fs.realpathSync): string | undefined {
   const target = resolveTarget(raw, cwd, home, realpath);
-  const guarded = path.join(root, PROTECTED_DIR);
-  return target === guarded || target.startsWith(guarded + path.sep) ? target : undefined;
+  return PROTECTED_DIRS.some((d) => {
+    const guarded = path.join(root, d);
+    return target === guarded || target.startsWith(guarded + path.sep);
+  })
+    ? target
+    : undefined;
 }
 
 /**
@@ -205,7 +213,8 @@ export function vetoVerdict(scope: Scope, toolName: string, input: unknown, cwd:
       const raw = (input as { path?: unknown } | undefined)?.path;
       const guarded = typeof raw === "string" && raw !== "" ? protectedEscape(scope.root, raw, cwd) : undefined;
       if (guarded !== undefined) {
-        return `scope guard: ${guarded} is inside ${PROTECTED_DIR}, pi's project configuration (the permission policy, packages and extensions of this directory). An agent does not edit it: it could loosen its own permissions. Ask the user to make the change.`;
+        const what = guarded.startsWith(path.join(scope.root, ".toriel")) ? ".toriel, toriel's project agent profiles (they choose a subagent's scope and extensions)" : ".pi, pi's project configuration (the permission policy, packages and extensions of this directory)";
+        return `scope guard: ${guarded} is inside ${what}. An agent does not edit it: it could loosen its own permissions. Ask the user to make the change.`;
       }
     } catch {
       return `scope guard: internal error evaluating this ${toolName}; denying`;

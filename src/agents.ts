@@ -354,6 +354,23 @@ export function loadAgentsChecked(cwd: string, env: NodeJS.ProcessEnv = process.
   return { agents: loaded.agents, problems: [...loaded.problems, ...loaded.agents.flatMap((a) => mcpWarnings(a, servers))] };
 }
 
+/**
+ * Why an agent may not start this profile itself, or undefined (ticket 376). A project profile lives in `<cwd>/.toriel/agents`, under
+ * the session's own write root, so an agent (or a cloned repository) can put one there; one that drops the directory scope (and with
+ * it the command sandbox) or pi's extensions (the permission gate among them) would let an agent start a less restricted copy of
+ * itself. The user's own profiles (`~/.config/toriel/agents`, protected) and the built-in ones may do both.
+ */
+export function projectProfileWidens(p: AgentProfile): string | undefined {
+  if (p.source !== "project") {
+    return undefined;
+  }
+  const what = [...(p.scope === "none" ? ["scope: none (no directory scope, no command sandbox)"] : []), ...(!p.extensions ? ["extensions: false (no permission gate)"] : [])];
+  if (what.length === 0) {
+    return undefined;
+  }
+  return `the agent profile "${p.name}" comes from this project (${p.file}) and sets ${what.join(" and ")}; an agent may not start a project profile that loosens its own limits. If you trust it, ask the user to move it to ~/.config/toriel/agents.`;
+}
+
 /** The agent called `name` for sessions in `cwd`; throws a message listing the choices when there is none. */
 export function findAgent(name: string, cwd: string, env: NodeJS.ProcessEnv = process.env): AgentProfile {
   const { agents } = loadAgents(cwd, env);
