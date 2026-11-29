@@ -46,6 +46,8 @@ export interface DaemonSession {
   compacting: boolean;
   dead: boolean;
   pendingDialog: boolean;
+  /** When a prompt was last handed to the child, cleared when a run starts or settles: a prompt in flight is busy (ticket 371). */
+  promptSentAt?: number;
   /** A spawn is in flight; prompts arriving meanwhile wait on `starting`. */
   spawning: boolean;
   starting?: Promise<void>;

@@ -96,6 +96,7 @@ describe("argument completion", () => {
     thinkingLevels: async () => ["off", "minimal", "low", "medium", "high"],
     groups: () => ["Work", "Home"],
     agents: () => [{ name: "explore", description: "look around" }],
+    presets: async () => ({ presets: [{ name: "github-review", grants: 2 }, { name: "build", grants: 1 }] as never[] }),
     mcpServers: async () => [
       { name: "mealie", detail: "connected, 12 tools (direct)" },
       { name: "freecad", detail: "failed (direct)" },
@@ -116,6 +117,7 @@ describe("argument completion", () => {
     assert.deepEqual(await suggest(ctx, "/new -n work -m glm"), ["-n work -m zai/glm-5.3-flash", "-n work -m zai/glm-5.3"]);
     assert.deepEqual(await suggest(ctx, "/new --model opus"), ["--model anthropic/claude-opus"]);
     assert.deepEqual(await suggest(ctx, "/new -a ex"), ["-a explore"]);
+    assert.deepEqual(await suggest(ctx, "/new -a explore --permissions git"), ["-a explore --permissions github-review"], "preset names after --permissions (ticket 358)");
   });
 
   describe("with Tab (an explicit request) after the command name, ticket 247", () => {

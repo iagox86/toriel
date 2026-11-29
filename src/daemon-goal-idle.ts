@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import { deliverToSession } from "./daemon-handlers-bridge.ts";
 import type { DaemonContext } from "./daemon-context.ts";
 import type { DaemonSession } from "./daemon-session.ts";
-import { IDLE_REMINDER_MS, IDLE_REMINDER_TYPE, IdleTimers, idleReminderLabel, idleReminderText, mayArm, settleStartsStretch } from "./goal-idle.ts";
+import { IDLE_REMINDER_MS, IDLE_REMINDER_TYPE, IdleTimers, idleReminderLabel, idleReminderText, mayArm, PROMPT_IN_FLIGHT_MS, settleStartsStretch, underHourlyCap } from "./goal-idle.ts";
 import { stateOf } from "./goals.ts";
 import { isParked, loadGroups } from "./groups.ts";
 import { errText } from "./util.ts";
@@ -18,6 +18,8 @@ export interface GoalIdleOptions {
   /** Whether the session is parked (default: the groups file and the session file's time). */
   parked?: (s: DaemonSession) => boolean;
   log?: (line: string) => void;
+  /** The clock (tests). */
+  now?: () => number;
 }
 
 function parkedNow(s: DaemonSession): boolean {
@@ -46,6 +48,9 @@ export class GoalIdleReminders {
   private readonly log: (line: string) => void;
   /** Sessions whose run's last assistant message stopped on an error: that settle starts no stretch. */
   private readonly errored = new Set<number>();
+  private readonly now: () => number;
+  /** When reminders were delivered, across sessions, for the hourly cap (ticket 369); only the last hour is kept. */
+  private sentAt: number[] = [];
 
   constructor(ctx: () => DaemonContext, opts: GoalIdleOptions = {}) {
     this.ctx = ctx;
@@ -53,6 +58,7 @@ export class GoalIdleReminders {
     this.budget = opts.budget ?? (() => undefined);
     this.parked = opts.parked ?? parkedNow;
     this.log = opts.log ?? (() => {});
+    this.now = opts.now ?? Date.now;
     this.timers = new IdleTimers({ delayMs: this.delayMs, fire: (id) => void this.fire(id) });
   }
 
@@ -91,7 +97,7 @@ export class GoalIdleReminders {
       return;
     }
     if (mayArm(this.facts(s)) && this.timers.arm(s.id)) {
-      this.log(`session ${s.id}: goal still open at the end of the run; reminding in ${Math.round(this.delayMs / 60_000)}m if it stays idle`);
+      this.log(`session ${s.id}: goal still open at the end of the run; reminding in ${Math.max(1, Math.round(this.delayMs / 60_000))}m if it stays idle`);
     }
   }
 
@@ -146,8 +152,19 @@ export class GoalIdleReminders {
       drop(held);
       return;
     }
-    // checked right before the delivery, with nothing awaited in between: a reminder must never land mid-run
-    if (s.streaming || s.compacting || s.pendingDialog || s.held || s.spawning || s.starting) {
+    const now = this.now();
+    if (!underHourlyCap(this.sentAt, now)) {
+      drop("the hourly cap on idle reminders across sessions is reached");
+      return;
+    }
+    // deliverToSession would await this; done first, so the busy check below is the last thing before the delivery (ticket 371)
+    if (s.sessionBridge === undefined) {
+      await c.children.detectBridge(s);
+    }
+    // checked right before the delivery, with nothing awaited in between: a reminder must never land mid-run. A prompt sent
+    // whose run has not started yet counts too (ticket 371): its agent_start is on the way, and the reminder would join that run
+    const inFlight = s.promptSentAt !== undefined && this.now() - s.promptSentAt < PROMPT_IN_FLIGHT_MS;
+    if (!mayArm(this.facts(s)) || s.streaming || s.compacting || s.pendingDialog || s.held || s.spawning || s.starting || inFlight) {
       drop("the session is busy");
       return;
     }
@@ -155,6 +172,7 @@ export class GoalIdleReminders {
     const minutes = Math.max(1, Math.round(this.delayMs / 60_000));
     const label = idleReminderLabel(minutes);
     this.timers.fired(id, true);
+    this.sentAt = [...this.sentAt.filter((t) => now - t < 60 * 60_000), now];
     try {
       await deliverToSession(c, s, idleReminderText(goal?.text ?? "", minutes), { type: IDLE_REMINDER_TYPE, data: { label }, label });
       this.log(`session ${id}: ${label}`);

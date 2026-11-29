@@ -23,7 +23,7 @@ function unmentionedCommands(names: Iterable<string>, text: string): string[] {
   const missing: string[] = [];
   for (const name of new Set(names)) {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    if (!new RegExp(`/${escaped}(?![\\w-])`).test(text)) {
+    if (!new RegExp(`(?<![\\w./~-])/${escaped}(?![\\w-])`).test(text)) {
       missing.push(name);
     }
   }

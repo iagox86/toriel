@@ -1,7 +1,10 @@
 // The idle goal reminder (ticket 361): the pure arm/cancel rules and timers, then the daemon wiring against the fake pi.
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { IdleTimers, idleReminderText, mayArm, settleStartsStretch } from "../src/goal-idle.ts";
+import { IDLE_REMINDER_HOURLY_CAP, IdleTimers, idleReminderText, mayArm, settleStartsStretch, underHourlyCap } from "../src/goal-idle.ts";
+import { GoalIdleReminders } from "../src/daemon-goal-idle.ts";
+import type { DaemonContext } from "../src/daemon-context.ts";
+import type { DaemonSession } from "../src/daemon-session.ts";
 import { type Harness, type Msg, startDaemon, until } from "./helpers.ts";
 
 /** IdleTimers on a hand-driven clock: `due()` runs the timers that would have gone off. */
@@ -92,6 +95,14 @@ describe("idle goal reminder: the rules (ticket 361)", () => {
     assert.equal(timers.armed(3) || timers.armed(4) || timers.armed(5), false);
   });
 
+  it("delivers at most IDLE_REMINDER_HOURLY_CAP reminders in any hour across sessions (ticket 369)", () => {
+    const hour = 60 * 60_000;
+    const full = Array.from({ length: IDLE_REMINDER_HOURLY_CAP }, (_, i) => 1000 + i);
+    assert.equal(underHourlyCap(full.slice(1), 2000), true);
+    assert.equal(underHourlyCap(full, 2000), false);
+    assert.equal(underHourlyCap(full, 1000 + hour), true, "the oldest has left the hour");
+  });
+
   it("a new IdleTimers (a daemon restart) has nothing armed: nothing is read back", () => {
     const { timers } = manual();
     assert.equal(timers.armed(1), false);
@@ -106,6 +117,66 @@ afterEach(async () => {
 
 const isSettled = (m: Msg) => m.type === "event" && m.event?.type === "agent_settled";
 const isReminder = (m: Msg) => m.type === "event" && m.event?.type === "message_end" && m.event.message?.customType === "toriel-idle-reminder";
+
+describe("idle goal reminder: delivery guards (tickets 369, 371)", () => {
+  /** A live, settled session with an open goal, in a context just big enough for the reminder service. */
+  function rig(opts: { now: () => number; bridge?: boolean }) {
+    const sent: string[] = [];
+    const s = { id: 1, sessionId: "u1", dead: false, streaming: false, compacting: false, pendingDialog: false, spawning: false, sessionBridge: opts.bridge, child: { prompt: async (text: string) => void sent.push(text) } } as unknown as DaemonSession;
+    let detected = 0;
+    const ctx = {
+      goals: { get: () => ({ text: "ship it", setAt: 1 }) },
+      subagents: { isSubagent: () => false },
+      presence: { has: () => false },
+      registry: { get: () => s, all: () => [s] },
+      bridges: { shouldWarnLegacy: () => false },
+      children: {
+        detectBridge: async (x: DaemonSession) => {
+          detected++;
+          // a prompt lands while the bridge is looked for: the window ticket 371 closes
+          x.streaming = true;
+          x.sessionBridge = false;
+          return false;
+        },
+      },
+    } as unknown as DaemonContext;
+    const reminders = new GoalIdleReminders(() => ctx, { delayMs: 5, parked: () => false, now: opts.now });
+    return { s, sent, reminders, detected: () => detected };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 40));
+
+  it("does not deliver into a prompt that was sent but whose run has not started", async () => {
+    const { s, sent, reminders } = rig({ now: () => 10_000, bridge: false });
+    s.promptSentAt = 9_000;
+    reminders.onSettled(s);
+    await settle();
+    assert.deepEqual(sent, [], "the prompt in flight counts as busy");
+    s.promptSentAt = undefined;
+    reminders.goalChanged("u1", "set");
+    await settle();
+    assert.equal(sent.length, 1, "with nothing in flight, the reminder goes");
+  });
+
+  it("looks for the session bridge before the busy check, so a run that starts meanwhile is seen", async () => {
+    const { s, sent, reminders, detected } = rig({ now: () => 10_000 });
+    reminders.onSettled(s);
+    await settle();
+    assert.equal(detected(), 1);
+    assert.deepEqual(sent, [], "the session turned busy during the await: dropped");
+  });
+
+  it("stops at the hourly cap across sessions", async () => {
+    let now = 0;
+    const { s, sent, reminders } = rig({ now: () => now, bridge: false });
+    for (let i = 0; i < IDLE_REMINDER_HOURLY_CAP + 1; i++) {
+      now += 60_000;
+      reminders.goalChanged("u1", "set");
+      await settle();
+      s.promptSentAt = undefined;
+    }
+    assert.equal(sent.length, IDLE_REMINDER_HOURLY_CAP);
+  });
+});
 
 async function liveSession(h: Harness) {
   const c = await h.connect();

@@ -290,17 +290,24 @@ export function refillDue(state: TipsState, readmeHash: string, now: number): bo
   return state.generated.filter((t) => !shown.has(tipId(t.text))).length < LOW_WATER;
 }
 
+/**
+ * A refill that adds fewer new tips than this counts as a failed one (ticket 368): its tips are kept, but the back-off applies, so a
+ * cheap model that only repeats what the backlog holds is not asked again on every tick.
+ */
+export const MIN_NEW_TIPS = 2;
+
 /** The backlog after a successful refill: a README change drops the old batch, the new tips go last, the oldest go past MAX_GENERATED. */
 export function withBatch(state: TipsState, batch: readonly string[], readmeHash: string, section: string | undefined, sectionCount: number, now: number): TipsState {
   const kept = state.generated.filter((t) => t.readme === readmeHash);
   const have = new Set(kept.map((t) => tipId(t.text)));
   const added = batch.filter((t) => !have.has(tipId(t))).map((text) => ({ text, readme: readmeHash, ...(section ? { section } : {}) }));
+  const thin = added.length < MIN_NEW_TIPS;
   return {
     ...state,
     generated: [...kept, ...added].slice(-MAX_GENERATED),
     sectionCursor: sectionCount > 0 ? (state.sectionCursor + 1) % sectionCount : 0,
-    failures: 0,
-    lastError: undefined,
+    failures: thin ? state.failures + 1 : 0,
+    lastError: thin ? `the refill added ${added.length} new ${added.length === 1 ? "tip" : "tips"}; the rest repeated the backlog` : undefined,
     lastAttempt: now,
   };
 }

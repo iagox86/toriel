@@ -27,6 +27,7 @@ export async function deliverToSession(ctx: DaemonContext, s: DaemonSession, bod
   if (s.sessionBridge === undefined) {
     await ctx.children.detectBridge(s);
   }
+  s.promptSentAt = Date.now();
   if (s.sessionBridge) {
     const id = ctx.bridges.newId();
     ctx.bridges.track(s.id, { id, text: body, ...(kind?.label ? { label: kind.label } : {}) });

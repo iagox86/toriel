@@ -4,11 +4,11 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { loadAgents } from "./agents.ts";
+import { agentDirs, loadAgents } from "./agents.ts";
 import { CHAT_COMMANDS } from "./bridge/chat-commands.ts";
 import { SESSION_COMMANDS, SWITCHER_COMMANDS } from "./commands.ts";
 import { SETTINGS_TEMPLATE } from "./settings-file.ts";
-import { loadSettings, resolveChildConfig } from "./settings.ts";
+import { loadSettings, resolveChildConfig, settingsFile } from "./settings.ts";
 import { runSummarizer } from "./summarize.ts";
 import {
   EMPTY_TIPS,
@@ -58,6 +58,8 @@ export interface TipServiceOptions {
   docs?: () => TipDocs;
   /** The tips made from the code and docs, with no model. */
   derived?: (readme: string) => Tip[];
+  /** What else the derived tips depend on, as a string that changes when it does (default: settings and agent profile times; ticket 370). */
+  derivedStamp?: () => string;
   log?: (line: string) => void;
   now?: () => number;
   random?: () => number;
@@ -86,6 +88,30 @@ export function derivedTips(readme: string): Tip[] {
   ];
 }
 
+/**
+ * A stamp of what derivedTips reads besides the README (ticket 370): the settings file (chat tips) and the user's agent profiles.
+ * Their modification times, so a new profile or chat set up shows in the tips without a daemon restart.
+ */
+export function derivedStamp(): string {
+  const mtime = (p: string): string => {
+    try {
+      return String(fs.statSync(p).mtimeMs);
+    } catch {
+      return "-";
+    }
+  };
+  const agents = agentDirs(os.homedir()).dirs.find(([, source]) => source === "user")?.[0];
+  let profiles: string[] = [];
+  if (agents) {
+    try {
+      profiles = fs.readdirSync(agents).sort().map((f) => `${f}:${mtime(path.join(agents, f))}`);
+    } catch {
+      profiles = [];
+    }
+  }
+  return [mtime(settingsFile()), ...profiles].join("|");
+}
+
 export function tipsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return env.TORIEL_TIPS !== "0" && loadSettings().settings.tips !== false;
 }
@@ -93,7 +119,7 @@ export function tipsEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 export class TipService {
   private state: TipsState;
   private running?: Promise<void>;
-  private derivedCache?: { readme: string; tips: Tip[] };
+  private derivedCache?: { readme: string; stamp: string; tips: Tip[] };
   private readonly o: Required<Omit<TipServiceOptions, "file">> & { file: string };
 
   constructor(opts: TipServiceOptions) {
@@ -107,6 +133,7 @@ export class TipService {
       busy: opts.busy ?? (() => false),
       docs: opts.docs ?? readDocs,
       derived: opts.derived ?? derivedTips,
+      derivedStamp: opts.derivedStamp ?? (opts.derived ? () => "" : derivedStamp),
       log: opts.log ?? (() => {}),
       now: opts.now ?? Date.now,
       random: opts.random ?? Math.random,
@@ -128,7 +155,8 @@ export class TipService {
   }
 
   private pool(readme: string): Tip[] {
-    if (this.derivedCache?.readme !== readme) {
+    const stamp = this.o.derivedStamp();
+    if (this.derivedCache?.readme !== readme || this.derivedCache.stamp !== stamp) {
       let derived: Tip[];
       try {
         derived = this.o.derived(readme);
@@ -136,7 +164,7 @@ export class TipService {
         this.o.log(`tips: the derived tips failed: ${errText(err)}`);
         derived = [];
       }
-      this.derivedCache = { readme, tips: derived };
+      this.derivedCache = { readme, stamp, tips: derived };
     }
     const model = this.state.generated.map((t) => ({ text: t.text, source: "model" as const }));
     return tipPool([model, SHIPPED_TIPS.map((text) => ({ text, source: "shipped" as const })), this.derivedCache.tips]);
@@ -191,7 +219,7 @@ export class TipService {
         throw new Error(`no usable tips in the reply (${rejected} rejected)`);
       }
       this.state = withBatch(this.state, tips, readmeHash, section?.heading, sections.length, this.o.now());
-      this.o.log(`tips: ${model} wrote ${tips.length} tips${section ? ` from the README and "${section.heading}"` : ""}${rejected > 0 ? ` (${rejected} rejected)` : ""}`);
+      this.o.log(`tips: ${model} wrote ${tips.length} tips${section ? ` from the README and "${section.heading}"` : ""}${rejected > 0 ? ` (${rejected} rejected)` : ""}${this.state.failures > 0 ? `; ${this.state.lastError}, so the next refill waits (${this.state.failures} in a row)` : ""}`);
     } catch (err) {
       this.state = withFailure(this.state, errText(err), this.o.now());
       this.o.log(`tips: refill with ${model} failed (${this.state.failures} in a row): ${errText(err)}`);

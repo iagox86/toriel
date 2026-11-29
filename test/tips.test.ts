@@ -165,6 +165,18 @@ describe("when the backlog refills", () => {
     assert.equal(after.sectionCursor, 1, "the next refill reads the next section");
   });
 
+  it("counts a refill that adds almost nothing new as a failure, keeping what it added, so the back-off applies (ticket 368)", () => {
+    const full = state(20, 20 - LOW_WATER + 1);
+    const repeated = full.generated.slice(0, 5).map((t) => t.text);
+    const after = withBatch(full, [...repeated, "one new tip about /park"], "r1", undefined, 0, 7);
+    assert.equal(after.failures, 1);
+    assert.match(after.lastError ?? "", /added 1 new tip; the rest repeated the backlog/);
+    assert.ok(after.generated.some((t) => t.text === "one new tip about /park"), "the new one is kept");
+    assert.equal(refillDue(after, "r1", 7 + 30 * 60_000), false, "and the next refill waits");
+    const fresh = withBatch(after, ["tip a about /fork", "tip b about /park"], "r1", undefined, 0, 8);
+    assert.equal(fresh.failures, 0, "a refill that adds MIN_NEW_TIPS resets it");
+  });
+
   it("backs off after a failure, longer each time", () => {
     const failed = withFailure(state(0), "timed out", 0);
     assert.equal(refillDue(failed, "r1", 30 * 60_000), false, "half an hour after one failure");
@@ -180,7 +192,7 @@ describe("when the backlog refills", () => {
 });
 
 describe("the daemon's tip service", () => {
-  const setup = (opts: { model?: string; enabled?: boolean; reply?: () => Promise<string> } = {}) => {
+  const setup = (opts: { model?: string; enabled?: boolean; reply?: () => Promise<string>; stamp?: () => string; derived?: () => Tip[] } = {}) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-tips-"));
     const file = path.join(dir, "tips.json");
     const calls: string[] = [];
@@ -190,7 +202,8 @@ describe("the daemon's tip service", () => {
       model: () => opts.model,
       enabled: () => opts.enabled ?? true,
       docs: () => ({ readme, reference: "## Keys\nctrl-n makes a session\n" }),
-      derived: () => tips("a derived tip about /park"),
+      derived: opts.derived ?? (() => tips("a derived tip about /park")),
+      ...(opts.stamp ? { derivedStamp: opts.stamp } : {}),
       generate: async (input, _prompt, model) => {
         calls.push(`${model}: ${input.length}`);
         return opts.reply ? opts.reply() : JSON.stringify(Array.from({ length: 12 }, (_, i) => `model tip ${i}: /fork makes a copy.`));
@@ -199,6 +212,22 @@ describe("the daemon's tip service", () => {
     });
     return { dir, file, calls, service, setReadme: (r: string) => (readme = r) };
   };
+
+  it("rebuilds the derived tips when what they read besides the README changes (ticket 370)", () => {
+    let stamp = "a";
+    let built = 0;
+    const t = setup({ stamp: () => stamp, derived: () => (built++, tips("a derived tip about /park")) });
+    try {
+      t.service.next({ startup: true });
+      t.service.next({ startup: false });
+      assert.equal(built, 1, "cached while nothing changed");
+      stamp = "b";
+      t.service.next({ startup: false });
+      assert.equal(built, 2, "a new agent profile or chat set up: built again");
+    } finally {
+      fs.rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
 
   it("serves the built-in tips with no cheap lane, and calls no model", async () => {
     const t = setup();

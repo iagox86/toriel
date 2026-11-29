@@ -578,6 +578,24 @@ describe("daemon: who may change grants", () => {
   });
 });
 
+describe("daemon: /new --permissions (ticket 358)", () => {
+  it("starts a session on a preset, whose grants apply from the first prompt; an unknown preset starts nothing", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, "review:\n  - { surface: bash, pattern: gh pr view * }\n");
+    const c = await controller(h);
+    await c.request({ type: "permission_preset", action: "reload" });
+    const r = await c.request({ type: "spawn", cwd: h.dir, preset: "review", ready: true });
+    assert.deepEqual(r.preset.added, ['bash "gh pr view *"']);
+    const check = await c.request({ type: "permission_check", uuid: r.uuid, grants: [{ surface: "bash", pattern: "gh pr view 12" }] });
+    assert.equal(check.allow, true, "bound before the first prompt");
+    const before = c.sessions().length;
+    await assert.rejects(c.request({ type: "spawn", cwd: h.dir, preset: "reveiw" }), /no preset reveiw \(did you mean review\?\)/);
+    assert.equal(c.sessions().length, before, "nothing was started");
+  });
+});
+
 describe("daemon: connections from inside a session (ticket 375)", () => {
   /** Runs a separate process that connects to the daemon, sends `list` and then `cmd`, and prints the reply to `cmd`. */
   function peer(h: Harness, env: Record<string, string>, cmd: Record<string, unknown>): Promise<Msg> {

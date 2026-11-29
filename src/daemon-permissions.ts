@@ -13,7 +13,7 @@ import { piAgentDir } from "./pi-dir.ts";
 import { chatTokenFile, sensitiveFiles } from "./sensitive-files.ts";
 import { pathActionAny, permissionConfig } from "./resources.ts";
 import { loadSettings } from "./settings.ts";
-import type { GrantView, PermissionGrantSpec, PresetView } from "./shared.ts";
+import type { GrantView, PermissionGrantSpec, PresetLoadSummary, PresetView } from "./shared.ts";
 import { fmtClock, parseDurationText } from "./when.ts";
 
 export function viewOfGrant(ctx: DaemonContext, g: Grant): GrantView {
@@ -503,23 +503,30 @@ export function handlePermissionPreset(ctx: DaemonContext, cmd: Cmd<"permission_
     newPreset(ctx, res, uuid, name);
     return;
   }
+  const summary = presetLoadSummary(ctx, name);
+  ctx.grants.presetSet(uuid, name);
+  log(`permission preset ${name} loaded in session ${uuid}: ${summary.added.length + summary.skipped.length} grant(s)`);
+  ctx.hub.broadcastSessions();
+  res(true, undefined, summary);
+}
+
+/** What loading preset `name` grants, with its warnings (`load`, and `/new --permissions`, ticket 358); throws for a preset that cannot be used. */
+export function presetLoadSummary(ctx: DaemonContext, name: string): PresetLoadSummary {
+  const book = ctx.presets;
   if (book.problem) {
     throw new Error(`${book.problem} - fix the file, then /permissions presets reload`);
   }
   const grants = book.get(name);
   if (!grants) {
     const suggest = didYouMean(name, book.names());
-    throw new Error(`no preset ${name}${suggest ? ` (did you mean ${suggest}?)` : ""}: /permissions new ${name} makes one from this session's grants`);
+    throw new Error(`no preset ${name}${suggest ? ` (did you mean ${suggest}?)` : ""}: /permissions new ${name} makes one from a session's grants`);
   }
   const config = permissionConfig(piAgentDir());
   const denied = grants.filter((g) => deniedByPolicy(config, g)).map(specText);
   // a planted bare "*" is a stored blanket yes: the user typed the load, but the file sourced the grant
   const wildcards = grants.filter((g) => g.pattern === "*").map(specText);
   const skipped = grants.filter((g) => isCappedSurface(g.surface)).map((g) => `${specText(g)} (a file-path grant comes only from answering a prompt)`);
-  ctx.grants.presetSet(uuid, name);
-  log(`permission preset ${name} loaded in session ${uuid}: ${grants.length} grant(s)`);
-  ctx.hub.broadcastSessions();
-  res(true, undefined, { name, added: grants.filter((g) => !isCappedSurface(g.surface)).map(specText), skipped, denied, ...(wildcards.length > 0 ? { wildcardWarning: wildcards.join(", ") } : {}) });
+  return { name, added: grants.filter((g) => !isCappedSurface(g.surface)).map(specText), skipped, denied, ...(wildcards.length > 0 ? { wildcardWarning: wildcards.join(", ") } : {}) };
 }
 
 /**
