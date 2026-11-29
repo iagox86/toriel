@@ -114,8 +114,8 @@ export class ChildManager {
   });
   /** Injects handed to session bridges and not yet seen in a transcript, so strip re-syncs keep them visible. */
   private readonly bridges: BridgeTracker;
-  /** Called when a session's run settles or its compaction ends (the daemon uses it to wake waiting schedules). */
-  onSettled?: (s: DaemonSession) => void;
+  /** Called when a session's run settles (`aborted` from pi's agent_settled) or its compaction ends (`compaction`); the daemon uses it to wake waiting schedules. */
+  onSettled?: (s: DaemonSession, info?: { aborted?: boolean; compaction?: boolean }) => void;
   /** Called with the name pi reports for a session that has a wanted name, on every refresh (the naming authority re-asserts it when they differ). */
   onNameObserved?: (s: DaemonSession, observed: string | undefined) => void;
   /** Processes that have been spawned but whose start has not finished: not on any session yet, so a shutdown must find them here. */
@@ -897,7 +897,7 @@ export class ChildManager {
     } else if (type === "agent_settled") {
       s.streaming = false;
       s.runSince = undefined;
-      this.onSettled?.(s);
+      this.onSettled?.(s, { aborted: event.aborted === true });
       // no tool can still be asking once the turn is over
       this.clearDialog(s);
       // the settle and the streaming flag land together: a list picked up beside the settle's events must not flag a run
@@ -912,7 +912,7 @@ export class ChildManager {
       // a manual compaction runs outside any agent run, so agent_settled would not clear it
       s.compacting = false;
       this.hub.broadcastSessions();
-      this.onSettled?.(s);
+      this.onSettled?.(s, { compaction: true });
       // compaction can move the active branch off the name entry, so pi reports an older name: look now, not at the next settle
       if (s.wantedName !== undefined) {
         void this.refreshMeta(s).then(() => this.hub.broadcastSessions());

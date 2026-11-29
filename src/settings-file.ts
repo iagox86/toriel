@@ -47,6 +47,7 @@ export const SETTINGS_TEMPLATE: readonly Group[] = [
       { key: "permissionNotifications", value: true, comment: ["Send a desktop notification (notify-send) when a permission prompt or a plan approval waits in a session that is not on screen.", "A failed send is only logged."] },
       { key: "permissionNotificationsCritical", value: false, comment: ["Send those notifications as critical urgency, which most desktops keep on screen until dismissed."] },
       { key: "trashRetentionDays", value: 90, comment: ["Deleted sessions, and rewind and clear backups, stay in the trash this many days. 0 = keep forever."] },
+      { key: "tips", value: true, comment: ["Show a tip about toriel at startup (/tip shows another). The cheap lane (agentLanes.cheap) writes more tips from the README", "now and then, in the background. false = no startup tip and no model calls for tips; /tip still shows the built-in ones."] },
     ],
   },
   {

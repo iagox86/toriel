@@ -159,17 +159,25 @@ describe("switcher spawn anchor (ticket 326)", () => {
 describe("switcher marker precedence (ticket 258)", () => {
   it("a done goal's check outranks the streaming spinner and the dead, compacting and inactive markers", () => {
     for (const state of ["streaming", "dead", "compacting", "inactive"] as const) {
-      assert.equal(markerOf({ ...session(`d-${state}`, undefined, state), goal: "ship it", goalDone: true }), "\u2713", state);
+      assert.equal(markerOf({ ...session(`d-${state}`, undefined, state), goal: "ship it", goalState: "done" }), "\u2713", state);
     }
   });
 
   it("waiting on permission (!) outranks the done check, which beats the state markers, and a streaming row shows a spinner", () => {
-    assert.equal(markerOf({ ...session("w", undefined), note: WAITING_NOTE, goal: "ship it", goalDone: true }), "!");
-    assert.equal(markerOf({ ...session("f-x", undefined), subagentFail: true, goal: "ship it", goalDone: true }), "x", "the subagent's x outranks the done check");
+    assert.equal(markerOf({ ...session("w", undefined), note: WAITING_NOTE, goal: "ship it", goalState: "done" }), "!");
+    assert.equal(markerOf({ ...session("f-x", undefined), subagentFail: true, goal: "ship it", goalState: "done" }), "x", "the subagent's x outranks the done check");
     assert.equal(markerOf(session("d", undefined, "dead")), "x");
     assert.equal(markerOf(session("i", undefined, "inactive")), "-");
     const frame = markerOf(session("s", undefined, "streaming"));
     assert.ok(FRAMES.has(frame), `a streaming row spins (got ${JSON.stringify(frame)})`);
+  });
+
+  it("a failed goal is a red x, a goal that needs help an amber ?, ranked below ! and above the done check (tickets 355, 360)", () => {
+    assert.equal(markerOf({ ...session("gf", undefined, "streaming"), goal: "g", goalState: "failed" }), "x");
+    assert.equal(markerOf({ ...session("gh", undefined, "streaming"), goal: "g", goalState: "needs-help" }), "?");
+    assert.equal(markerOf({ ...session("gw", undefined), note: WAITING_NOTE, goal: "g", goalState: "needs-help" }), "!", "a waiting prompt still comes first");
+    assert.equal(markerOf({ ...session("gx", undefined), subagentFail: true, goal: "g", goalState: "needs-help" }), "x", "an ended-badly x outranks the ?");
+    assert.equal(markerOf({ ...session("go", undefined, "inactive"), goal: "g", goalState: "open" }), "-", "an open goal leaves the state marker");
   });
 
   it("a sleeping session whose child is being started spins though it is not active yet (ticket 352)", () => {
@@ -182,7 +190,7 @@ describe("switcher row alignment (ticket 258)", () => {
   it("a done goal's dim codes are not counted as columns: the age column lines up with a plain row", () => {
     const sw = new Switcher();
     sw.sessions = [
-      { ...session("done-one", undefined), goal: "a longer goal than fourteen chars", goalDone: true },
+      { ...session("done-one", undefined), goal: "a longer goal than fourteen chars", goalState: "done" },
       session("plain-one", undefined),
     ];
     sw.refresh();

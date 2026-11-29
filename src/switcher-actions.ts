@@ -41,6 +41,7 @@ import { runPermissions } from "./permission-commands.ts";
 import { operateSchedule, showSchedules } from "./schedule-commands.ts";
 import { goalAction, requestGoal } from "./goals.ts";
 import { errText, fireAndReport } from "./util.ts";
+import { showTip } from "./tip-command.ts";
 
 const LOCK_BITS = 64 | 128; // kitty caps_lock / num_lock, reported in the modifier field
 
@@ -239,10 +240,13 @@ export class SwitcherActions {
     }
     // also for a view that already existed: live events build a view without ever requesting a history (controller.ts), so its goal rows were never placed
     this.h.goalLines(s.key);
-    // opening the session is the acknowledgment of its finished goal (ticket 350): only this explicit open clears it, never an agent
-    // turn, a scheduled prompt or a daemon event; the clear leaves its "goal cleared" line (ticket 348)
-    if (s.goalDone && s.sessionId !== undefined) {
-      this.fire(this.h.request({ type: "goal", action: "clear", sessionId: s.sessionId }, 5000), "clearing the finished goal");
+    // opening the session is the acknowledgment of its finished goal (ticket 350), and of a failed one (ticket 355): only this explicit
+    // open clears it, never an agent turn, a scheduled prompt or a daemon event; the clear leaves its "goal cleared" line (ticket 348).
+    // A goal that needs help goes back to open (ticket 360), only if it is still the request this row showed (its stamp)
+    if ((s.goalState === "done" || s.goalState === "failed") && s.sessionId !== undefined) {
+      this.fire(this.h.request({ type: "goal", action: "clear", sessionId: s.sessionId }, 5000), `clearing the ${s.goalState === "done" ? "finished" : "failed"} goal`);
+    } else if (s.goalState === "needs-help" && s.sessionId !== undefined) {
+      this.fire(this.h.request({ type: "goal", action: "ack", sessionId: s.sessionId, ...(s.goalAt !== undefined ? { at: s.goalAt } : {}) }, 5000), "acknowledging the goal's help request");
     }
     this.close();
     this.h.rebuildChat();
@@ -735,7 +739,7 @@ export class SwitcherActions {
   }
 
   /** The rest: help, listings, feedback, leaving, stopping the daemon. */
-  private miscCommands(): Pick<Record<SwitcherCommandName, CommandHandler>, "agents" | "feedback" | "mouse" | "help" | "exit" | "quit" | "kill-daemon" | "schedules" | "cancel" | "pause" | "resume" | "permissions" | "doctor" | "cd"> {
+  private miscCommands(): Pick<Record<SwitcherCommandName, CommandHandler>, "agents" | "feedback" | "mouse" | "help" | "exit" | "quit" | "kill-daemon" | "schedules" | "cancel" | "pause" | "resume" | "permissions" | "doctor" | "cd" | "tip"> {
     const leave = async () => {
       this.h.dispose();
     };
@@ -753,6 +757,7 @@ export class SwitcherActions {
       doctor: async (call) => runDoctorCommand(this.h, call),
       mouse: async (call) => this.h.setMouse(call.args[0] ?? ""),
       cd: async (call) => this.cd(call.args.join(" ")),
+      tip: async () => showTip(this.h),
       help: async () => {
         this.h.infoPanel.show(styleListing(listing(SWITCHER_COMMANDS)));
       },

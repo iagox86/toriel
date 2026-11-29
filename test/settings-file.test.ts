@@ -62,6 +62,7 @@ describe("the settings template", () => {
       permissionNotifications: true,
       permissionNotificationsCritical: false,
       codemode: false,
+      tips: true,
       trashRetentionDays: DEFAULT_TRASH_RETENTION_DAYS,
       scheduleUsagePause: DEFAULT_USAGE_PAUSE,
       scheduleDailyLimit: DEFAULT_LIMITS.dailyFires,

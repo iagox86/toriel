@@ -4,22 +4,28 @@ import type { GoalEvent, GoalSummary } from "./goals.ts";
 
 /** The line for one goal event, without the "toriel: " prefix the row adds. */
 export function goalLineText(e: GoalEvent): string {
+  const reason = e.reason ? ` - ${e.reason}` : "";
+  const byAgent = e.by === "agent" ? " (marked by the agent)" : "";
   switch (e.kind) {
     case "set":
       return `goal set: ${e.text}`;
     case "done":
-      return `goal done: ${e.text}${e.by === "agent" ? " (marked by the agent)" : ""}`;
+      return `goal done: ${e.text}${byAgent}`;
+    case "failed":
+      return `goal failed: ${e.text}${reason}${byAgent}`;
+    case "needs-help":
+      return `goal needs help: ${e.text}${reason}`;
     case "cleared":
       return `goal cleared: ${e.text}`;
   }
 }
 
-/** The session UUIDs whose goal changed between two sessions broadcasts: a new goal, a re-set or done (a new stamp), or a goal gone (cleared). */
+/** The session UUIDs whose goal changed between two sessions broadcasts: a new goal, a re-set or a new state (a new stamp), or a goal gone (cleared). */
 export function changedGoals(prev: Record<string, GoalSummary>, next: Record<string, GoalSummary>): string[] {
   const out: string[] = [];
   for (const [id, g] of Object.entries(next)) {
     const before = prev[id];
-    if (!before || before.at !== g.at || before.text !== g.text || before.done !== g.done) {
+    if (!before || before.at !== g.at || before.text !== g.text || before.state !== g.state) {
       out.push(id);
     }
   }
@@ -36,7 +42,7 @@ export function sameGoalEvents(a: readonly GoalEvent[], b: readonly GoalEvent[])
   if (a.length !== b.length) {
     return false;
   }
-  return a.every((e, i) => b[i].kind === e.kind && b[i].text === e.text && b[i].at === e.at && b[i].by === e.by);
+  return a.every((e, i) => b[i].kind === e.kind && b[i].text === e.text && b[i].at === e.at && b[i].by === e.by && b[i].reason === e.reason);
 }
 
 /** What placeGoalLines needs of an item: when it happened, and whether it is a goal row it put there. */

@@ -70,6 +70,8 @@ export const PERMISSIONS_FILE =process.env.TORIEL_PERMISSIONS ?? path.join(DATA_
 export const PUBLISHED_FILE = process.env.TORIEL_PUBLISHED ?? path.join(DATA_DIR, "toriel", "published.json");
 /** One goal text per session (ticket 258). */
 export const GOALS_FILE = process.env.TORIEL_GOALS ?? path.join(DATA_DIR, "toriel", "goals.json");
+/** The startup tips' backlog: model-written tips, which were shown, how the refills went (ticket 300). */
+export const TIPS_FILE = process.env.TORIEL_TIPS_FILE ?? path.join(DATA_DIR, "toriel", "tips.json");
 export const LINEAGE_FILE =process.env.TORIEL_LINEAGE ?? path.join(DATA_DIR, "toriel", "lineage.json");
 export const SESSION_AGENTS_FILE = process.env.TORIEL_SESSION_AGENTS ?? path.join(DATA_DIR, "toriel", "session-agents.json");
 export const HANDLED_FILE = process.env.TORIEL_HANDLED ?? path.join(DATA_DIR, "toriel", "handled-files.json");

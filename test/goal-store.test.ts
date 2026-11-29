@@ -28,15 +28,15 @@ describe("GoalStore", () => {
     a.load();
     assert.equal(a.get("s1"), undefined);
     assert.deepEqual(a.set("s1", "fix the flaky build"), { text: "fix the flaky build", setAt: 1234 });
-    assert.deepEqual(a.done("s1", "user"), { text: "fix the flaky build", setAt: 1234, done: true, doneAt: 1234, doneBy: "user" });
+    assert.deepEqual(a.done("s1", "user"), { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1234, stateBy: "user" });
     assert.equal(a.done("s-never", "user"), undefined);
 
     const b = new GoalStore(file);
     b.load();
-    assert.deepEqual(b.get("s1"), { text: "fix the flaky build", setAt: 1234, done: true, doneAt: 1234, doneBy: "user" });
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).goals.s1, { text: "fix the flaky build", setAt: 1234, done: true, doneAt: 1234, doneBy: "user" });
+    assert.deepEqual(b.get("s1"), { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1234, stateBy: "user" });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).goals.s1, { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1234, stateBy: "user" });
 
-    assert.deepEqual(b.clear("s1"), { text: "fix the flaky build", setAt: 1234, done: true, doneAt: 1234, doneBy: "user" });
+    assert.deepEqual(b.clear("s1"), { text: "fix the flaky build", setAt: 1234, state: "done", stateAt: 1234, stateBy: "user" });
     assert.equal(b.get("s1"), undefined);
 
     const c = new GoalStore(file);
@@ -73,12 +73,12 @@ describe("GoalStore", () => {
     const events = [
       { kind: "set", text: "fix the build", at: 100 },
       { kind: "done", text: "fix the build", at: 101, by: "agent" },
-      { kind: "cleared", text: "fix the build", at: 103 },
+      { kind: "cleared", text: "fix the build", at: 102 },
     ];
     assert.deepEqual(a.history("s1"), events, "a second done and a clear of nothing add no event");
     assert.deepEqual(a.summary(), {}, "a cleared goal is not in the summary");
     a.set("s2", "other");
-    assert.deepEqual(a.summary(), { s2: { text: "other", done: false, at: 104 } });
+    assert.deepEqual(a.summary(), { s2: { text: "other", state: "open", at: 103 } });
 
     const b = new GoalStore(file);
     b.load();
@@ -143,9 +143,9 @@ describe("the /goal line", () => {
 
   it("says what happened, in the words of the daemon's answer", () => {
     const rec = { text: "fix the flaky build", setAt: 1 } as const;
-    const done = { ...rec, done: true, doneAt: 2, doneBy: "user" as const };
+    const done = { ...rec, state: "done" as const, stateAt: 2, stateBy: "user" as const };
     assert.equal(goalNote("get", rec), "goal: fix the flaky build");
-    assert.equal(goalNote("get", { ...rec, done: true, doneAt: 2, doneBy: "agent" }), "goal: fix the flaky build (done, by the agent)");
+    assert.equal(goalNote("get", { ...rec, state: "done", stateAt: 2, stateBy: "agent" }), "goal: fix the flaky build (done, by the agent)");
     assert.equal(goalNote("set", rec), "goal set: fix the flaky build");
     assert.equal(goalNote("done", done), "goal marked done: fix the flaky build");
     assert.equal(goalNote("done", null), "no goal to mark done");
@@ -163,5 +163,85 @@ describe("the /goal line", () => {
     const src = {} as unknown as CompletionSources; // the goal completer looks nothing up
     assert.deepEqual(await spec.complete?.("do", src), ["done"]);
     assert.deepEqual(await spec.complete?.("fix the build", src), []);
+  });
+});
+
+describe("GoalStore: failed and needs help (tickets 355, 360)", () => {
+  const store = (start = 100) => {
+    const { dir, file } = fileOf();
+    stores.push(dir);
+    let now = start;
+    const s = new GoalStore(file, () => now++);
+    s.load();
+    return { s, file };
+  };
+
+  it("marks failed with a reason, as an event that keeps the reason, and a summary that says failed", () => {
+    const { s } = store();
+    s.set("s1", "ship it");
+    const rec = s.mark("s1", "failed", "agent", "the API was removed upstream");
+    assert.deepEqual(rec, { text: "ship it", setAt: 100, state: "failed", stateAt: 101, stateBy: "agent", reason: "the API was removed upstream" });
+    assert.deepEqual(s.history("s1").at(-1), { kind: "failed", text: "ship it", at: 101, by: "agent", reason: "the API was removed upstream" });
+    assert.deepEqual(s.summary(), { s1: { text: "ship it", state: "failed", at: 101 } });
+    assert.equal(goalNote("get", rec ?? null), "goal: ship it (failed, by the agent: the API was removed upstream)");
+  });
+
+  it("acknowledges needs help back to open with no event, and only while the stamp is the one the caller saw", () => {
+    const { s } = store();
+    s.set("s1", "fix the build");
+    const asked = s.mark("s1", "needs-help", "agent", "which branch?");
+    const seenAt = asked?.stateAt;
+    const events = s.history("s1").length;
+    assert.equal(s.acknowledge("s1", (seenAt ?? 0) - 1), undefined, "a stale stamp changes nothing");
+    assert.equal(s.get("s1")?.state, "needs-help");
+    const opened = s.acknowledge("s1", seenAt);
+    assert.equal(opened?.state, "open");
+    assert.equal(opened?.reason, undefined);
+    assert.equal(s.history("s1").length, events, "no event: seeing the request is not a goal change");
+    assert.notEqual(s.summary().s1?.at, seenAt, "but a new stamp, so the rows redraw");
+    assert.equal(s.acknowledge("s1"), undefined, "an open goal has nothing to acknowledge");
+  });
+
+  it("marking the same state with the same reason again changes nothing", () => {
+    const { s } = store();
+    s.set("s1", "g");
+    s.mark("s1", "needs-help", "agent", "a");
+    const at = s.get("s1")?.stateAt;
+    s.mark("s1", "needs-help", "agent", "a");
+    assert.equal(s.get("s1")?.stateAt, at);
+    s.mark("s1", "needs-help", "agent", "b");
+    assert.notEqual(s.get("s1")?.stateAt, at, "a new reason is a new request");
+  });
+
+  it("a fork of a goal that needs help starts open; done and failed copy as they are", () => {
+    const { s } = store();
+    s.set("a", "g");
+    s.mark("a", "needs-help", "agent", "which branch?");
+    s.copy("a", "fork");
+    assert.equal(s.get("fork")?.state, "open");
+    assert.equal(s.get("fork")?.reason, undefined);
+    s.mark("a", "failed", "agent", "gone");
+    s.copy("a", "fork2");
+    assert.equal(s.get("fork2")?.state, "failed");
+  });
+
+  it("reads an old goals.json (done: true) as done, and keeps the new event kinds across a restart", () => {
+    const { file } = store();
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        goals: { old: { text: "legacy", setAt: 1, done: true, doneAt: 2, doneBy: "agent" } },
+        log: { old: [{ kind: "needs-help", text: "legacy", at: 1, by: "agent", reason: "r" }, { kind: "failed", text: "legacy", at: 2, by: "agent", reason: "r" }, { kind: "bogus", text: "x", at: 3 }] },
+      }),
+    );
+    const s = new GoalStore(file);
+    s.load();
+    assert.deepEqual(s.get("old"), { text: "legacy", setAt: 1, state: "done", stateAt: 2, stateBy: "agent" });
+    assert.deepEqual(s.history("old").map((e) => e.kind), ["needs-help", "failed"]);
+  });
+
+  it("parses /goal failed as the user's mark, and a longer line as goal text", () => {
+    assert.deepEqual(goalAction("failed"), { action: "failed", text: "" });
+    assert.deepEqual(goalAction("failed to build"), { action: "set", text: "failed to build" });
   });
 });

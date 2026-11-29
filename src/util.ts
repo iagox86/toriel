@@ -96,6 +96,9 @@ export function onPathDirs(name: string, dirs: readonly string[]): boolean {
   });
 }
 
+/** ANSI escape sequences, CSI and OSC (what model-written text could use to repaint the terminal): gone. Strip these before oneLine, which would only turn the ESC into a space and leave "[31m" or "]8;;" junk behind. */
+export const stripAnsi = (text: string): string => text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+
 /** Text on one line, control characters (newlines, escapes) collapsed to a space: for what reaches a status line or a log from outside. */
 export const oneLine = (text: string): string => text.replace(/\p{Cc}+/gu, " ").trim();
 

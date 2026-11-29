@@ -293,6 +293,12 @@ describe("doctor checks", () => {
         fs.truncateSync(path.join(bundle, "session.jsonl"), 3 * 1024 ** 3);
         return { ...s.opts, feedbackDir: path.join(s.agentDir, "feedback"), startup: [] };
       })(),
+      (() => {
+        const s = setup({});
+        const tipsFile = path.join(s.agentDir, "tips.json");
+        fs.writeFileSync(tipsFile, JSON.stringify({ generated: [], shown: [], sectionCursor: 0, failures: 3, lastError: "timed out" }));
+        return { ...s.opts, tipsFile, startup: [] };
+      })(),
       setup({ mcpExtra: { broken: { exposure: "direct" } } }).opts,
       { ...setup({ mcpExtra: { busy: { command: "x" } } }).opts, mcpUsage: () => ({ sessions: 20, byServer: { busy: 10 }, declared: {} }) },
       { ...setup({}).opts, cacheReport: () => ({ byModel: { "litellm/local-model": { longSessions: 5, cachedCalls: 0 } } }) },
@@ -512,6 +518,21 @@ describe("doctor checks", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("tips-refill: a note once the cheap lane has failed to write tips three times in a row, and nothing before (ticket 300)", () => {
+    const s = setup({});
+    const tipsFile = path.join(s.agentDir, "tips.json");
+    const find = (failures: number) => {
+      fs.writeFileSync(tipsFile, JSON.stringify({ generated: [], shown: [], sectionCursor: 0, failures, lastError: "no usable tips in the reply" }));
+      return collectFindings({ ...s.opts, tipsFile, startup: [] }).filter((f) => f.id === "tips-refill");
+    };
+    assert.deepEqual(find(2), []);
+    const found = find(3);
+    assert.equal(found.length, 1);
+    assert.equal(found[0]?.advisory, true, "a note: tips are not a setup problem");
+    assert.match(found[0]?.message ?? "", /last 3 tries[\s\S]*no usable tips in the reply[\s\S]*tips: false/);
+    assert.deepEqual(collectFindings({ ...s.opts, startup: [] }).filter((f) => f.id === "tips-refill"), [], "no tips file given: nothing to say");
   });
 
   it("mcp-yaml: an entry of mcp.yaml that cannot be used is named, with why (ticket 216)", () => {
@@ -836,7 +857,7 @@ describe("doctor report", () => {
     assert.match(text, /Required: all 5 ok/);
     assert.match(text, /Recommended: all 7 ok/);
     assert.doesNotMatch(text, / ok {7}/);
-    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(22 ok\)/);
+    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(23 ok\)/);
   });
 });
 
@@ -865,7 +886,7 @@ describe("doctor report colours", () => {
   it("colours the compact report too, with the passing checks' count dim", () => {
     const coloured = renderDoctor(checks(), { compact: true, style: ANSI_STYLE });
     assert.match(coloured, /Required\x1b\[22m: \x1b\[32mall 5 ok\x1b\[39m/);
-    assert.match(coloured, /\x1b\[2m {2}\(22 ok\)\x1b\[22m/);
+    assert.match(coloured, /\x1b\[2m {2}\(23 ok\)\x1b\[22m/);
   });
 });
 

@@ -20,7 +20,7 @@ import { buildInfo } from "./build-id.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { checkGatewaysAtStart } from "./litellm-models.ts";
 import { piAgentDir } from "./pi-dir.ts";
-import { GOALS_FILE, LITELLM_CACHE_FILE, LOG, PERMISSIONS_FILE, PID_FILE, PROFILE, PUBLISHED_FILE, SCHEDULES_FILE, SANDBOX_TMP_DIR, SHARED_DIR, SOCK, TRASH_DIR } from "./config.ts";
+import { GOALS_FILE, TIPS_FILE, LITELLM_CACHE_FILE, LOG, PERMISSIONS_FILE, PID_FILE, PROFILE, PUBLISHED_FILE, SCHEDULES_FILE, SANDBOX_TMP_DIR, SHARED_DIR, SOCK, TRASH_DIR } from "./config.ts";
 import { BridgeTracker } from "./daemon-bridge.ts";
 import { ChildManager } from "./daemon-children.ts";
 import type { DaemonContext } from "./daemon-context.ts";
@@ -51,8 +51,10 @@ import { DEFAULT_TRASH_RETENTION_DAYS, loadSettings } from "./settings.ts";
 import { ensureSettingsFile } from "./settings-file.ts";
 import { PROTOCOL, type UsageReport } from "./shared.ts";
 import { AutoNamer } from "./daemon-autoname.ts";
+import { TipService } from "./daemon-tips.ts";
 import { DaemonNaming } from "./daemon-naming.ts";
 import { errText, rotateLog } from "./util.ts";
+import { GoalIdleReminders, goalIdleDelay } from "./daemon-goal-idle.ts";
 
 /** Wire the daemon's collaborators together; `shutdown` is late-bound because they need each other first. */
 /** A whole number of milliseconds from an env var; anything else (unset, negative, not a number) is undefined. */
@@ -122,26 +124,36 @@ function createContext(shutdown: () => void): DaemonContext {
     },
   );
   const naming = new DaemonNaming(registry, hub);
-  const ctx: DaemonContext = { registry, hub, children, presence, bridges, scheduler, watches: new WatchManager(scheduler, new FileWatcher()), grants, published: new PublishedStore(PUBLISHED_FILE), goals: new GoalStore(GOALS_FILE), subagents: new SubagentManager(() => ctx, subagentLimits, subagentKeepMs(startSettings, process.env.TORIEL_SUBAGENT_KEEP_MS)), naming, shutdown };
+  const ctx: DaemonContext = { registry, hub, children, presence, bridges, scheduler, watches: new WatchManager(scheduler, new FileWatcher()), grants, published: new PublishedStore(PUBLISHED_FILE), goals: new GoalStore(GOALS_FILE), tips: new TipService({ file: TIPS_FILE, log, busy: () => registry.all().some((s) => s.streaming) }), subagents: new SubagentManager(() => ctx, subagentLimits, subagentKeepMs(startSettings, process.env.TORIEL_SUBAGENT_KEEP_MS)), naming, shutdown };
   // a session going idle is what a waiting schedule is looking for, and what starts a gap loop's countdown
   const autoNamer = new AutoNamer(naming, { log });
-  children.onSettled = (s) => {
+  // the idle goal reminder (ticket 361): held by the same usage budget as scheduled runs; timers live in memory only
+  ctx.goalIdle = new GoalIdleReminders(() => ctx, { delayMs: goalIdleDelay(), budget: (uuid) => host.budget?.(uuid), log });
+  children.onSettled = (s, info) => {
     ctx.subagents.onSettled(s);
+    ctx.goalIdle?.onSettled(s, info);
     void autoNamer.onSettled(s);
     if (s.sessionId) {
       ctx.scheduler.runFinished(s.sessionId);
     }
     ctx.scheduler.poke();
   };
-  children.onAssistantMessage = (s, message) => ctx.subagents.onMessage(s, message);
+  children.onAssistantMessage = (s, message) => {
+    ctx.subagents.onMessage(s, message);
+    ctx.goalIdle?.noteAssistant(s, message?.stopReason);
+  };
   children.onActivity = (s) => ctx.subagents.onActivity(s);
   children.onRunStart = (s) => {
+    ctx.goalIdle?.onRunStart(s);
     if (s.sessionId && ctx.published.takeResume(s.sessionId)) {
       log(`session ${s.id} is in use again: published to chat again (it was published when parked)`);
       ctx.hub.broadcastSessions();
     }
   };
-  children.onStopped = (s, crash) => ctx.subagents.onStopped(s, crash);
+  children.onStopped = (s, crash) => {
+    ctx.goalIdle?.forget(s);
+    ctx.subagents.onStopped(s, crash);
+  };
   children.onNameObserved = (s, observed) => naming.noteObserved(s, observed);
   return ctx;
 }
@@ -233,6 +245,10 @@ async function main(): Promise<void> {
   // timed grants lapse by themselves (the store never matches an expired one); this only says so
   const grantKeeper = setInterval(() => announceExpired(ctx, ctx.grants.sweep()), 30_000);
   grantKeeper.unref();
+  // tips (ticket 300): a refill is never on the startup path; the first look waits two minutes, then one every half hour (each does nothing unless one is due and no session works)
+  const tipKeeper = setInterval(() => void ctx.tips?.maybeRefill(), 30 * 60_000);
+  tipKeeper.unref();
+  setTimeout(() => void ctx.tips?.maybeRefill(), 2 * 60_000).unref();
   // finished subagents leave the switcher after a grace window; the sweep reads lineage and file times, so it needs no state of its own
   const sweepSubagents = (): void => {
     ctx.subagents.sweep().catch((err: unknown) => log(`subagent sweep failed: ${errText(err)}`));

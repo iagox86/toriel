@@ -13,7 +13,7 @@ import { COMMAND_PROMPT_TYPE, LOCAL_COMMAND_TYPE } from "./daemon-bridge.ts";
 import { deliverToSession } from "./daemon-handlers-bridge.ts";
 import { digestHistory, readHistoryOf, sendHistory } from "./daemon-history.ts";
 import { answerText, recordDecision } from "./decision-log.ts";
-import type { GoalRecord } from "./goals.ts";
+import { type GoalRecord, stateOf } from "./goals.ts";
 import { autoOn, heldQueueTexts, type DaemonSession, type HeldPrompt, requireIdle } from "./daemon-session.ts";
 import { formatLocalCommand, type LocalResult, runLocal } from "./local-command.ts";
 import { log } from "./log.ts";
@@ -25,7 +25,7 @@ import { setSessionFileCwd } from "./session-header.ts";
 import { encodeLine } from "./shared.ts";
 import { fmtClock, fmtDuration, parseDurationText } from "./when.ts";
 import { MAX_DENY_MS, minDenyMs } from "./settings.ts";
-import { cleanSource, oneLine } from "./util.ts";
+import { cleanSource, oneLine, stripAnsi } from "./util.ts";
 
 /** The longest one stretch of timed auto mode (a forgotten one should not outlive the day). */
 const MAX_AUTO_MS = 24 * 3_600_000;
@@ -206,6 +206,11 @@ export function handlePublish(ctx: DaemonContext, cmd: Cmd<"publish">, res: Resp
 
 /** When the *user* marks a live session's goal done, the transcript says so, so the agent drops its own reminders (ticket 258). */
 export const GOAL_DONE_BY_USER_NOTICE = "Goal marked done by user (agent: if your goal was already marked done, ignore remaining goal reminders)";
+/** The same for a goal the user marks failed (ticket 355). */
+export const GOAL_FAILED_BY_USER_NOTICE = "Goal marked failed by user (agent: stop working towards it, and ignore remaining goal reminders)";
+
+/** A reason is one line like the goal itself (tickets 355, 360). */
+const reasonText = (raw: string | undefined): string => oneLine(stripAnsi(raw ?? "")).slice(0, 200);
 
 /** A goal is one status line, not a transcript: one line, controls gone, at most this many characters (ticket 258). */
 const GOAL_TEXT_MAX = 200;
@@ -222,7 +227,7 @@ export function handleGoal(ctx: DaemonContext, cmd: Cmd<"goal">, res: Responder)
   switch (cmd.action) {
     case "set": {
       // strip escape sequences first (oneLine turns a control character into a space, which would leave "[31m" junk in the row), then oneLine collapses newlines and the remaining control characters; the cap keeps a goal a status word
-      const text = oneLine((cmd.text ?? "").replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")).slice(0, GOAL_TEXT_MAX);
+      const text = oneLine(stripAnsi(cmd.text ?? "")).slice(0, GOAL_TEXT_MAX);
       if (!text) {
         throw new Error("set needs a text (what the session is working towards)");
       }
@@ -231,17 +236,46 @@ export function handleGoal(ctx: DaemonContext, cmd: Cmd<"goal">, res: Responder)
       log(`session ${cmd.sessionId}: goal set: ${oneLine(text).slice(0, 120)}`);
       break;
     }
-    case "done": {
-      record = ctx.goals.done(cmd.sessionId, by);
-      changed = record !== undefined;
-      if (record) {
-        log(`session ${cmd.sessionId}: goal marked done by ${by}`);
+    case "done":
+    case "fail":
+    case "needs_help": {
+      const state = cmd.action === "fail" ? "failed" : cmd.action === "needs_help" ? "needs-help" : "done";
+      const reason = reasonText(cmd.reason);
+      // a reason is the point of both (ticket 355: what the user reads instead of a dead goal; ticket 360: what to answer); only the user may fail a goal without saying why
+      if (state === "needs-help" && by !== "agent") {
+        throw new Error("only the agent marks a goal as needing help (the user answers it by writing to the session)");
+      }
+      if ((state === "needs-help" || (state === "failed" && by === "agent")) && !reason) {
+        throw new Error(`${cmd.action} needs a reason (one line: ${state === "failed" ? "why the goal cannot be achieved" : "what you need from the user"})`);
+      }
+      const before = ctx.goals.get(cmd.sessionId);
+      // done and failed are the end: an agent cannot reopen one by asking for help or failing a goal the user saw done, nor mark a
+      // failed one done (the user's red x would turn green); the user keeps full control (done, fail, clear)
+      if (by === "agent" && before && (stateOf(before) === "failed" || (stateOf(before) === "done" && state !== "done"))) {
+        throw new Error(`the goal is already ${stateOf(before)}`);
+      }
+      // the store changes the record in place, so what it was is read first; a stamp is no test (a set and a mark can share a millisecond)
+      const was = before ? { state: stateOf(before), reason: before.reason } : undefined;
+      const wantReason = state === "done" ? undefined : reason || undefined;
+      record = ctx.goals.mark(cmd.sessionId, state, by, wantReason);
+      changed = record !== undefined && (was?.state !== state || was?.reason !== wantReason);
+      if (record && changed) {
+        log(`session ${cmd.sessionId}: goal marked ${state} by ${by}${reason ? `: ${reason.slice(0, 120)}` : ""}`);
         if (by === "user") {
           const s = ctx.registry.all().find((x) => x.sessionId === cmd.sessionId);
           if (s?.child) {
-            ctx.hub.broadcast({ type: "notice", session: s.id, text: GOAL_DONE_BY_USER_NOTICE, durable: true });
+            ctx.hub.broadcast({ type: "notice", session: s.id, text: state === "failed" ? GOAL_FAILED_BY_USER_NOTICE : GOAL_DONE_BY_USER_NOTICE, durable: true });
           }
         }
+      }
+      break;
+    }
+    case "ack": {
+      // the user saw a needs-help goal (ticket 360): open again, quietly; a stale stamp (the agent asked again since) leaves it
+      record = ctx.goals.acknowledge(cmd.sessionId, cmd.at);
+      changed = record !== undefined;
+      if (changed) {
+        log(`session ${cmd.sessionId}: goal's help request seen by the user`);
       }
       break;
     }
@@ -264,6 +298,14 @@ export function handleGoal(ctx: DaemonContext, cmd: Cmd<"goal">, res: Responder)
   }
   if (changed) {
     ctx.hub.broadcastSessions();
+    // the idle reminder (ticket 361): a set arms a live, settled session; a mark or a clear ends the wait; an ack is not a goal change
+    if (cmd.action === "set") {
+      ctx.goalIdle?.goalChanged(cmd.sessionId, "set");
+    } else if (cmd.action === "clear") {
+      ctx.goalIdle?.goalChanged(cmd.sessionId, "cleared");
+    } else if (cmd.action !== "ack") {
+      ctx.goalIdle?.goalChanged(cmd.sessionId, "marked");
+    }
   }
   res(true, undefined, record ?? null);
 }

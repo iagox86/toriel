@@ -11,9 +11,11 @@ import type { GrantStore } from "./permissions.ts";
 import type { Presence } from "./presence.ts";
 import type { PublishedStore } from "./published.ts";
 import type { GoalStore } from "./goals.ts";
+import type { TipService } from "./daemon-tips.ts";
 import type { Scheduler } from "./scheduler.ts";
 import type { SubagentManager } from "./daemon-subagents.ts";
 import type { ClientCommand } from "./shared.ts";
+import type { GoalIdleReminders } from "./daemon-goal-idle.ts";
 
 export interface DaemonContext {
   registry: SessionRegistry;
@@ -31,6 +33,10 @@ export interface DaemonContext {
   published: PublishedStore;
   /** One goal per session (ticket 258). */
   goals: GoalStore;
+  /** Startup tips and /tip (ticket 300); absent in a context built without them. */
+  tips?: TipService;
+  /** The idle goal reminder (ticket 361); absent in a context built without it. */
+  goalIdle?: GoalIdleReminders;
   /** Permission grants (docs/permissions.md). */
   grants: GrantStore;
   /** Subagents started by the toriel_agent tool (docs/design.md item 9). */

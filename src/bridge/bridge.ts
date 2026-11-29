@@ -21,9 +21,12 @@ import { oneLine } from "../util.ts";
 import { parseChatCommand } from "./chat-commands.ts";
 import { chatStateLabel, runChatCommand } from "./command-runner.ts";
 import { HISTORY_TURNS, quoteUser, renderHistory } from "./history.ts";
-import { promptCommandOf } from "../daemon-bridge.ts";
+import { idleReminderOf, promptCommandOf } from "../daemon-bridge.ts";
 import { parseLocalCommand } from "../local-command.ts";
 import { localCommandOf, localCommandPost } from "./local-command-post.ts";
+
+/** The mark a goal line gets in chat (ticket 349; failed 355, needs help 360): the same signals as the switcher row. */
+const GOAL_MARK: Partial<Record<GoalEvent["kind"], string>> = { done: "✅", failed: "❌", "needs-help": "❓" };
 
 interface ChannelRecord {
   roomId: string;
@@ -572,7 +575,7 @@ export class Bridge {
         const since = this.goalPosted.get(uuid) ?? this.goalsSince;
         const fresh = (Array.isArray(events) ? events : []).filter((e) => e.at > since);
         for (const e of fresh) {
-          await this.adapter.post(rec.roomId, `${e.kind === "done" ? "✅" : "ℹ"} ${goalLineText(e)}`);
+          await this.adapter.post(rec.roomId, `${GOAL_MARK[e.kind] ?? "ℹ"} ${goalLineText(e)}`);
           this.goalPosted.set(uuid, e.at);
         }
       } catch (err) {
@@ -931,6 +934,12 @@ export class Bridge {
 
   /** A `!command` result (the custom message toriel injects): shown as the command and its output, unless chat ran it and said so itself. */
   private async showLocalCommand(roomId: string, m: { customType?: string; details?: unknown } | undefined): Promise<void> {
+    // the idle goal reminder (ticket 361): a chat user should see what woke the agent, in one line
+    const reminder = idleReminderOf(m);
+    if (reminder !== undefined) {
+      await this.adapter.post(roomId, `⏰ ${reminder}`);
+      return;
+    }
     const command = promptCommandOf(m);
     if (command !== undefined) {
       // a prompt a toriel command generated (ticket 302): chat shows the command, as typed, never the prompt

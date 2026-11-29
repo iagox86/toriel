@@ -31,9 +31,10 @@ import { convertLegacySettings, renderSettings } from "./settings-file.ts";
 import { mcpYamlFile } from "./config-dir.ts";
 import type { ChatProbe } from "./bridge/probe-sync.ts";
 import { chatClientInstalled, readToken } from "./bridge/token.ts";
-import { onPathDirs as onPath, writeFileAtomic } from "./util.ts";
+import { onPathDirs as onPath, readJsonOr, writeFileAtomic } from "./util.ts";
 
 import { type BundledPackage, BUNDLED_PACKAGES, NODE_MODULES_DIR, packageState } from "./bundled-packages.ts";
+import { normalizeTipsState, TIP_FAILURE_ALERT } from "./tips.ts";
 
 const WEB_PACKAGE = "pi-web-access";
 const webPackage = BUNDLED_PACKAGES.find((p) => p.name === WEB_PACKAGE) as BundledPackage;
@@ -102,6 +103,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "tmux-hyperlinks", level: "feature", title: "tmux passes clickable links (OSC 8 hyperlinks) through to the terminal (terminal-features)" },
   { id: "kitty-shift-enter", level: "feature", title: "kitty sends Shift+Enter distinctly under tmux (kitty.conf mapping)" },
   { id: "truecolor", level: "feature", title: "the terminal shows toriel's theme as intended (truecolor)" },
+  { id: "tips-refill", level: "feature", title: "the cheap lane can write startup tips (the tips backlog refills without failing)" },
   { id: "feedback-size", level: "feature", title: "the /feedback bundles do not take much disk (toriel feedback prune clears them)" },
   { id: "grants-path-rule", level: "hardening", title: "an agent cannot edit the permission grants file unasked (a path rule)", needsPermissionPackage: true },
   { id: "presets-path-rule", level: "hardening", title: "an agent cannot edit the permission presets file unasked (a path rule)", needsPermissionPackage: true },
@@ -153,6 +155,8 @@ export interface DoctorOptions extends AuditOptions {
   kittyConfig?: string;
   /** The /feedback bundle folders (ticket 240). Not set: the size check is skipped (`toriel doctor` passes the real one). */
   feedbackDir?: string;
+  /** The tips backlog (ticket 300). Not set: nothing to report (the daemon, `toriel doctor` and /doctor pass the real one). */
+  tipsFile?: string;
   /** How much recent sessions used each MCP server (ticket 304; reads pi's session files, so only `toriel doctor` passes it). Not set: the exposure check is skipped. */
   mcpUsage?: () => McpUsage;
   /** Per model, the long recent sessions and the calls that reported a cache read (ticket 311; reads pi's session files, so only `toriel doctor` passes it). Not set: the check is skipped. */
@@ -548,6 +552,19 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
     out.push({ id: "clipboard", level: "feature", message: "wl-clipboard is not on PATH, so paste and /btw's copy have no clipboard (install wl-clipboard; copying may still work through the terminal)", manual: "installing wl-clipboard is a system package install" });
   } else if (display === "x11" && !onPath("xclip", dirs)) {
     out.push({ id: "clipboard", level: "feature", message: "xclip is not on PATH, so paste and /btw's copy have no clipboard (install xclip; copying may still work through the terminal)", manual: "installing xclip is a system package install" });
+  }
+  // tip refills that keep failing are only said in the daemon log otherwise (ticket 300)
+  if (opts.tipsFile !== undefined) {
+    const tips = normalizeTipsState(readJsonOr<unknown>(opts.tipsFile, undefined));
+    if (tips.failures >= TIP_FAILURE_ALERT) {
+      out.push({
+        id: "tips-refill",
+        level: "feature",
+        advisory: true,
+        message: `the last ${tips.failures} tries to write startup tips with the cheap lane (agentLanes.cheap) failed${tips.lastError ? `: ${tips.lastError}` : ""}; /tip still shows the built-in tips, and the daemon tries again later (tips: false in the toriel settings stops it)`,
+        manual: "which cheap model works on this machine is yours to say (agentLanes.cheap); doctor does not guess",
+      });
+    }
   }
   if (opts.feedbackDir !== undefined) {
     const bytes = bundlesBytes(opts.feedbackDir);

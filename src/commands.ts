@@ -69,12 +69,13 @@ const goalSpec = (scope: "session" | "switcher") =>
     name: "goal",
     description: scope === "session" ? "set, show, mark done or clear this session's goal" : "set, show, mark done or clear the highlighted session's goal",
     needsSession: scope === "switcher",
-    help: `A goal is one short line saying what a session is working towards: the switcher row flags it (dimmed once it is done), and the agent can read or mark it through toriel's goal command from pi. It is kept across restarts, deleted with the session, and a fork copies it.
+    help: `A goal is one short line saying what a session is working towards: the switcher row flags it (dimmed once it is done or failed), and the agent can read or mark it through its toriel_goal tool: done, failed (it cannot be achieved, with why: a red x on the row) or needs help (it cannot go on without you, with what it needs: an amber ? on the row, back to open once you open the session or write to it). It is kept across restarts, deleted with the session, and a fork copies it.
 
-Actions (typed after /goal; done, clear and get act as the action only as the one whole word):
+Actions (typed after /goal; done, failed, clear and get act as the action only as the one whole word):
   <text>       set it (replaces an earlier goal)
   set <text>   the same, for a goal that starts with an action word ("set done" sets the word)
   done         mark it done as the user (an agent picks up the goal state at its next session start)
+  failed       give it up as the user (the row shows a red x until you open the session)
   clear        forget it
   get          show it (the default; plain /goal does this too)
 
@@ -88,9 +89,9 @@ Examples:
   /goal done with the refactor  (a goal whose text is that sentence, not a mark-done)
   /goal clear`,
     build: (cmd: Command) => {
-      cmd.argument("[action]", "done, clear or get, as the one whole word, marks, forgets or shows; anything else (and text after it) is the goal to set (leave all out to show it)").argument("[text...]", "rest of the goal text after the first word");
+      cmd.argument("[action]", "done, failed, clear or get, as the one whole word, marks, gives up, forgets or shows; anything else (and text after it) is the goal to set (leave all out to show it)").argument("[text...]", "rest of the goal text after the first word");
     },
-    complete: async (typed: string) => (typed.trim().includes(" ") ? [] : matching(["set", "done", "clear", "get"], typed)),
+    complete: async (typed: string) => (typed.trim().includes(" ") ? [] : matching(["set", "done", "failed", "clear", "get"], typed)),
   }) satisfies CommandSpec;
 
 /** /doctor is the same command in a session and in the switcher. */
@@ -260,6 +261,11 @@ export const SWITCHER_COMMANDS = [
       cmd.argument("[state]", "on, off or toggle; leave out to show the current state");
     },
   },
+  {
+    name: "tip",
+    description: "show a tip about something toriel can do",
+    help: "Shows one tip on the status line: a command, an option, a key, a setting or an agent profile you may have forgotten. Tips do not repeat until every one has been shown. One also appears when toriel starts (the `tips` setting turns that off). The tips come from toriel's own command list, settings and README, plus a batch the cheap lane (agentLanes.cheap) writes now and then in the background; a model tip that names a command toriel does not have is dropped.\n\nExample: /tip",
+  },
   { name: "help", description: "list commands",
     help: "Lists toriel's own commands. <command> --help describes one. Anything else typed with a leading / goes to pi (skills, prompt templates, extension commands)." },
   { name: "exit", description: "leave toriel (sessions keep running)",
@@ -330,6 +336,11 @@ export const SESSION_COMMANDS = [
     name: "park",
     description: "park this session (oldest colour in the switcher until used again), stop it if idle, archive it, and go back to the list",
     help: "Marks the session parked (oldest colour in the list; hidden if it is a subagent), stops it if it is idle, and goes back to the list. A top-level session also moves to the bottom of the Archive group (created if missing) and stays there; a subagent only hides under its parent. Using it again unparks it.",
+  },
+  {
+    name: "tip",
+    description: "show a tip about something toriel can do",
+    help: "Shows one tip on the status line: a command, an option, a key, a setting or an agent profile you may have forgotten. Tips do not repeat until every one has been shown. One also appears when toriel starts (the `tips` setting turns that off). The tips come from toriel's own command list, settings and README, plus a batch the cheap lane (agentLanes.cheap) writes now and then in the background; a model tip that names a command toriel does not have is dropped.\n\nExample: /tip",
   },
   {
     name: "help",
