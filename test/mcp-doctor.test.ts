@@ -51,7 +51,10 @@ describe("probeEntry", () => {
 
   it("checks a full path as a file and expands ~", async () => {
     const seen: string[] = [];
-    await probeEntry({ command: "~/bin/x" }, checks({ executable: (f) => (seen.push(f), false) }), "/home/u");
+    await probeEntry({ command: "~/bin/x" }, checks({ executable: (f) => {
+      seen.push(f);
+      return false;
+    } }), "/home/u");
     assert.deepEqual(seen, ["/home/u/bin/x"]);
   });
 

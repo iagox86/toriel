@@ -176,7 +176,7 @@ export function childCost(lineage: Lineage, uuid: string | undefined, costOf: (i
 }
 
 /** The banner line shown above the chat box while viewing a child. */
-export function bannerText(rel: Relation, parentName: string): string {
+export function bannerText(_rel: Relation, parentName: string): string {
   return `SUBAGENT of ${parentName}  -  /parent jumps to the parent, /detach cuts the link, left goes back`;
 }
 

@@ -1034,10 +1034,4 @@ describe("daemon: permission presets (ticket 357)", () => {
     assert.equal((await c.request({ type: "permission_preset", action: "list", session })).current, undefined);
     assert.equal((await c.request({ type: "permission_preset", action: "unload", session })).name, undefined, "a second unload has nothing to end");
   });
-});function readFileText(file: string): string {
-  try {
-    return fs.readFileSync(file, "utf8");
-  } catch {
-    return "";
-  }
-}
+});

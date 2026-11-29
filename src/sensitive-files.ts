@@ -11,33 +11,17 @@
 import * as os from "node:os";
 import * as path from "node:path";
 import {
-  DATA_DIR,
-  DECISIONS_FILE,
-  FEEDBACK_DIR,
-  FEEDBACK_FILE,
-  FILE_HISTORY_DIR,
-  GOALS_FILE,
-  HANDLED_FILE,
   HISTORY_FILE,
   KEY_LOG,
   LINEAGE_FILE,
-  LITELLM_CACHE_FILE,
-  LOG,
   MCP_EXPLORE_RECORDS_FILE,
   MCP_SUMMARIES_FILE,
   PERMISSIONS_FILE,
   PID_FILE,
-  PLAN_DIR,
-  PROFILE_DIR,
   PUBLISHED_FILE,
-  SANDBOX_TMP_DIR,
   SCHEDULES_FILE,
   SESSION_AGENTS_FILE,
-  SHARED_DIR,
   SOCK,
-  STATE_DIR,
-  TIPS_FILE,
-  TRASH_DIR,
 } from "./config.ts";
 import { configDir, mcpYamlFile, yamlSettingsFile } from "./config-dir.ts";
 import { presetsFile } from "./permission-presets.ts";

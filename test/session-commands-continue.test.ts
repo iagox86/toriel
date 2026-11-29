@@ -27,7 +27,12 @@ describe("/continue", () => {
       },
       tui: { requestRender: () => {} },
       notify: () => {},
-      session: { prompt: async (p: string, command?: string) => void (sent.push(p), commands.push(command)) },
+      session: {
+        prompt: async (p: string, command?: string) => {
+          sent.push(p);
+          commands.push(command);
+        },
+      },
     };
     assert.equal(new SessionCommands(host as unknown as Host).run("/continue and focus on the tests"), true);
     await settle();

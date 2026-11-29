@@ -119,7 +119,8 @@ async function main(): Promise<number> {
         }
       }
     } else if (step === "lint") {
-      const r = await run(bin("biome"), ["lint", "--colors=off", "."], log);
+      // a warning fails the step too: biome exits 0 on warnings, and a summary that said "ok" over them let agents ignore them
+      const r = await run(bin("biome"), ["lint", "--colors=off", "--error-on-warnings", "."], log);
       console.log(`lint: ${r.code === 0 ? "ok" : "FAILED"}`);
       if (r.code !== 0) {
         ok = false;

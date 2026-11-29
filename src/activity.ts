@@ -154,7 +154,7 @@ export function floorActivity(state: ActivityState | undefined, meta: { streamin
     }
     return;
   }
-  if (!meta.streaming && wasStreaming && state && state.activity) {
+  if (!meta.streaming && wasStreaming && state?.activity) {
     state.activity = undefined;
   }
 }

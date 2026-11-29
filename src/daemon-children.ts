@@ -10,7 +10,7 @@ import { type GrantStore, isCappedSurface, ruleFor, withSuggestion } from "./per
 import { type BridgeTracker, INJECT_COMMAND, injectedId, mergedQueueTexts, parseBridgeReport } from "./daemon-bridge.ts";
 import type { ClientHub } from "./daemon-hub.ts";
 import { autoOn, heldQueueTexts, type DaemonSession } from "./daemon-session.ts";
-import { McpQueries, type McpQueriesEnv } from "./mcp-query.ts";
+import { McpQueries } from "./mcp-query.ts";
 import { randomUUID } from "node:crypto";
 import { type AgentProfile, loadAgents, mcpServersOf, profileArgs, profileHasMcp, withResolvedModel } from "./agents.ts";
 import { recordHandled } from "./handled-files.ts";
