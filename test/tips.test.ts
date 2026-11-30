@@ -264,7 +264,10 @@ describe("the daemon's tip service", () => {
   it("rebuilds the derived tips when what they read besides the README changes (ticket 370)", () => {
     let stamp = "a";
     let built = 0;
-    const t = setup({ stamp: () => stamp, derived: () => (built++, tips("a derived tip about /park")) });
+    const t = setup({ stamp: () => stamp, derived: () => {
+        built++;
+        return tips("a derived tip about /park");
+      } });
     try {
       t.service.next({ startup: true });
       t.service.next({ startup: false });

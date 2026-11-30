@@ -14,7 +14,7 @@ import { deliverToSession } from "./daemon-handlers-bridge.ts";
 import { digestHistory, readHistoryOf, sendHistory } from "./daemon-history.ts";
 import { answerText, recordDecision } from "./decision-log.ts";
 import { type GoalRecord, stateOf } from "./goals.ts";
-import { autoOn, heldQueueTexts, type DaemonSession, type HeldPrompt, requireIdle } from "./daemon-session.ts";
+import { autoOn, type DaemonSession, type HeldPrompt, requireIdle } from "./daemon-session.ts";
 import { formatLocalCommand, type LocalResult, runLocal } from "./local-command.ts";
 import { log } from "./log.ts";
 import { matchModel, modelName } from "./model-match.ts";

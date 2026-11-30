@@ -8,6 +8,7 @@ import { join } from "node:path";
 import type { PackageState } from "./bundled-packages.ts";
 import { PERMISSIONS_FILE } from "./config.ts";
 import { yamlSettingsFile } from "./config-dir.ts";
+import { checksFile } from "./checks.ts";
 import { presetsFile } from "./permission-presets.ts";
 import { errText } from "./util.ts";
 
@@ -310,7 +311,7 @@ export function shownPath(file: string): string {
  * and a `path` rule makes writes to the grants file ask, since the file is a stored "yes". Each
  * finding carries a fix `toriel doctor --fix` can apply when the config has the usual shape.
  */
-function grantsFindings(agentDir: string, grantsFile: string, presets: string, settings: string): Finding[] {
+function grantsFindings(agentDir: string, grantsFile: string, presets: string, settings: string, checks: string): Finding[] {
   const file = join(agentDir, "extensions", PERMISSION_PACKAGE, "config.json");
   let json: unknown;
   try {
@@ -340,7 +341,9 @@ function grantsFindings(agentDir: string, grantsFile: string, presets: string, s
   const presetsRule = pathRuleFinding(json, file, presets, "presets-path-rule", "the permission presets file");
   // ticket 376: the settings can switch off the sandbox and the permission gate for every later session
   const settingsRule = pathRuleFinding(json, file, settings, "settings-path-rule", "toriel's settings file", false);
-  for (const rule of [pathRuleFinding(json, file, grantsFile, "grants-path-rule", "the permission grants file"), presetsRule, settingsRule]) {
+  // ticket 314: each check is a command the daemon runs, unsandboxed, after a run that changed files
+  const checksRule = pathRuleFinding(json, file, checks, "checks-path-rule", "the checks after edits file (checks.yaml)", false);
+  for (const rule of [pathRuleFinding(json, file, grantsFile, "grants-path-rule", "the permission grants file"), presetsRule, settingsRule, checksRule]) {
     if (rule) {
       findings.push(rule);
     }
@@ -471,6 +474,11 @@ export interface AuditOptions {
   presetsFile?: string;
   /** toriel's settings file (default: settings.yaml in the config directory); a path rule on it is the settings-path-rule check (ticket 376). */
   settingsFile?: string;
+  /**
+   * The checks after edits (ticket 314). The audit's checks-path-rule asks for a path rule on it (default: `checksFile()` of `env`);
+   * the doctor's checks-config reads it only when it is set (`toriel doctor` and /doctor pass the real one).
+   */
+  checksFile?: string;
   /** The environment the presets file is derived from when `presetsFile` is not given (default process.env) - passed through, so a doctor over a test env audits that env's file. */
   env?: NodeJS.ProcessEnv;
   /** Config allows the scope-guard check treats as deliberate and does not flag (the toriel settings' `scopeGuardAcceptedAllows`). */
@@ -497,7 +505,7 @@ export function auditFindings(agentDir: string, root = PI_RESOURCES_DIR, opts: A
     if (permission) {
       out.push({ id: "permission-package", level: "recommended", message: permission, manual: "installing pi-permission-system (a package install) or repairing its config.json is yours to do; doctor does not run installs" });
     } else {
-      out.push(...grantsFindings(agentDir, opts.grantsFile ?? PERMISSIONS_FILE, opts.presetsFile ?? presetsFile(opts.env ?? process.env), opts.settingsFile ?? yamlSettingsFile(opts.env ?? process.env)));
+      out.push(...grantsFindings(agentDir, opts.grantsFile ?? PERMISSIONS_FILE, opts.presetsFile ?? presetsFile(opts.env ?? process.env), opts.settingsFile ?? yamlSettingsFile(opts.env ?? process.env), opts.checksFile ?? checksFile(opts.env ?? process.env)));
       out.push(...scopeGuardFindings(permissionConfig(agentDir), opts.scopeGuardAcceptedAllows));
     }
   }

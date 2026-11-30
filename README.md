@@ -154,6 +154,13 @@ and pi's codemode tool is off unless the `codemode` setting turns it on. `/mcp e
 writes a skill per server (above) and the doctor says when one has gone stale. Details:
 "MCP servers" in [docs/reference.md](docs/reference.md).
 
+### Checks after edits
+
+List commands in `~/.config/toriel/checks.yaml` per project directory (a typecheck, a linter, the tests), and toriel runs
+the ones a change wants after the agent's turn and tells the agent what failed, so a broken edit or a lint warning is
+fixed in the next turn instead of noticed later. Format and details: "Checks after edits" in
+[docs/reference.md](docs/reference.md).
+
 ### Background commands
 
 An agent can start a long shell command with `run_in_background` and carry on; it is told

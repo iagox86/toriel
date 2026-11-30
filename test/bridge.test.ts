@@ -632,7 +632,6 @@ describe("the bridge: input", () => {
 });
 
 describe("the chat echo of a command prompt (ticket 302 review)", () => {
-  const PROMPT = "That interruption was accidental, please continue where you left off. now";
   const COMMAND = "/continue now";
   /** The command prompt the model reads back, as pi reports it. */
   const commandPrompt = (text: string) => ({ type: "message_end", message: { role: "custom", customType: "toriel-command-prompt", content: text, details: { command: COMMAND, id: "b1" } } });

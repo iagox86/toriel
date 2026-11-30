@@ -357,7 +357,7 @@ describe("/permissions presets (ticket 357)", () => {
     assert.equal(loadedText({ name: "r", added: [], skipped: ['bash "/x" (a file-path grant comes only from answering a prompt)'], denied: [] }), 'this session works on preset r: it grants nothing yet; skipped bash "/x" (a file-path grant comes only from answering a prompt)');
     assert.match(revokedText({ grants: [], count: 0, presetKept: ['mcp "x"'] }), /the preset's mcp "x" stays \(--from-preset takes it out of the preset/);
     assert.match(loadedText({ name: "r", added: ['bash "git push"'], skipped: [], denied: ['bash "git push"'] }), /your pi permission rules deny bash "git push", so that grant can never take effect/);
-    assert.match(loadedText({ name: "r", added: ['bash "*"'], skipped: [], denied: [], wildcardWarning: 'bash "*"' }), /WARNING: the preset grants bash \"\*\", allowing everything on that surface: this grant came from the preset file, not a prompt answer/);
+    assert.match(loadedText({ name: "r", added: ['bash "*"'], skipped: [], denied: [], wildcardWarning: 'bash "*"' }), /WARNING: the preset grants bash "\*", allowing everything on that surface: this grant came from the preset file, not a prompt answer/);
   });
 
   it("lists the presets with their grants and marks the current one", () => {

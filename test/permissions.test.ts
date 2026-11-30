@@ -353,6 +353,21 @@ describe("touchesProtected: every spelling of a protected file", () => {
     assert.equal(touches("cat /home/me/.pi/ag\nent/mcp.json"), true);
   });
 
+  it("protects checks.yaml wherever TORIEL_CHECKS puts it: an entry there is a command the daemon runs unsandboxed (ticket 314)", () => {
+    const saved = process.env.TORIEL_CHECKS;
+    process.env.TORIEL_CHECKS = "/srv/elsewhere/my-checks.yaml";
+    try {
+      assert.ok(protectedPaths().includes("/srv/elsewhere/my-checks.yaml"));
+      assert.equal(touchesProtected("echo '- dir: /' > /srv/elsewhere/my-checks.yaml"), true);
+    } finally {
+      if (saved === undefined) {
+        delete process.env.TORIEL_CHECKS;
+      } else {
+        process.env.TORIEL_CHECKS = saved;
+      }
+    }
+  });
+
   it("protects toriel's mcp.yaml by default: an entry there is a command the next session runs (ticket 216)", () => {
     const saved = process.env.TORIEL_MCP;
     process.env.TORIEL_MCP = "/home/me/.config/toriel/mcp.yaml";

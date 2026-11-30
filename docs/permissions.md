@@ -314,7 +314,8 @@ neither, so a new file is a decision, not an accident. The protections:
 | `permission-presets.yaml` | yes | yes | stored yeses every session on a preset has |
 | the chat token file | yes | yes | the key to a bot that answers prompts and starts sessions |
 | the daemon socket | yes | (always hidden) | a controller answers prompts and changes grants; also the peer check (ticket 375) |
-| `~/.config/toriel/` (settings.yaml, agents/, mcp.yaml, presets) | yes | no | settings switch off the sandbox, codemode, the bundled permission gate; a user profile sets scope and extensions; mcp.yaml holds commands. The doctor's `settings-path-rule` adds a `path` rule for settings.yaml |
+| `~/.config/toriel/` (settings.yaml, agents/, mcp.yaml, checks.yaml, presets) | yes | no | settings switch off the sandbox, codemode, the bundled permission gate; a user profile sets scope and extensions; mcp.yaml holds commands. The doctor's `settings-path-rule` adds a `path` rule for settings.yaml |
+| `checks.yaml` (wherever `TORIEL_CHECKS` puts it) | yes | no | each check is a command the daemon runs unsandboxed after a run that changed files (ticket 314). The doctor's `checks-path-rule` adds a `path` rule for it |
 | `~/.pi/agent/` | yes | no | pi's configuration, extensions and policy (the memory subtrees are exempt) |
 | pi's `auth.json`, `models.json` | yes | yes | API keys and OAuth tokens; pi reads them itself, no command needs them |
 | MCP summaries, explore records | yes | no | prompt injection that persists; a fake sighting |

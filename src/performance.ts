@@ -4,7 +4,6 @@
 // session stays asleep, and the model has no tools, so it cannot read anything
 // else (pi's auth and models files included).
 import * as fs from "node:fs";
-import * as path from "node:path";
 import { torielDataDir } from "./data-dir.ts";
 import { saveBtw, sideRun } from "./btw.ts";
 import { profileTranscript, renderProfilerStats } from "./performance-profiler.ts";

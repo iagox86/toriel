@@ -1,5 +1,6 @@
 // The controller side of /doctor: the setup report in a panel, and with --fix a confirmation
 // before anything is written. Shared by the session and switcher command tables.
+import { checksFile } from "./checks.ts";
 import type { Invocation } from "./cli.ts";
 import { LITELLM_CACHE_FILE, TIPS_FILE } from "./config.ts";
 import { applyFixes, type DoctorOptions, type DoctorStyle, plannedFixes, previewFixes, renderDoctor, runDoctor } from "./doctor.ts";
@@ -12,7 +13,7 @@ const PANEL_STYLE: DoctorStyle = { heading: (t) => t, ok: success, problem: atte
 
 /** `/doctor [--fix]`. A running controller has passed the start-up checks, so those are not repeated. */
 export function runDoctorCommand(h: Host, call: Invocation, opts: DoctorOptions = {}): void {
-  const checks = runDoctor({ litellmCacheFile: LITELLM_CACHE_FILE, tipsFile: TIPS_FILE, ...opts, startup: [] });
+  const checks = runDoctor({ litellmCacheFile: LITELLM_CACHE_FILE, tipsFile: TIPS_FILE, checksFile: checksFile(), ...opts, startup: [] });
   const report = `${renderDoctor(checks, { compact: true, style: PANEL_STYLE })}\n\n${h.daemonReport()}`;
   if (call.opts.fix !== true) {
     h.infoPanel.show(report);

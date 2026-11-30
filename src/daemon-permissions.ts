@@ -3,16 +3,14 @@
 // link in each child asks `permission_check` before pi's dialog opens.
 import { join } from "node:path";
 import * as os from "node:os";
-import { PERMISSIONS_FILE } from "./config.ts";
 import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
 import { scopeOf } from "./daemon-schedule.ts";
 import { log } from "./log.ts";
 import { coversPattern, type Grant, type GrantStore, isCappedSurface, mcpPatternHint } from "./permissions.ts";
-import { didYouMean, loadNote, type PresetGrant, presetFromGrants, presetNameProblem, presetsFile, readPresets, unsaveable, writePresets } from "./permission-presets.ts";
+import { didYouMean, type PresetGrant, presetFromGrants, presetNameProblem, unsaveable } from "./permission-presets.ts";
 import { piAgentDir } from "./pi-dir.ts";
 import { chatTokenFile, sensitiveFiles } from "./sensitive-files.ts";
 import { pathActionAny, permissionConfig } from "./resources.ts";
-import { loadSettings } from "./settings.ts";
 import type { GrantView, PermissionGrantSpec, PresetLoadSummary, PresetView } from "./shared.ts";
 import { fmtClock, parseDurationText } from "./when.ts";
 

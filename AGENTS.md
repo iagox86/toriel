@@ -25,7 +25,7 @@ Any node >= 22.18 on PATH works (the code is TypeScript run directly by node; `.
   - `npm run check -- test/a.test.ts test/b.test.ts` - just those tests
   - `npm run check -- --name "some behavior"` - just the tests whose name matches
   - `npm run check -- --typecheck` (or `--lint`, `--tests`) - just that step
-- `npm test` - all tests with node's full output (also drops the session variables); `npm run typecheck` - tsc (node strips types at runtime and never checks them); `npm run lint` - biome, lint only (the formatter is disabled; formatting is not enforced)
+- `npm test` - all tests with node's full output (also drops the session variables); `npm run typecheck` - tsc (node strips types at runtime and never checks them); `npm run lint` - biome, lint only (the formatter is disabled; formatting is not enforced); a warning fails it like an error (`--error-on-warnings`), so fix warnings rather than leaving them
 - `toriel doctor` - the setup report (`/doctor` inside toriel); run it after changing anything a user has to set up
 
 Run it with `bin/toriel` (the launcher picks the right node) or `npm start`.

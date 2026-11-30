@@ -30,13 +30,13 @@ export default function (pi: ExtensionAPI) {
     const s = connect(sockPath);
     s.on("connect", () => {
       s.write(
-        JSON.stringify({
+        `${JSON.stringify({
           type: "external_register",
           pid: process.pid,
           sessionFile: file,
           cwd: process.cwd(),
           live,
-        }) + "\n",
+        })}\n`,
       );
       s.end();
     });

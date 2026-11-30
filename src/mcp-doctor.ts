@@ -171,7 +171,7 @@ export function adviceFor(status: ServerStatus, entry: McpConfigEntry | undefine
     out.push("permission denied: check the file permissions of the command");
   }
   if (/timed out|timeout/i.test(text)) {
-    out.push("it took too long to answer: it may be slow to start; /mcp reconnect " + status.name + " once it is up");
+    out.push(`it took too long to answer: it may be slow to start; /mcp reconnect ${status.name} once it is up`);
   }
   if (/failed|error|disconnected/i.test(status.detail) && out.length === 0) {
     out.push(`read the error above, fix the cause, then /mcp reconnect ${status.name}`);
