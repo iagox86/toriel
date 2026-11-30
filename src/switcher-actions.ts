@@ -44,6 +44,7 @@ import { goalAction, requestGoal } from "./goals.ts";
 import { errText, fireAndReport } from "./util.ts";
 import { showTip } from "./tip-command.ts";
 import { diffReport } from "./diff-command.ts";
+import { printable } from "./session-diff.ts";
 
 const LOCK_BITS = 64 | 128; // kitty caps_lock / num_lock, reported in the modifier field
 
@@ -756,7 +757,7 @@ export class SwitcherActions {
     // /diff on the highlighted session (ticket 313): reads files and runs git only, so a sleeping session stays asleep
     const diff = this.needsTarget("diff", async (t, _arg, call) => {
       if (!t.cwd) {
-        this.h.switcher.hint = `diff: ${t.name} has no known directory`;
+        this.h.switcher.hint = `diff: ${printable(t.name)} has no known directory`;
         return;
       }
       const r = await diffReport({ file: t.key.startsWith("/") ? t.key : undefined, cwd: t.cwd, name: t.name }, { turn: call.opts.turn as true | string | undefined, git: call.opts.git === true });

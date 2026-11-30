@@ -6,7 +6,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { recordAfter, recordBefore } from "../pi/extensions/lib/file-history.ts";
 import { diffReport } from "../src/diff-command.ts";
-import { gitChanges, gitDiff } from "../src/git-diff.ts";
+import { GitFailed, gitChanges, gitDiff } from "../src/git-diff.ts";
 import { changingTurns, historyDiff, printable, renderDiff, shownPath, turnStarts } from "../src/session-diff.ts";
 
 const plain = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
@@ -192,6 +192,23 @@ describe("session diff from the file history (ticket 313)", () => {
     );
   });
 
+  it("starts a new turn after an aborted run, since pi closes the run with an aborted assistant message", () => {
+    const entry = (ts: number, message: Record<string, unknown>) => ({ type: "message", id: `m${ts}`, timestamp: new Date(ts).toISOString(), message });
+    const lines = [
+      { type: "session", version: 3, id: "sess1", timestamp: new Date(0).toISOString(), cwd: work },
+      entry(1000, { role: "user", content: [{ type: "text", text: "do it" }] }),
+      entry(1100, { role: "assistant", content: [], stopReason: "toolUse" }),
+      entry(1200, { role: "toolResult", toolCallId: "t1", content: [] }),
+      entry(1300, { role: "assistant", content: [], stopReason: "aborted" }),
+      entry(2000, { role: "user", content: [{ type: "text", text: "try again" }] }),
+    ];
+    fs.writeFileSync(sessionFile, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+    assert.deepEqual(
+      turnStarts(sessionFile).map((t) => t.ts),
+      [1000, 2000],
+    );
+  });
+
   it("shows control characters in file text, paths and titles visibly instead of sending them to the terminal", () => {
     assert.equal(printable("a\x1b]52;c;aGk=\x07b"), "a^[]52;c;aGk=^Gb");
     assert.equal(printable("crlf line\r"), "crlf line");
@@ -220,6 +237,11 @@ describe("session diff from the file history (ticket 313)", () => {
     assert.match(text, /f1 \(new\)/);
     assert.doesNotMatch(text, / {2}f2 \(new\)/);
     assert.match(text, /\.\.\. 3 more files not listed/);
+  });
+
+  it("paints a file list far longer than a function call takes arguments", () => {
+    const files = Array.from({ length: 300_000 }, (_, i) => ({ path: path.join(work, `f${i}`), status: "added" as const, note: "untracked" }));
+    assert.match(plain(renderDiff("t", files, work)), /300000 files changed/);
   });
 
   it("shows a path inside the directory relative to it, one under home with ~, and others as they are", () => {
@@ -316,6 +338,44 @@ describe("git diff view (ticket 313)", () => {
     git("add", "new.txt");
     const files = await gitDiff(await gitChanges(work));
     assert.deepEqual(files.map((f) => [path.basename(f.path), f.status]), [["new.txt", "added"]]);
+  });
+
+  it("refuses to go on when the repository's filter settings cannot be read, rather than run git with its filters live", async () => {
+    const calls: string[][] = [];
+    const fake = async (args: string[]): Promise<Buffer> => {
+      calls.push(args);
+      if (args[0] === "rev-parse") {
+        return Buffer.from(`${work}\n`);
+      }
+      if (args[0] === "config") {
+        throw Object.assign(new Error("fatal: bad config line 3"), { status: 128 });
+      }
+      return Buffer.from("");
+    };
+    await assert.rejects(gitChanges(work, fake), (err: unknown) => err instanceof GitFailed && /filter settings: fatal: bad config/.test((err as Error).message));
+    assert.ok(!calls.some((a) => a.includes("diff")), "git diff never ran");
+    // exit 1 is git config's "nothing matched": no filters, carry on
+    const none = async (args: string[]): Promise<Buffer> => {
+      if (args[0] === "rev-parse") {
+        return Buffer.from(`${work}\n`);
+      }
+      if (args[0] === "config") {
+        throw Object.assign(new Error(""), { status: 1 });
+      }
+      return Buffer.from("");
+    };
+    assert.deepEqual((await gitChanges(work, none)).safe, []);
+  });
+
+  it("tells a repository git refuses from a directory that is in none", async () => {
+    const refused = async (): Promise<Buffer> => {
+      throw Object.assign(new Error("fatal: detected dubious ownership in repository at '/x'"), { status: 128 });
+    };
+    await assert.rejects(gitChanges(work, refused), GitFailed);
+    const none = async (): Promise<Buffer> => {
+      throw Object.assign(new Error("fatal: not a git repository (or any of the parent directories): .git"), { status: 128 });
+    };
+    await assert.rejects(gitChanges(work, none), (err: unknown) => !(err instanceof GitFailed));
   });
 
   it("says so outside a repository", async () => {

@@ -28,7 +28,8 @@ const runGit: Git = (args, cwd) =>
       (err, stdout, stderr) => {
         if (err) {
           const text = stderr.toString("utf8").trim();
-          reject(new Error(text.split("\n")[0] || err.message));
+          // the exit status rides along: `git config --get-regexp` exits 1 for "nothing matched", anything else is a failure
+          reject(Object.assign(new Error(text.split("\n")[0] || err.message), { status: typeof err.code === "number" ? err.code : undefined }));
           return;
         }
         resolve(stdout);
@@ -70,9 +71,12 @@ async function filterOff(top: string, git: Git): Promise<string[]> {
   let names: string[];
   try {
     names = (await git(["config", "--name-only", "-z", "--get-regexp", "^filter\\."], top)).toString("utf8").split("\0");
-  } catch {
-    // none set (git config exits 1 when nothing matches)
-    return [];
+  } catch (err) {
+    // exit 1 is "no filter set"; any other failure must not pass for that, or the filters would run (fail closed)
+    if ((err as { status?: unknown }).status === 1) {
+      return [];
+    }
+    throw new GitFailed(`could not read the repository's filter settings: ${err instanceof Error ? err.message : String(err)}`);
   }
   const drivers = new Set<string>();
   for (const name of names) {
@@ -89,7 +93,17 @@ async function filterOff(top: string, git: Git): Promise<string[]> {
  * a repository, GitFailed when it is but git could not list the changes.
  */
 export async function gitChanges(cwd: string, git: Git = runGit): Promise<GitChanges> {
-  const top = (await git(["rev-parse", "--show-toplevel"], cwd)).toString("utf8").trim();
+  let top: string;
+  try {
+    top = (await git(["rev-parse", "--show-toplevel"], cwd)).toString("utf8").trim();
+  } catch (err) {
+    const text = err instanceof Error ? err.message : String(err);
+    // only "not a git repository" means there is none; a repository git refuses (dubious ownership, a broken config) is a failure
+    if (/not a git repository/i.test(text)) {
+      throw err;
+    }
+    throw new GitFailed(text);
+  }
   try {
     const safe = await filterOff(top, git);
     const run = (args: string[]): Promise<Buffer> => git([...safe, ...args], top);

@@ -232,8 +232,13 @@ export function renderDiff(title: string, files: readonly FileDiff[], cwd: strin
   const added = files.reduce((n, f) => n + (f.diff?.added ?? 0), 0);
   const removed = files.reduce((n, f) => n + (f.diff?.removed ?? 0), 0);
   // the counts column is padded to the widest, so the paths line up
-  const addW = Math.max(2, ...files.map((f) => `+${f.diff?.added ?? 0}`.length));
-  const remW = Math.max(2, ...files.map((f) => `-${f.diff?.removed ?? 0}`.length));
+  // a loop, not Math.max(...spread): a huge untracked tree can list hundreds of thousands of files, past the call's argument limit
+  let addW = 2;
+  let remW = 2;
+  for (const f of files) {
+    addW = Math.max(addW, `+${f.diff?.added ?? 0}`.length);
+    remW = Math.max(remW, `-${f.diff?.removed ?? 0}`.length);
+  }
   const counts = (f: FileDiff): string =>
     f.diff ? `${success(`+${f.diff.added}`.padStart(addW))} ${attention(`-${f.diff.removed}`.padEnd(remW))}` : dim(" ".repeat(addW + 1 + remW));
   const tag = (f: FileDiff): string => (f.status === "modified" ? "" : dim(` (${f.status === "added" ? "new" : "deleted"})`));
