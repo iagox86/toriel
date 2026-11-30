@@ -106,6 +106,7 @@ session it stays ungrouped.
 | esc esc | session | rewind to an earlier message |
 | ctrl-o, ctrl-t | session | expand tool output, show thinking |
 | ctrl-r | session | search prompt history |
+| ctrl-f | session | search the whole transcript (enter or up: older match, down: newer, esc: stay, ctrl-g: go back) |
 | ctrl-v, middle click | both | paste clipboard (text or image), paste selection |
 
 Type `/` for commands; tab completes them and their arguments, `/help` lists them, and
@@ -160,6 +161,13 @@ List commands in `~/.config/toriel/checks.yaml` per project directory (a typeche
 the ones a change wants after the agent's turn and tells the agent what failed, so a broken edit or a lint warning is
 fixed in the next turn instead of noticed later. Format and details: "Checks after edits" in
 [docs/reference.md](docs/reference.md).
+
+### Seeing what a session changed
+
+`/diff` (in a session, or on the highlighted one in the switcher) shows what the agent changed: the file list with lines
+added and removed, then each file's hunks. `/diff --turn` shows only the newest turn that changed files (`--turn 2` the
+one before), and `/diff --git` shows git's view of the working tree, untracked files included, for changes made through
+bash. Details: "Seeing what a session changed" in [docs/reference.md](docs/reference.md).
 
 ### Background commands
 

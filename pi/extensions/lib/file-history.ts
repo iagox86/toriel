@@ -96,10 +96,14 @@ export function recordBefore(dir: string, call: string, tool: string, file: stri
   }
 }
 
-/** After the call finished: what the file holds now, so a later restore can tell whether something else changed it since. Never throws. */
+/**
+ * After the call finished: what the file holds now, so a later restore can tell whether something else changed it since, and /diff
+ * can show the file as the agent left it (ticket 313; blobs are shared by content, so this is usually the next call's "before"
+ * copy anyway). Never throws.
+ */
 export function recordAfter(dir: string, call: string, file: string, now: number = Date.now()): void {
   try {
-    const state = stateOf(dir, file, false);
+    const state = stateOf(dir, file, true);
     if (state !== undefined) {
       append(dir, { k: "after", ts: now, call, state });
     }
@@ -221,6 +225,18 @@ export interface CodePlan {
 
 const textOf = (dir: string, s: FileState): string => (s.kind === "file" ? fs.readFileSync(blobFile(dir, s.sha), "utf8") : "");
 
+/** The kept content of a file state, or undefined when it is not a kept file or its blob is gone (/diff, ticket 313). */
+export function readBlob(dir: string, s: FileState): Buffer | undefined {
+  if (s.kind !== "file") {
+    return undefined;
+  }
+  try {
+    return fs.readFileSync(blobFile(dir, s.sha));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * What the agent's edits since `sinceMs` (the time of the message rewound to) did, file by file: the state each file had at that moment is
  * the "before" of its first recorded call since then. A file that holds that state already is `same`; one whose content is not what the
@@ -314,6 +330,9 @@ export function pruneFrom(dir: string, sinceMs: number): void {
     lines.push(JSON.stringify({ k: "before", ts: c.ts, call: c.call, path: c.path, tool: c.tool, state: c.before } satisfies BeforeRecord));
     if (c.before.kind === "file") {
       used.add(c.before.sha);
+    }
+    if (c.after?.kind === "file") {
+      used.add(c.after.sha);
     }
     if (c.after !== undefined) {
       lines.push(JSON.stringify({ k: "after", ts: c.ts, call: c.call, state: c.after } satisfies AfterRecord));

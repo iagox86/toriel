@@ -81,11 +81,11 @@ export const SCHEDULE_CANCEL_DESCRIPTION = "Cancel one of this session's repeati
 
 /** The toriel_agent description with the live agent types (the daemon passes them in TORIEL_AGENT_TYPES, so this never goes stale). */
 export function agentDescription(types: string | undefined): string {
-  return `Delegate a self-contained task to a subagent: a separate session that runs the named agent type and returns its final message. Foreground (the default) waits for the result; several toriel_agent calls in one turn run in parallel. With background: true it returns a handle at once and the result arrives later as a message; toriel_agents can list, wait for, stop or fetch it. The subagent sees nothing of this conversation unless context is "fork", so write the task as a complete brief: the goal, the paths and facts it needs, what to return and how long, and whether it may edit anything. Its answer is only as good as the brief. Limits apply (depth, how many in total, a token budget per subagent); when as many subagents as allowed are already running, a foreground call waits until one ends and then starts, and a background call answers at once while its subagent waits its turn (toriel_agents list shows it waiting), so never retry it; a refusal comes back as text, so then do the work yourself. Pass cwd when the task lives in a worktree or another directory: the subagent is scoped to its own cwd, so its writes inside it are silent and outside it are denied.\n\nAgent types:\n${types?.trim() || "(none defined)"}`;
+  return `Delegate a self-contained task to a subagent: a separate session that runs the named agent type and returns its final message. Foreground (the default) waits for the result; several toriel_agent calls in one turn run in parallel. With background: true it returns a handle at once and the result arrives later as a message; toriel_agents can list, wait for, stop or fetch it. The subagent sees nothing of this conversation unless context is "fork", so write the task as a complete brief: the goal, the paths and facts it needs, what to return and how long, and whether it may edit anything. Its answer is only as good as the brief. Limits apply (depth, how many in total, a token budget per subagent); when as many subagents as allowed are already running, a foreground call waits until one ends and then starts, and a background call answers at once while its subagent waits its turn (toriel_agents list shows it waiting as #q1 and the like; stop #q1 cancels it before it starts), so never retry it; a refusal comes back as text, so then do the work yourself. Pass cwd when the task lives in a worktree or another directory: the subagent is scoped to its own cwd, so its writes inside it are silent and outside it are denied.\n\nAgent types:\n${types?.trim() || "(none defined)"}`;
 }
 
 export const AGENTS_DESCRIPTION =
-  'Manage the subagents this session started with toriel_agent. action "list" shows them with state, turns and time, and the ones still waiting for a free slot; "status" and "result" take an id like #2; "wait" blocks until the id (or, with no id, all running ones) ends or timeoutSeconds passes; "stop" aborts one and returns what it had so far.';
+  'Manage the subagents this session started with toriel_agent. action "list" shows them with state, turns and time, and the ones still waiting for a free slot; "status" and "result" take an id like #2; "wait" blocks until the id (or, with no id, all running ones) ends or timeoutSeconds passes; "stop" aborts one and returns what it had so far. A spawn still waiting for a slot has an id like #q1 instead: "stop #q1" cancels it so it never starts, "status #q1" shows its place in line.';
 
 type Reply = { content: Array<{ type: "text"; text: string }>; details: unknown };
 const text = (t: string, details: unknown): Reply => ({ content: [{ type: "text", text: t }], details });
@@ -277,7 +277,7 @@ export default function (pi: Pi) {
         type: "object",
         properties: {
           action: { type: "string", enum: ["list", "status", "wait", "stop", "result"] },
-          id: { type: "string", description: 'Subagent id such as "#2" (required for status, stop and result)' },
+          id: { type: "string", description: 'Subagent id such as "#2", or "#q1" for one still waiting for a slot (status and stop only); required for status, stop and result' },
           timeoutSeconds: { type: "integer", minimum: 1, description: "wait only: give up after this long (default 300)" },
         },
         required: ["action"],

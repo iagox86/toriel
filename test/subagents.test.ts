@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { AgentProfile } from "../src/agents.ts";
 import { subagentDepth } from "../src/lineage.ts";
-import { abnormalEnd, INJECT_TYPES, mayDelegate, childBudget, lastAssistantText, subagentResultText, messageTokens, DEFAULT_SUBAGENT_LIMITS, describeRecord, expiredSubagents, keepMsFrom, type SweepCandidate, limitBreach, parseHandle, refuseSpawn, resultText, slotFree, SubagentBook } from "../src/subagents.ts";
+import { abnormalEnd, INJECT_TYPES, mayDelegate, childBudget, lastAssistantText, subagentResultText, messageTokens, DEFAULT_SUBAGENT_LIMITS, describeRecord, expiredSubagents, keepMsFrom, type SweepCandidate, limitBreach, parseHandle, parseQueuedRef, refuseSpawn, resultText, slotFree, SubagentBook } from "../src/subagents.ts";
 import { isInjectType } from "../src/transcript.ts";
 import { REQUEST_TYPES } from "../pi/extensions/toriel-session-bridge.ts";
 
@@ -95,6 +95,26 @@ describe("records", () => {
     assert.equal(parseHandle(" 2 "), 2);
     assert.equal(parseHandle("two"), undefined);
     assert.equal(parseHandle(undefined), undefined);
+    assert.equal(parseHandle("#q2"), undefined, "a waiting spawn's id is not a started subagent's handle");
+  });
+
+  it("reads #q2, q2 and #Q2 as waiting spawn 2, and a plain #2 as not one (ticket 380)", () => {
+    assert.equal(parseQueuedRef("#q2"), 2);
+    assert.equal(parseQueuedRef(" Q2 "), 2);
+    assert.equal(parseQueuedRef("#2"), undefined);
+    assert.equal(parseQueuedRef(undefined), undefined);
+  });
+
+  it("gives each waiting spawn its own id and cancels only one still in line (ticket 380)", () => {
+    const book = new SubagentBook();
+    const cancelled: string[] = [];
+    const a = book.enqueue({ parent: "p", agent: "worker", description: "a", since: 0 }, () => cancelled.push("a"));
+    const b = book.enqueue({ parent: "p", agent: "worker", description: "b", since: 0 }, () => cancelled.push("b"));
+    assert.deepEqual([a.id, b.id], [1, 2]);
+    book.dequeue(a);
+    assert.equal(book.cancelQueued(a), false, "one that already left the line cannot be cancelled");
+    assert.equal(book.cancelQueued(b), true);
+    assert.deepEqual(cancelled, ["b"]);
   });
 });
 
