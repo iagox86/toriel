@@ -51,9 +51,9 @@ export interface Over {
   noBundled?: boolean;
   /** Add the web package to pi's own packages, as a user who installed it themselves has. */
   userWeb?: boolean;
-  /** Same for the gdb and ghidra servers (the debug and re-* agents). */
+  /** Same for the gdb and binaryninja servers (the debug and re-* agents). */
   gdbMcp?: string;
-  ghidraMcp?: string;
+  bnMcp?: string;
   /** Same for the vikunja server (the ticket-brief agent). */
   vikunjaMcp?: string;
   /** Extra servers for mcp.yaml (name -> entry), or raw text to append (a broken entry). */
@@ -81,7 +81,7 @@ export function setup(home: string, over: Over = {}) {
     mk(agentDir);
     const server = (exposure: string | undefined) => ({ command: "node", args: ["x"], ...(exposure === "default" ? {} : { exposure: exposure ?? "direct" }) });
     const mcpServers: Record<string, unknown> = { git: server(over.gitMcp) };
-    for (const [name, exposure] of [["gdb", over.gdbMcp], ["ghidra", over.ghidraMcp], ["vikunja", over.vikunjaMcp]] as const) {
+    for (const [name, exposure] of [["gdb", over.gdbMcp], ["binaryninja", over.bnMcp], ["vikunja", over.vikunjaMcp]] as const) {
       if (exposure !== "none") {
         mcpServers[name] = server(exposure);
       }

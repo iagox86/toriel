@@ -275,7 +275,7 @@ describe("doctor checks", () => {
       { ...setup({}).opts, tty: true, env: { TMUX: "/tmp/tmux-1000/default,1,0" }, probeTmux: () => ({ extendedKeys: "off" }), startup: [] },
       { ...setup({}).opts, tty: true, env: { TMUX: "/tmp/tmux-1000/default,1,0" }, probeTmux: () => ({ extendedKeys: "on", clientTerm: "xterm-kitty", clientFeatures: "RGB" }), kittyConfig: "", startup: [] },
       setup({ gitMcp: "none" }).opts,
-      setup({ gdbMcp: "none", ghidraMcp: "codemode" }).opts,
+      setup({ gdbMcp: "none", bnMcp: "codemode" }).opts,
       setup({ vikunjaMcp: "none" }).opts,
       setup({ config: { authorizerChain: ["toriel-grants"], permission: { "*": "allow", path: { "*": "allow", [GRANTS_RULE]: "ask" } } } }).opts,
       { ...setup({ settings: '{"sandbox":"bwrap"}' }).opts, probeBwrap: () => "bwrap is not installed (the bubblewrap package)" },
@@ -597,7 +597,7 @@ describe("doctor checks", () => {
   });
 
   it("mcp-exposure: several servers advised in one run keep one backup holding the original", () => {
-    const s = setup({ gitMcp: "deferred", gdbMcp: "deferred", ghidraMcp: "deferred", vikunjaMcp: "deferred", mcpExtra: { busy: { command: "x" }, idle: { command: "y", exposure: "direct" } } });
+    const s = setup({ gitMcp: "deferred", gdbMcp: "deferred", bnMcp: "deferred", vikunjaMcp: "deferred", mcpExtra: { busy: { command: "x" }, idle: { command: "y", exposure: "direct" } } });
     const usage = { sessions: 20, byServer: { busy: 10 }, declared: { idle: 20 } };
     const found = collectFindings({ ...s.opts, startup: [], mcpUsage: () => usage }).filter((f) => f.id === "mcp-exposure");
     assert.equal(found.length, 2, "busy gets direct, idle gets deferred");
@@ -726,18 +726,18 @@ describe("doctor checks", () => {
     assert.match(off[0]?.message ?? "", /^@juicesharp\/rpiv-ask-user-question and pi-web-access are bundled/);
   });
 
-  it("asks for the gdb and ghidra MCP servers the same way, one check per server", () => {
+  it("asks for the gdb and binaryninja MCP servers the same way, one check per server", () => {
     const grade = (id: string, over: object) => collectFindings(setup(over).opts).filter((x) => x.id === id);
     assert.deepEqual(grade("mcp-gdb-server", {}), []);
-    assert.deepEqual(grade("mcp-ghidra-server", {}), []);
+    assert.deepEqual(grade("mcp-binaryninja-server", {}), []);
     assert.deepEqual(grade("mcp-gdb-server", { gdbMcp: "deferred" }), [], "any exposure will do");
     const [gdb] = grade("mcp-gdb-server", { gdbMcp: "none" });
     assert.equal(gdb?.level, "feature");
     assert.match(gdb?.message ?? "", /^the "gdb" MCP server is missing from .*mcp\.yaml: the crash-analysis and debug agents need it/);
-    const [missing] = grade("mcp-ghidra-server", { ghidraMcp: "none" });
-    assert.match(missing?.message ?? "", /^the "ghidra" MCP server is missing from .*mcp\.yaml: the binary-diff, re-explain, re-find and re-trace agents need it/);
+    const [missing] = grade("mcp-binaryninja-server", { bnMcp: "none" });
+    assert.match(missing?.message ?? "", /^the "binaryninja" MCP server is missing from .*mcp\.yaml: the binary-diff, re-explain, re-find and re-trace agents need it/);
     assert.equal(missing?.fix, undefined, "a missing entry needs the user's own command and args: no automatic fix");
-    assert.deepEqual(grade("mcp-git-server", { gdbMcp: "none", ghidraMcp: "none" }), [], "one server's problem is not another's");
+    assert.deepEqual(grade("mcp-git-server", { gdbMcp: "none", bnMcp: "none" }), [], "one server's problem is not another's");
   });
 
   it("asks for the vikunja MCP server the same way, for the ticket-brief agent", () => {
@@ -749,7 +749,7 @@ describe("doctor checks", () => {
     assert.match(vikunja?.message ?? "", /^the "vikunja" MCP server is missing from .*mcp\.yaml: the ticket-brief agent needs it/);
     assert.equal(vikunja?.fix, undefined, "a missing entry needs the user's own command and args: no automatic fix");
     assert.ok(vikunja?.manual, "a missing entry needs the user's own command and args: a manual line is required");
-    assert.deepEqual(grade({ gdbMcp: "none", ghidraMcp: "none" }), [], "one server's problem is not another's");
+    assert.deepEqual(grade({ gdbMcp: "none", bnMcp: "none" }), [], "one server's problem is not another's");
     assert.deepEqual(collectFindings(setup({ vikunjaMcp: "none" }).opts).filter((x) => x.id.startsWith("mcp-") && x.id !== "mcp-vikunja-server"), [], "missing vikunja does not raise the other servers");
   });
 
