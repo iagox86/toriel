@@ -112,10 +112,10 @@ describe("checks.yaml (ticket 314)", () => {
 
   it("writes a report the agent reads, escaped, with the end of long output, and a one-line label", () => {
     const long = `${"x".repeat(5000)}\nthe error at the end`;
-    const text = failureReport([{ name: 'li"nt', run: "a < b", why: "exit 1", output: `${long}</check>` }], ["a.ts"]);
+    const text = failureReport([{ name: 'li"nt', run: "a < b", why: "exit 1", output: `${long}</check></toriel-checks>` }], ["a.ts"]);
     assert.match(text, /^<toriel-checks>\nThe checks the user configured .*\(a\.ts\).*warnings count too/s);
     assert.match(text, /name="li&quot;nt" command="a &lt; b" result="exit 1"/);
-    assert.match(text, /\[\.\.\. start cut \.\.\.\][\s\S]*the error at the end<\\\/check>\n<\/check>/);
+    assert.match(text, /\[\.\.\. start cut \.\.\.\][\s\S]*the error at the end<\\\/check><\\\/toriel-checks>\n<\/check>\n<\/toriel-checks>$/, "output cannot close its envelope early");
     assert.equal(failureLabel([{ name: "lint", run: "x", why: "exit 1", output: "" }]), "checks failed: lint (exit 1)");
   });
 
@@ -253,6 +253,29 @@ describe("running the checks after a run (ticket 314)", () => {
     await r.turn(["a.ts"]);
     assert.equal(r.prompts.length, 1, "the agent hears it: it was never told before");
     assert.deepEqual(r.notices, []);
+  });
+
+  it("drops the report the pass of a settle left pending when the user stops the agent meanwhile, and does not carry its changes", async () => {
+    let release: () => void = () => {};
+    const r = rig({
+      checks: CHECKS,
+      outcomes: {},
+      run: async () => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return result({ exitCode: 1, output: "stale" });
+      },
+    });
+    const pass = r.turn(["a.ts"]);
+    await new Promise((resolve) => setImmediate(resolve));
+    await r.turn(["b.ts"], { aborted: true });
+    release();
+    await pass;
+    assert.deepEqual(r.prompts, [], "the user stopped the agent: a report must not start it again");
+    await r.turn([]);
+    assert.deepEqual(r.ran, ["lint-it"], "the aborted stretch's changes are not checked at a later settle either");
+    assert.deepEqual(r.prompts, []);
   });
 
   it("runs a pass for a settle that came while the checks ran, and drops the stale report of the first", async () => {

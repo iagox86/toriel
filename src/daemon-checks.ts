@@ -118,6 +118,8 @@ export class PostTurnChecks {
   private readonly running = new Set<number>();
   /** Sessions that settled again while their checks ran: that pass's report is stale, and a new pass follows it. */
   private readonly again = new Set<number>();
+  /** Sessions the user stopped while their checks ran: that pass's report is stale too, and its changes are gone by then. */
+  private readonly stopping = new Set<number>();
   readonly streaks = new FailStreaks();
 
   constructor(ctx: () => DaemonContext, opts: PostTurnChecksOptions = {}) {
@@ -155,6 +157,7 @@ export class PostTurnChecks {
     this.since.delete(s.id);
     this.edited.delete(s.id);
     this.again.delete(s.id);
+    this.stopping.delete(s.id);
     if (s.sessionId) {
       this.streaks.reset(s.sessionId);
     }
@@ -175,7 +178,8 @@ export class PostTurnChecks {
    * A run settled: run the checks its changes want. Not after an abort (the user stopped the agent; a report would start it again)
    * or a compaction, and not for a subagent (its settle hands its result to the parent and ends it; the parent's own settle sees
    * the files in a git work tree). A settle while the session's checks run leaves its changes for a pass right after that one;
-   * the report of a pass is dropped when a run started or settled meanwhile, and its changes are carried to the next settle.
+   * the report of a pass is dropped when a run started, settled again, or the user stopped the session meanwhile, and a dropped
+   * report's changes are carried to the next settle unless the settle that dropped them was the abort.
    */
   async onSettled(s: DaemonSession, info?: { aborted?: boolean; compaction?: boolean }): Promise<void> {
     if (info?.compaction) {
@@ -190,6 +194,10 @@ export class PostTurnChecks {
     const edited = this.edited.get(s.id) ?? new Set<string>();
     this.since.delete(s.id);
     this.edited.delete(s.id);
+    if (info?.aborted && this.running.has(s.id)) {
+      // the pass that runs is stale now: its report, which would start the agent, is dropped when it finishes
+      this.stopping.add(s.id);
+    }
     if (info?.aborted || since === undefined || this.running.has(s.id) || !s.child || this.ctx().subagents.isSubagent(s)) {
       return;
     }
@@ -253,12 +261,16 @@ export class PostTurnChecks {
       }
       // a prompt sent whose run has not started yet counts as busy too: the report would join that run (promptSentAt is on Date.now)
       const inFlight = s.promptSentAt !== undefined && Date.now() - s.promptSentAt < PROMPT_IN_FLIGHT_MS;
-      if (s.streaming || s.compacting || inFlight || this.again.has(s.id) || !s.child) {
-        // the streaks are left as they were: the agent was not told, and the next settle checks these changes again
-        if (s.child) {
-          this.carry(s, since, edited);
+      if (s.streaming || s.compacting || inFlight || this.again.has(s.id) || this.stopping.has(s.id) || !s.child) {
+        // the streaks are left as they were: the agent was not told; except on an abort, the next settle checks these changes again
+        if (this.stopping.delete(s.id)) {
+          this.log(`session ${s.id}: check report dropped (the user stopped the agent while the checks ran)`);
+        } else {
+          if (s.child) {
+            this.carry(s, since, edited);
+          }
+          this.log(`session ${s.id}: check report dropped (the session got busy or stopped while the checks ran); its changes are checked at the next settle`);
         }
-        this.log(`session ${s.id}: check report dropped (the session got busy or stopped while the checks ran); its changes are checked at the next settle`);
         return;
       }
     }

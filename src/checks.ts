@@ -243,6 +243,7 @@ export interface CheckFailure {
 }
 
 const CLOSE = "</check>";
+const ENVELOPE = "</toriel-checks>";
 
 /** The message the agent reads when checks failed: what ran, why it failed, and the end of its output. */
 export function failureReport(failures: readonly CheckFailure[], changed: readonly string[]): string {
@@ -250,7 +251,8 @@ export function failureReport(failures: readonly CheckFailure[], changed: readon
   const parts = failures.map((f) => {
     const tail = f.output.length > REPORT_TAIL_CHARS ? `[... start cut ...]\n${f.output.slice(-REPORT_TAIL_CHARS)}` : f.output;
     const attr = (v: string) => v.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
-    return `<check name="${attr(f.name)}" command="${attr(f.run)}" result="${attr(f.why)}">\n${tail.replaceAll(CLOSE, "<\\/check>")}\n${CLOSE}`;
+    // output cannot close its envelope early: a check result that prints an end tag must not end the report
+    return `<check name="${attr(f.name)}" command="${attr(f.run)}" result="${attr(f.why)}">\n${tail.replaceAll(CLOSE, "<\\/check>").replaceAll(ENVELOPE, "<\\/toriel-checks>")}\n${CLOSE}`;
   });
   return [
     "<toriel-checks>",
