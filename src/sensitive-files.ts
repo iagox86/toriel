@@ -23,6 +23,7 @@ import {
   SESSION_AGENTS_FILE,
   SOCK,
 } from "./config.ts";
+import { checksFile } from "./checks.ts";
 import { configDir, mcpYamlFile, yamlSettingsFile } from "./config-dir.ts";
 import { presetsFile } from "./permission-presets.ts";
 import { piAgentDir } from "./pi-dir.ts";
@@ -63,10 +64,11 @@ export function sensitiveFiles(env: NodeJS.ProcessEnv = process.env): SensitiveF
       path: configDir(env),
       protect: true,
       hide: false,
-      why: "settings.yaml (sandbox, codemode, the bundled permission gate, chat), user agent profiles (scope, extensions, tools), mcp.yaml (commands the next session runs), presets: an edit weakens every later session",
+      why: "settings.yaml (sandbox, codemode, the bundled permission gate, chat), user agent profiles (scope, extensions, tools), mcp.yaml (commands the next session runs), checks.yaml (commands the daemon runs), presets: an edit weakens every later session",
     },
     { name: "settings", path: yamlSettingsFile(env), protect: true, hide: false, why: "the settings file, wherever TORIEL_SETTINGS puts it" },
     { name: "mcp.yaml", path: mcpYamlFile(env), protect: true, hide: false, why: "an entry is a command the next session runs" },
+    { name: "checks.yaml", path: checksFile(env), protect: true, hide: false, why: "an entry is a command the daemon runs, unsandboxed, after a run that changed files (ticket 314), wherever TORIEL_CHECKS puts it" },
     ...(env.TORIEL_AGENTS_DIR ? [{ name: "agents dir", path: env.TORIEL_AGENTS_DIR, protect: true, hide: false, why: "user agent profiles, wherever TORIEL_AGENTS_DIR puts them" }] : []),
     { name: "pi agent dir", path: pi, protect: true, hide: false, why: "pi's own configuration, extensions and permission policy (the memory subtrees are exempt, exemptPaths)" },
     { name: "pi auth", path: path.join(pi, "auth.json"), protect: true, hide: true, why: "API keys and OAuth tokens (pi reads them itself; no command needs them)" },

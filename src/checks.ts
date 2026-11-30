@@ -81,11 +81,13 @@ export function parseChecks(text: string, home: string): ChecksConfig {
       problems.push(`${where}: dir must be a directory`);
       return;
     }
-    const dir = path.resolve(expandHome(e.dir.trim(), home));
-    if (!path.isAbsolute(expandHome(e.dir.trim(), home))) {
+    const expanded = expandHome(e.dir.trim(), home);
+    // checked before resolving: a relative dir would resolve against the daemon's cwd
+    if (!path.isAbsolute(expanded)) {
       problems.push(`${where}: dir must be absolute or start with ~/ (${e.dir})`);
       return;
     }
+    const dir = path.resolve(expanded);
     if (!Array.isArray(e.checks) || e.checks.length === 0) {
       problems.push(`${where} (${e.dir}): checks must be a non-empty list`);
       return;
@@ -163,9 +165,13 @@ export function checksFor(config: ChecksConfig, cwd: string): CheckSpec[] {
   return out;
 }
 
-/** A glob as a regular expression: `**` any depth, `*` and `?` within one path part. A glob without a slash matches the file's name. */
+/**
+ * A glob as a regular expression: `**` any depth, `*` and `?` within one path part, `{a,b}` either (not nested); anything else,
+ * `[` and `]` included, is literal.
+ */
 export function globRegex(glob: string): RegExp {
   let re = "";
+  let inBraces = false;
   for (let i = 0; i < glob.length; i++) {
     const ch = glob[i];
     if (ch === "*" && glob[i + 1] === "*") {
@@ -176,6 +182,14 @@ export function globRegex(glob: string): RegExp {
       re += "[^/]*";
     } else if (ch === "?") {
       re += "[^/]";
+    } else if (ch === "{" && !inBraces && glob.indexOf("}", i) > i) {
+      inBraces = true;
+      re += "(?:";
+    } else if (ch === "," && inBraces) {
+      re += "|";
+    } else if (ch === "}" && inBraces) {
+      inBraces = false;
+      re += ")";
     } else {
       re += ch.replace(/[.+^${}()|[\]\\]/g, "\\$&");
     }
@@ -183,10 +197,17 @@ export function globRegex(glob: string): RegExp {
   return new RegExp(`^${re}$`);
 }
 
-/** Whether `rel` (a path relative to the session's directory) matches `glob`. */
+/**
+ * Whether `rel` (a path relative to the session's directory) matches `glob`. A glob without a slash matches the file's name; a
+ * leading `./` is dropped and a trailing `/` means everything below that directory.
+ */
 export function globMatch(glob: string, rel: string): boolean {
-  const target = glob.includes("/") ? rel : path.posix.basename(rel);
-  return globRegex(glob).test(target);
+  let g = glob.startsWith("./") ? glob.slice(2) : glob;
+  if (g.endsWith("/")) {
+    g = `${g}**`;
+  }
+  const target = g.includes("/") ? rel : path.posix.basename(rel);
+  return globRegex(g).test(target);
 }
 
 /** Whether a change to `changed` (paths relative to the session's directory) wants `spec` run. */

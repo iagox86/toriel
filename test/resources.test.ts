@@ -181,11 +181,12 @@ describe("permission grants audit", () => {
   const grantsFile = "/home/u/.local/share/toriel/permissions.json";
   const presetsPath = "/home/u/.config/toriel/permission-presets.yaml";
   const settingsPath = "/home/u/.config/toriel/settings.yaml";
+  const checksPath = "/home/u/.config/toriel/checks.yaml";
   const audit = (config: unknown, env: NodeJS.ProcessEnv = { HOME: "/home/u" }): Finding[] => {
     const saved = process.env.HOME;
     process.env.HOME = "/home/u";
     try {
-      return auditFindings(agentDirWithPermissions(config), repoTree(), { grantsFile, settingsFile: settingsPath, env: { HOME: "/home/u", ...env } });
+      return auditFindings(agentDirWithPermissions(config), repoTree(), { grantsFile, settingsFile: settingsPath, checksFile: checksPath, env: { HOME: "/home/u", ...env } });
     } finally {
       process.env.HOME = saved;
     }
@@ -193,7 +194,7 @@ describe("permission grants audit", () => {
   const ids = (f: Finding[]) => f.map((x) => x.id);
 
   it("says to name toriel-grants in the authorizer chain, as a feature-level problem, and keeps quiet once it is there", () => {
-    const rules = { permission: { path: { "*": "allow", [grantsFile]: "ask", [presetsPath]: "ask", [settingsPath]: "ask" } } };
+    const rules = { permission: { path: { "*": "allow", [grantsFile]: "ask", [presetsPath]: "ask", [settingsPath]: "ask", [checksPath]: "ask" } } };
     const [missing] = audit(rules);
     assert.equal(missing?.id, "grants-chain");
     assert.equal(missing?.level, "feature");
@@ -213,18 +214,18 @@ describe("permission grants audit", () => {
   it("accepts ask or deny, as a literal path, a ~ path or a glob, and rejects a later allow", () => {
     const chain = { authorizerChain: ["toriel-grants"] };
     for (const [pattern, action] of [[grantsFile, "ask"], [grantsFile, "deny"], ["~/.local/share/toriel/permissions.json", "ask"], ["/home/u/.local/share/toriel/*", "ask"], ["*permissions.json", "deny"]] as const) {
-      assert.deepEqual(ids(audit({ ...chain, permission: { path: { "*": "allow", [pattern]: action, [presetsPath]: "ask", [settingsPath]: "ask" } } })), [], `${pattern} ${action}: a path allow is in-cwd posture, not a guard short-circuit`);
+      assert.deepEqual(ids(audit({ ...chain, permission: { path: { "*": "allow", [pattern]: action, [presetsPath]: "ask", [settingsPath]: "ask", [checksPath]: "ask" } } })), [], `${pattern} ${action}: a path allow is in-cwd posture, not a guard short-circuit`);
     }
-    assert.deepEqual(ids(audit({ ...chain, permission: { path: { [grantsFile]: { action: "ask", reason: "grants" }, [presetsPath]: "ask", [settingsPath]: "ask" } } })), []);
-    assert.deepEqual(ids(audit({ ...chain, permission: { path: { [grantsFile]: "ask", "*": "allow" } } })), ["grants-path-rule", "presets-path-rule", "settings-path-rule"]);
-    assert.deepEqual(ids(audit({ ...chain, permission: { path: { [grantsFile]: "allow" } } })), ["grants-path-rule", "presets-path-rule", "settings-path-rule"]);
+    assert.deepEqual(ids(audit({ ...chain, permission: { path: { [grantsFile]: { action: "ask", reason: "grants" }, [presetsPath]: "ask", [settingsPath]: "ask", [checksPath]: "ask" } } })), []);
+    assert.deepEqual(ids(audit({ ...chain, permission: { path: { [grantsFile]: "ask", "*": "allow" } } })), ["grants-path-rule", "presets-path-rule", "settings-path-rule", "checks-path-rule"]);
+    assert.deepEqual(ids(audit({ ...chain, permission: { path: { [grantsFile]: "allow" } } })), ["grants-path-rule", "presets-path-rule", "settings-path-rule", "checks-path-rule"]);
   });
 
   it("also checks the bash side: an external_directory allow on the grants file lets a command write it unasked (ticket 218)", () => {
     const chain = { authorizerChain: ["toriel-grants"] };
-    const ok = { path: { [grantsFile]: "ask", [presetsPath]: "ask", [settingsPath]: "ask" } };
+    const ok = { path: { [grantsFile]: "ask", [presetsPath]: "ask", [settingsPath]: "ask", [checksPath]: "ask" } };
     assert.deepEqual(ids(audit({ ...chain, permission: { ...ok, external_directory_write: { "/home/u/.local/share/toriel/*": "allow" } } })), ["grants-path-rule", "scope-guard-short-circuit"]);
-    assert.deepEqual(ids(audit({ ...chain, permission: { ...ok, external_directory: { "*": "allow" } } })), ["grants-path-rule", "presets-path-rule", "settings-path-rule", "scope-guard-short-circuit"], "the bare external_directory allow leaves every one of the files writable by a command");
+    assert.deepEqual(ids(audit({ ...chain, permission: { ...ok, external_directory: { "*": "allow" } } })), ["grants-path-rule", "presets-path-rule", "settings-path-rule", "checks-path-rule", "scope-guard-short-circuit"], "the bare external_directory allow leaves every one of the files writable by a command");
     const [f] = audit({ ...chain, permission: { ...ok, external_directory_write: { [grantsFile]: "allow" } } });
     assert.match(f?.message ?? "", /from a bash command: .*"external_directory_write": "ask"|from a bash command: make "external_directory_write" stop allowing it/);
     // ask, deny, an unrelated allow and no rule at all are fine
@@ -235,7 +236,7 @@ describe("permission grants audit", () => {
   });
 
   it("reports the grants problems together, and says nothing about them when the config is unusable", () => {
-    assert.deepEqual(ids(audit({})), ["grants-chain", "grants-path-rule", "presets-path-rule", "settings-path-rule"]);
+    assert.deepEqual(ids(audit({})), ["grants-chain", "grants-path-rule", "presets-path-rule", "settings-path-rule", "checks-path-rule"]);
     const agent = agentDirWithPermissions();
     fs.writeFileSync(path.join(agent, "extensions", "pi-permission-system", "config.json"), "{ nope");
     const found = auditFindings(agent, repoTree(), { grantsFile });
@@ -247,7 +248,7 @@ describe("permission grants audit", () => {
     const [chain, rule] = audit({});
     assert.ok(chain?.fix && rule?.fix);
     const odd = audit({ authorizerChain: "toriel-grants", permission: { path: "nope" } });
-    assert.deepEqual(odd.map((f) => f.fix), [undefined, undefined, undefined, undefined]);
+    assert.deepEqual(odd.map((f) => f.fix), [undefined, undefined, undefined, undefined, undefined]);
   });
 
   it("audits the presets file even before it exists: no rule for it is a hardening finding naming it", () => {
@@ -261,21 +262,28 @@ describe("permission grants audit", () => {
   it("stays quiet when a rule covers the presets file, whether it is there or not", () => {
     const chain = { authorizerChain: ["toriel-grants"] };
     for (const rule of [presetsPath, "~/.config/toriel/permission-presets.yaml", "/home/u/.config/toriel/*", "*"]) {
-      assert.deepEqual(ids(audit({ ...chain, permission: { path: { [grantsFile]: "ask", [settingsPath]: "ask", [rule]: "ask" } } })), [], rule);
+      assert.deepEqual(ids(audit({ ...chain, permission: { path: { [grantsFile]: "ask", [settingsPath]: "ask", [checksPath]: "ask", [rule]: "ask" } } })), [], rule);
     }
   });
 
   it("asks for a path rule on toriel's settings file, which can switch off the sandbox and the permission gate (ticket 376)", () => {
-    const found = audit({ authorizerChain: ["toriel-grants"], permission: { path: { [grantsFile]: "ask", [presetsPath]: "ask" } } });
+    const found = audit({ authorizerChain: ["toriel-grants"], permission: { path: { [grantsFile]: "ask", [presetsPath]: "ask", [checksPath]: "ask" } } });
     assert.deepEqual(ids(found), ["settings-path-rule"]);
     assert.match(found[0]?.message ?? "", /toriel's settings file with the file tools \(a bash read is not gated by any rule, ticket 377; the write is what matters here\): add "~\/\.config\/toriel\/settings\.yaml": "ask"/);
     assert.ok(found[0]?.fix);
   });
 
+  it("asks for a path rule on checks.yaml, whose entries the daemon runs unsandboxed after a run (ticket 314)", () => {
+    const found = audit({ authorizerChain: ["toriel-grants"], permission: { path: { [grantsFile]: "ask", [presetsPath]: "ask", [settingsPath]: "ask" } } });
+    assert.deepEqual(ids(found), ["checks-path-rule"]);
+    assert.match(found[0]?.message ?? "", /the checks after edits file \(checks\.yaml\) with the file tools .*: add "~\/\.config\/toriel\/checks\.yaml": "ask"/);
+    assert.ok(found[0]?.fix);
+  });
+
   it("derives the presets path from the env it is given, not the process one", () => {
     const env = { HOME: "/home/u", XDG_CONFIG_HOME: "/cfg/u" };
-    assert.deepEqual(ids(audit({ authorizerChain: ["toriel-grants"], permission: { path: { [grantsFile]: "ask", [settingsPath]: "ask", "/cfg/u/toriel/permission-presets.yaml": "ask" } } }, env)), [], "the presets path audited is the XDG_CONFIG_HOME one, and a rule covering it is enough");
-    assert.deepEqual(ids(audit({ authorizerChain: ["toriel-grants"], permission: { path: { [grantsFile]: "ask", [presetsPath]: "ask", [settingsPath]: "ask" } } }, env)), ["presets-path-rule"], "covering the HOME-derived path does not cover the XDG one");
+    assert.deepEqual(ids(audit({ authorizerChain: ["toriel-grants"], permission: { path: { [grantsFile]: "ask", [settingsPath]: "ask", [checksPath]: "ask", "/cfg/u/toriel/permission-presets.yaml": "ask" } } }, env)), [], "the presets path audited is the XDG_CONFIG_HOME one, and a rule covering it is enough");
+    assert.deepEqual(ids(audit({ authorizerChain: ["toriel-grants"], permission: { path: { [grantsFile]: "ask", [presetsPath]: "ask", [settingsPath]: "ask", [checksPath]: "ask" } } }, env)), ["presets-path-rule"], "covering the HOME-derived path does not cover the XDG one");
   });
 });
 
@@ -375,7 +383,7 @@ describe("start-up summary", () => {
   });
 
   it("is what describeResourceProblems says: a config missing only the grants lines costs a count, not a paragraph", () => {
-    assert.equal(describeResourceProblems(agentDirWithPermissions({}), repoTree(), { grantsFile: "/home/u/p.json", env: { HOME: "/home/u" } }), "4 suggestions: /doctor lists them");
+    assert.equal(describeResourceProblems(agentDirWithPermissions({}), repoTree(), { grantsFile: "/home/u/p.json", env: { HOME: "/home/u" } }), "5 suggestions: /doctor lists them");
   });
 });
 

@@ -111,6 +111,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "grants-path-rule", level: "hardening", title: "an agent cannot read or edit the permission grants file with the file tools unasked (a path rule; bash reads need the sandbox hide)", needsPermissionPackage: true },
   { id: "presets-path-rule", level: "hardening", title: "an agent cannot read or edit the permission presets file with the file tools unasked (a path rule; bash reads need the sandbox hide)", needsPermissionPackage: true },
   { id: "settings-path-rule", level: "hardening", title: "an agent cannot read or edit toriel's settings file with the file tools unasked (a path rule; the settings can switch off the sandbox and the permission gate for later sessions)", needsPermissionPackage: true },
+  { id: "checks-path-rule", level: "hardening", title: "an agent cannot read or edit checks.yaml with the file tools unasked (a path rule; each check is a command the daemon runs unsandboxed after a run)", needsPermissionPackage: true },
   { id: "scope-guard-short-circuit", level: "hardening", title: 'no config allow short-circuits the scope guard for directory-scoped sessions (external_directory_write, the bare external_directory, the "*" fallback)', needsPermissionPackage: true },
 ];
 
@@ -159,8 +160,6 @@ export interface DoctorOptions extends AuditOptions {
   kittyConfig?: string;
   /** The /feedback bundle folders (ticket 240). Not set: the size check is skipped (`toriel doctor` passes the real one). */
   feedbackDir?: string;
-  /** The checks after edits (ticket 314). Not set: nothing to report (`toriel doctor` and /doctor pass the real one). */
-  checksFile?: string;
   /** The tips backlog (ticket 300). Not set: nothing to report (the daemon, `toriel doctor` and /doctor pass the real one). */
   tipsFile?: string;
   /** How much recent sessions used each MCP server (ticket 304; reads pi's session files, so only `toriel doctor` passes it). Not set: the exposure check is skipped. */
@@ -883,8 +882,10 @@ export function checksFindings(file: string, env: NodeJS.ProcessEnv, dirs: reado
 /** The program a simple command line starts (after any VAR=value words), or undefined for one doctor cannot judge (a shell builtin, a subshell). */
 export function commandProgram(run: string): string | undefined {
   const words = run.trim().split(/\s+/);
-  const first = words.find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
-  if (first === undefined || /^[({!]|^(?:cd|source|\.|exec|time|test|\[)$/.test(first)) {
+  // `make;` or `make&&...` names make
+  const first = words.find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w))?.replace(/[;&|].*$/, "");
+  // shell keywords and builtins are not on PATH, and a quoted or expanded word is not a program name doctor can look up
+  if (!first || /^[({!"'$`\\]|^(?:cd|source|\.|exec|time|test|\[|\[\[|if|for|while|until|case|builtin|command|eval|export|set|pushd)$/.test(first)) {
     return undefined;
   }
   return first;

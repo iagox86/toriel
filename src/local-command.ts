@@ -27,18 +27,29 @@ export function cleanOutput(raw: string): string {
     .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
 }
 
-export function truncateOutput(text: string): { text: string; truncated: boolean } {
-  if (text.length <= HEAD_CHARS + TAIL_CHARS) {
+/** `dropped`: characters already left out of the middle of `text` while it was read (counted in the omitted note). */
+export function truncateOutput(text: string, dropped = 0): { text: string; truncated: boolean } {
+  if (text.length <= HEAD_CHARS + TAIL_CHARS && dropped === 0) {
     return { text, truncated: false };
   }
-  const omitted = text.length - HEAD_CHARS - TAIL_CHARS;
+  if (text.length <= HEAD_CHARS + TAIL_CHARS) {
+    const at = Math.min(HEAD_CHARS, text.length);
+    return { text: `${text.slice(0, at)}\n[... ${dropped} characters omitted ...]\n${text.slice(at)}`, truncated: true };
+  }
+  const omitted = text.length - HEAD_CHARS - TAIL_CHARS + dropped;
   return { text: `${text.slice(0, HEAD_CHARS)}\n[... ${omitted} characters omitted ...]\n${text.slice(text.length - TAIL_CHARS)}`, truncated: true };
 }
 
 /** Run `command` with bash in `cwd`; `signal` aborts it (the whole process group). Never rejects. */
 export function runLocal(command: string, cwd: string, signal?: AbortSignal, timeoutMs = TIMEOUT_MS, env: NodeJS.ProcessEnv = process.env): Promise<LocalResult> {
   return new Promise((resolve) => {
-    let raw = "";
+    // memory stays bounded for a command that never stops printing, and the real end (where errors and summaries are) is kept:
+    // the start up to HEAD_KEEP, then a rolling tail of at most TAIL_KEEP, counting what fell out between them
+    const HEAD_KEEP = 4 * HEAD_CHARS;
+    const TAIL_KEEP = 4 * TAIL_CHARS;
+    let head = "";
+    let tail = "";
+    let dropped = 0;
     let cancelled = false;
     const child = spawn("bash", ["-c", command], { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"], env });
     const stop = () => {
@@ -59,9 +70,20 @@ export function runLocal(command: string, cwd: string, signal?: AbortSignal, tim
     const timer = setTimeout(stop, timeoutMs);
     signal?.addEventListener("abort", stop, { once: true });
     const take = (chunk: string) => {
-      // keep memory bounded for a command that never stops printing
-      if (raw.length < 4 * (HEAD_CHARS + TAIL_CHARS)) {
-        raw += chunk;
+      let rest = chunk;
+      if (head.length < HEAD_KEEP) {
+        const room = HEAD_KEEP - head.length;
+        head += rest.slice(0, room);
+        rest = rest.slice(room);
+      }
+      if (rest === "") {
+        return;
+      }
+      tail += rest;
+      // trimmed in batches, not on every chunk
+      if (tail.length > 2 * TAIL_KEEP) {
+        dropped += tail.length - TAIL_KEEP;
+        tail = tail.slice(-TAIL_KEEP);
       }
     };
     // setEncoding decodes across chunk boundaries; a per-chunk toString would corrupt a split multi-byte character
@@ -75,7 +97,11 @@ export function runLocal(command: string, cwd: string, signal?: AbortSignal, tim
     });
     child.on("close", (code) => {
       clearTimeout(timer);
-      const { text, truncated } = truncateOutput(cleanOutput(raw));
+      if (tail.length > TAIL_KEEP) {
+        dropped += tail.length - TAIL_KEEP;
+        tail = tail.slice(-TAIL_KEEP);
+      }
+      const { text, truncated } = truncateOutput(cleanOutput(head + tail), dropped);
       resolve({ output: text, exitCode: cancelled ? undefined : (code ?? undefined), cancelled, truncated });
     });
   });

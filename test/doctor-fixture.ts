@@ -11,6 +11,7 @@ export const GRANTS_RULE = "~/.local/share/toriel/permissions.json";
 export const PRESETS_RULE = "~/.config/toriel/permission-presets.yaml";
 /** Covers each setup's own settings file (it lives in the setup's directory, not under the shared temp home). */
 export const SETTINGS_RULE = "*toriel-settings.yaml";
+export const CHECKS_RULE = "~/.config/toriel/checks.yaml";
 export const GOOD_CONFIG = { authorizerChain: ["toriel-grants"], permission: { "*": "ask", path: { "*": "ask", [GRANTS_RULE]: "ask" } } };
 
 const mk = (p: string) => fs.mkdirSync(p, { recursive: true });
@@ -128,6 +129,8 @@ export function setup(home: string, over: Over = {}) {
   const grantsFile = path.join(home, ".local", "share", "toriel", "permissions.json");
   // the presets file is audited even when it does not exist (it is a stored yes the moment one is planted); keep it under the temp home
   const presetsFile = path.join(home, ".config", "toriel", "permission-presets.yaml");
-  const opts: DoctorOptions = { agentDir, mcpFile, root, bundledRoot, grantsFile, presetsFile, settingsFile, piCli, pathDirs: [bin], platform: "linux", startup: [], probeLitellm: () => "not asked in this test", env: {} };
+  // checks.yaml likewise (ticket 314): audited for its path rule whether or not it exists
+  const checksFile = path.join(home, ".config", "toriel", "checks.yaml");
+  const opts: DoctorOptions = { agentDir, mcpFile, root, bundledRoot, grantsFile, presetsFile, settingsFile, checksFile, piCli, pathDirs: [bin], platform: "linux", startup: [], probeLitellm: () => "not asked in this test", env: {} };
   return { agentDir, mcpFile, opts, config: path.join(agentDir, "extensions", "pi-permission-system", "config.json"), grantsFile, presetsFile };
 }

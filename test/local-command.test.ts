@@ -64,6 +64,16 @@ describe("runLocal", () => {
     assert.equal(r.cancelled, true);
   });
 
+  it("keeps the real end of a very long output (where a test run's summary is), not the end of what fit", async () => {
+    const r = await runLocal("seq 1 100000; echo THE-END", "/tmp");
+    assert.equal(r.truncated, true);
+    assert.match(r.output, /^1\n2\n/);
+    assert.match(r.output, /100000\nTHE-END\n$/);
+    const omitted = Number(/\[\.\.\. (\d+) characters omitted \.\.\.\]/.exec(r.output)?.[1]);
+    // seq 1 100000 plus the last line is 588903 characters; what is shown and what is omitted add up to it
+    assert.equal(omitted + HEAD_CHARS + TAIL_CHARS, 588_903);
+  });
+
   it("reports a missing directory instead of throwing", async () => {
     const r = await runLocal("true", "/no/such/dir");
     assert.match(r.output, /could not run bash/);

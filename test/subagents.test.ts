@@ -4,6 +4,7 @@ import type { AgentProfile } from "../src/agents.ts";
 import { subagentDepth } from "../src/lineage.ts";
 import { abnormalEnd, INJECT_TYPES, mayDelegate, childBudget, lastAssistantText, subagentResultText, messageTokens, DEFAULT_SUBAGENT_LIMITS, describeRecord, expiredSubagents, keepMsFrom, type SweepCandidate, limitBreach, parseHandle, refuseSpawn, resultText, slotFree, SubagentBook } from "../src/subagents.ts";
 import { isInjectType } from "../src/transcript.ts";
+import { REQUEST_TYPES } from "../pi/extensions/toriel-session-bridge.ts";
 
 const L = DEFAULT_SUBAGENT_LIMITS;
 const profile = (over: Partial<AgentProfile> = {}): AgentProfile => ({ name: "explore", description: "d", prompt: "", canSpawn: false, minimal: true, extensions: true, source: "built-in", file: "x", ...over });
@@ -264,6 +265,10 @@ describe("subagentResultText", () => {
   it("knows every inject type the transcript classifier knows (the copied set must not drift)", () => {
     for (const type of INJECT_TYPES) {
       assert.equal(isInjectType(type), true, `${type} is an inject type in transcript.ts too`);
+    }
+    // the other way: the session bridge's request types are inject types here too (a check report between two answers, ticket 314)
+    for (const type of REQUEST_TYPES) {
+      assert.equal(INJECT_TYPES.has(type), true, `${type} is a request type of the session bridge, so INJECT_TYPES must hold it`);
     }
   });
 });
