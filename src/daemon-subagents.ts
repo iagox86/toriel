@@ -30,6 +30,8 @@ import {
   subagentResultText,
   messageTokens,
   parseHandle,
+  parseQueuedRef,
+  QueuedSpawnCancelled,
   refuseSpawn,
   slotFree,
   resultText,
@@ -318,7 +320,7 @@ export class SubagentManager {
    * a slot is free and nobody is ahead, otherwise in arrival order as subagents end (ticket 341). Rejects when `signal` aborts first
    * (the caller went away).
    */
-  private waitForSlot(signal: AbortSignal | undefined, label: string, queued: Omit<QueuedSpawn, "since">, onQueued?: () => void): Promise<void> {
+  private waitForSlot(signal: AbortSignal | undefined, label: string, queued: Omit<QueuedSpawn, "since" | "id">, onQueued?: (id: number) => void): Promise<void> {
     const cancelled = (): Error => new Error("cancelled while waiting for a free subagent slot");
     // an already-given-up caller takes no slot, fast path included
     if (signal?.aborted) {
@@ -330,7 +332,17 @@ export class SubagentManager {
     }
     return new Promise<void>((resolve, reject) => {
       // the parent's row and its toriel_agents list show the spawn while it waits (ticket 345); it leaves both when it starts or is dropped
-      const shown = this.book.enqueue({ ...queued, since: Date.now() });
+      const leave = (err: Error): void => {
+        signal?.removeEventListener("abort", onAbort);
+        const i = this.waiting.indexOf(entry);
+        if (i >= 0) {
+          this.waiting.splice(i, 1);
+        }
+        unshow();
+        reject(err);
+      };
+      // its parent's toriel_agents stop #qN cancels it (ticket 380)
+      const shown = this.book.enqueue({ ...queued, since: Date.now() }, () => leave(new QueuedSpawnCancelled()));
       const unshow = (): void => {
         this.book.dequeue(shown);
         this.ctx().hub.broadcastSessions();
@@ -343,20 +355,13 @@ export class SubagentManager {
           resolve();
         },
       };
-      const onAbort = (): void => {
-        const i = this.waiting.indexOf(entry);
-        if (i >= 0) {
-          this.waiting.splice(i, 1);
-        }
-        unshow();
-        reject(cancelled());
-      };
+      const onAbort = (): void => leave(cancelled());
       signal?.addEventListener("abort", onAbort, { once: true });
       this.waiting.push(entry);
       this.ctx().hub.broadcastSessions();
       // slots held by spawns still starting count too: "0 running" alone hid what blocked it (ticket 353)
       log(`subagent spawn (${label}) waits for a free slot: ${this.book.running().length} running, ${this.reserved} starting, limit ${this.limits.maxConcurrent}, ${this.waiting.length} waiting`);
-      onQueued?.();
+      onQueued?.(shown.id);
     });
   }
 
@@ -392,7 +397,7 @@ export class SubagentManager {
   }
 
   /** Create, launch and prompt a subagent for `parent`; the record is returned running (or already failed). */
-  async start(parent: DaemonSession, cmd: Cmd<"agent_spawn">, signal?: AbortSignal, onQueued?: () => void): Promise<SubagentRecord> {
+  async start(parent: DaemonSession, cmd: Cmd<"agent_spawn">, signal?: AbortSignal, onQueued?: (id: number) => void): Promise<SubagentRecord> {
     const ctx = this.ctx();
     const parentUuid = parent.sessionId as string;
     // an explicit model replaces the profile's, so the profile's tier is not resolved (and not reported as unset) then
@@ -608,12 +613,13 @@ export async function handleAgentSpawn(ctx: DaemonContext, cmd: Cmd<"agent_spawn
   }
   let detached = false;
   const onQueued = cmd.background
-    ? (): void => {
+    ? (id: number): void => {
         detached = true;
         socket.off("close", stopWaiting);
         res(true, undefined, {
           state: "waiting",
-          text: `Every subagent slot is taken, so this ${cmd.agent} subagent waits for one; it starts by itself when a running subagent ends (interrupting your turn no longer drops it). toriel_agents list shows it waiting; its result arrives later as a message.`,
+          ref: `#q${id}`,
+          text: `Every subagent slot is taken, so this ${cmd.agent} subagent waits for one as #q${id}; it starts by itself when a running subagent ends (interrupting your turn no longer drops it). toriel_agents list shows it waiting and toriel_agents stop #q${id} cancels it before it starts; its result arrives later as a message.`,
         });
       }
     : undefined;
@@ -622,6 +628,10 @@ export async function handleAgentSpawn(ctx: DaemonContext, cmd: Cmd<"agent_spawn
   } catch (err) {
     socket.off("close", cancel);
     if (detached) {
+      // the parent cancelled it itself (toriel_agents stop #qN) and was answered there
+      if (err instanceof QueuedSpawnCancelled) {
+        return;
+      }
       // the call has been answered: the failure reaches the parent as a message instead
       await ctx.subagents.tellParent(cmd.from, `Subagent ${cmd.agent} (${cmd.description}) did not start: ${errText(err)}.`);
       return;
@@ -685,6 +695,27 @@ export async function handleAgentsOp(ctx: DaemonContext, cmd: Cmd<"agents_op">, 
     }
     return rec;
   };
+  // a spawn still waiting for a slot (ticket 380): status and stop take its #qN, the rest need a started subagent
+  const queuedId = parseQueuedRef(cmd.ref);
+  if (queuedId !== undefined && cmd.action !== "list") {
+    const waiting = ctx.subagents.book.queuedFor(cmd.from);
+    const hit = waiting.find((q) => q.spawn.id === queuedId);
+    if (!hit) {
+      const yours = waiting.map((q) => `#q${q.spawn.id}`).join(", ");
+      throw new Error(`you have no subagent waiting as #q${queuedId}${yours ? ` (waiting: ${yours})` : ""}; if it started, toriel_agents list shows its #id`);
+    }
+    if (cmd.action === "status") {
+      res(true, undefined, { text: describeQueued(hit.spawn, hit.place) });
+      return;
+    }
+    if (cmd.action !== "stop") {
+      throw new Error(`#q${queuedId} has not started yet, so there is nothing to ${cmd.action === "wait" ? "wait for" : "return"}; stop cancels it, status shows its place in line`);
+    }
+    ctx.subagents.book.cancelQueued(hit.spawn);
+    log(`subagent spawn #q${queuedId} (${hit.spawn.agent}: ${hit.spawn.description}) cancelled by its parent while it waited for a slot`);
+    res(true, undefined, { state: "cancelled", text: `Cancelled #q${queuedId} (${hit.spawn.agent}: ${hit.spawn.description}) before it started; it will not run.` });
+    return;
+  }
   switch (cmd.action) {
     case "list": {
       // spawns still waiting for a slot have no handle yet, but the caller should see they are queued, not lost (ticket 345)

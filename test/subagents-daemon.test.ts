@@ -135,7 +135,7 @@ describe("daemon: subagents", () => {
     }
     const fourth = await spawn(c, uuid, { task: "[hang] 4", background: true });
     assert.equal(fourth.state, "waiting", "a background call answers at once while its spawn waits (ticket 353)");
-    assert.match(fourth.text, /waits for one; it starts by itself when a running subagent ends/);
+    assert.match(fourth.text, /waits for one as #q1; it starts by itself when a running subagent ends/);
     assert.doesNotMatch(await listText(c, uuid), /^#4/m, "the fourth spawn waits while three run");
     const childId = Object.entries(lineage(harness)).find(([, e]) => e.kind === "subagent")?.[0] as string;
     await assert.rejects(spawn(c, childId), /may not start subagents/);
@@ -162,7 +162,7 @@ describe("daemon: subagents", () => {
     await until(() => c.sessions().some((s) => s.spawnsQueued === 2));
     await c.request({ type: "agents_op", from: uuid, action: "stop", ref: "#1" });
     await untilAsync(async () => /^#4 worker: a \[running/m.test(await listText(c, uuid)));
-    assert.match(await listText(c, uuid), /^\(waiting\) worker: b /m, "only one slot freed, and it went to the oldest spawn still waiting");
+    assert.match(await listText(c, uuid), /^#q\d+ \(waiting\) worker: b /m, "only one slot freed, and it went to the oldest spawn still waiting");
     await c.request({ type: "agents_op", from: uuid, action: "stop", ref: "#2" });
     await untilAsync(async () => /^#5 worker: b \[running/m.test(await listText(c, uuid)));
     assert.doesNotMatch(await listText(c, uuid), /gone/, "the spawn whose caller left never started");
@@ -186,8 +186,8 @@ describe("daemon: subagents", () => {
     await until(() => queued() === 2);
     assert.equal(queued(), 2, "the parent's meta counts both waiting spawns");
     const listed = await c.request({ type: "agents_op", from: uuid, action: "list" });
-    assert.match(listed.text, /^\(waiting\) worker: gone \[waiting for a free slot, 1 in line, \d+s; it starts when a running subagent ends\]$/m);
-    assert.match(listed.text, /^\(waiting\) worker: kept \[waiting for a free slot, 2 in line/m);
+    assert.match(listed.text, /^#q1 \(waiting\) worker: gone \[waiting for a free slot, 1 in line, \d+s; it starts when a running subagent ends; stop #q1 cancels it\]$/m);
+    assert.match(listed.text, /^#q2 \(waiting\) worker: kept \[waiting for a free slot, 2 in line/m);
     assert.match(listed.text, /^#1 worker: look \[running/m, "the running ones are listed as before");
     gone.close();
     await until(() => queued() === 1);
@@ -217,7 +217,7 @@ describe("daemon: subagents", () => {
     assert.equal(answer.state, "waiting");
     caller.close();
     await new Promise((r) => setTimeout(r, 200));
-    assert.match(await listText(c, uuid), /^\(waiting\) worker: kept /m, "still in line after its caller left");
+    assert.match(await listText(c, uuid), /^#q\d+ \(waiting\) worker: kept /m, "still in line after its caller left");
     await c.request({ type: "agents_op", from: uuid, action: "stop", ref: "#1" });
     await untilAsync(async () => /^#4 worker: kept \[running/m.test(await listText(c, uuid)));
 
@@ -232,6 +232,40 @@ describe("daemon: subagents", () => {
     assert.match(fs.readFileSync(log, "utf8"), /orphan\) did not start: its parent session stopped running/);
     assert.doesNotMatch(await listText(c, uuid), /orphan/);
     await until(() => pids(harness as Harness).filter(alive).length === 0);
+  });
+
+  it("lets the parent cancel a spawn still waiting for a slot by its #q id, so it never starts and the line moves on (ticket 380)", async () => {
+    harness = await startDaemon();
+    const { c, uuid } = await parentSession(harness);
+    for (const n of [1, 2, 3]) {
+      await spawn(c, uuid, { task: `[hang] ${n}`, background: true });
+    }
+    const dropped = await spawn(c, uuid, { task: "[hang] dropped", description: "dropped", background: true });
+    assert.equal(dropped.state, "waiting");
+    assert.equal(dropped.ref, "#q1", "the waiting answer names the id that cancels it");
+    assert.match(dropped.text, /toriel_agents stop #q1 cancels it before it starts/);
+    assert.equal((await spawn(c, uuid, { task: "[hang] next", description: "next", background: true })).state, "waiting");
+
+    const status = await c.request({ type: "agents_op", from: uuid, action: "status", ref: "#q1" });
+    assert.match(status.text, /^#q1 \(waiting\) worker: dropped \[waiting for a free slot, 1 in line/);
+    await assert.rejects(c.request({ type: "agents_op", from: uuid, action: "result", ref: "#q1" }), /has not started yet/);
+    await assert.rejects(c.request({ type: "agents_op", from: "someone-else", action: "stop", ref: "#q1" }), /no subagent waiting as #q1/, "only its own parent can cancel it");
+
+    const stopped = await c.request({ type: "agents_op", from: uuid, action: "stop", ref: "q1" });
+    assert.equal(stopped.state, "cancelled");
+    assert.match(stopped.text, /Cancelled #q1 \(worker: dropped\) before it started/);
+    assert.doesNotMatch(await listText(c, uuid), /dropped/, "it left the line");
+    await assert.rejects(c.request({ type: "agents_op", from: uuid, action: "stop", ref: "#q1" }), /no subagent waiting as #q1 \(waiting: #q2\)/);
+
+    await c.request({ type: "agents_op", from: uuid, action: "stop", ref: "#1" });
+    await untilAsync(async () => /^#4 worker: next \[running/m.test(await listText(c, uuid)));
+    assert.doesNotMatch(await listText(c, uuid), /dropped/, "the cancelled spawn never started; the freed slot went to the next one");
+    const log = fs.readFileSync(path.join(harness.dir, "daemon.log"), "utf8");
+    assert.match(log, /#q1 \(worker: dropped\) cancelled by its parent/);
+    assert.doesNotMatch(log, /dropped\) did not start/, "the parent was answered by stop, so no failure message is sent to it");
+    for (const ref of ["#2", "#3", "#4"]) {
+      await c.request({ type: "agents_op", from: uuid, action: "stop", ref });
+    }
   });
 
   it("cuts a subagent off at its token budget and returns what it had", async () => {

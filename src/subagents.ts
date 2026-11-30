@@ -102,6 +102,8 @@ export interface SubagentRecord {
 
 /** A spawn waiting for a free slot (tickets 341, 345): no session exists yet, so it is only a line on its parent's row and in its toriel_agents list. */
 export interface QueuedSpawn {
+  /** Its id while it waits, shown and stoppable as `#q<id>` (ticket 380); a started subagent gets a plain `#<handle>` instead. */
+  id: number;
   /** UUID of the session that asked for it. */
   parent: string;
   agent: string;
@@ -111,18 +113,35 @@ export interface QueuedSpawn {
 
 /** What toriel_agents list shows for a spawn still waiting: its place in the whole line (every session's waiting spawns, first come first served). */
 export function describeQueued(q: QueuedSpawn, place: number, now = Date.now()): string {
-  return `(waiting) ${q.agent}: ${q.description} [waiting for a free slot, ${place} in line, ${Math.round((now - q.since) / 1000)}s; it starts when a running subagent ends]`;
+  return `#q${q.id} (waiting) ${q.agent}: ${q.description} [waiting for a free slot, ${place} in line, ${Math.round((now - q.since) / 1000)}s; it starts when a running subagent ends; stop #q${q.id} cancels it]`;
+}
+
+/** The id of a waiting spawn from "#q2", "q2" or "#Q2"; undefined for anything else (a plain "#2" is a started subagent). */
+export function parseQueuedRef(ref: string | undefined): number | undefined {
+  const m = /^#?q(\d+)$/i.exec((ref ?? "").trim());
+  return m ? Number(m[1]) : undefined;
+}
+
+/** A waiting spawn its parent cancelled (toriel_agents stop #qN, ticket 380). */
+export class QueuedSpawnCancelled extends Error {
+  constructor() {
+    super("cancelled by its parent while waiting for a free subagent slot");
+  }
 }
 
 export class SubagentBook {
   private readonly records: SubagentRecord[] = [];
   private readonly queue: QueuedSpawn[] = [];
+  private readonly cancels = new Map<QueuedSpawn, () => void>();
   private nextHandle = 1;
+  private nextQueued = 1;
 
-  /** A spawn starts waiting for a slot. */
-  enqueue(q: QueuedSpawn): QueuedSpawn {
-    this.queue.push(q);
-    return q;
+  /** A spawn starts waiting for a slot; `cancel` takes it out of the line for good (its parent stopped it, ticket 380). */
+  enqueue(q: Omit<QueuedSpawn, "id">, cancel: () => void): QueuedSpawn {
+    const spawn: QueuedSpawn = { ...q, id: this.nextQueued++ };
+    this.queue.push(spawn);
+    this.cancels.set(spawn, cancel);
+    return spawn;
   }
 
   /** It got its slot, or its caller went away. */
@@ -131,6 +150,17 @@ export class SubagentBook {
     if (i >= 0) {
       this.queue.splice(i, 1);
     }
+    this.cancels.delete(q);
+  }
+
+  /** Cancel a waiting spawn: it leaves the line and its spawn fails with `QueuedSpawnCancelled`. False when it is not waiting. */
+  cancelQueued(q: QueuedSpawn): boolean {
+    const cancel = this.cancels.get(q);
+    if (!cancel) {
+      return false;
+    }
+    cancel();
+    return true;
   }
 
   /** One session's waiting spawns, each with its place in the whole line (1 = next). */
