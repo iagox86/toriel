@@ -106,6 +106,7 @@ session it stays ungrouped.
 | esc esc | session | rewind to an earlier message |
 | ctrl-o, ctrl-t | session | expand tool output, show thinking |
 | ctrl-r | session | search prompt history |
+| ctrl-f | session | search the whole transcript (enter or up: older match, down: newer, esc: stay, ctrl-g: go back) |
 | ctrl-v, middle click | both | paste clipboard (text or image), paste selection |
 
 Type `/` for commands; tab completes them and their arguments, `/help` lists them, and

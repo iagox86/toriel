@@ -33,6 +33,10 @@ export class WindowedContainer extends Container {
   onShift?: (lines: number) => void;
   /** Items actually rendered by the last render (for tests and --timing). */
   lastRendered = 0;
+  /** The width of the last render: what a transcript search renders items at to find a match's line (ticket 363). */
+  lastWidth = 0;
+  /** Changes a drawn item's lines before they are shown, same count (the transcript search highlights its match). */
+  decorate?: (child: Component, lines: string[]) => string[];
 
   private readonly heights = new WeakMap<Component, number>();
   private readonly seen = new WeakSet<Component>();
@@ -40,6 +44,7 @@ export class WindowedContainer extends Container {
   private measured = 0;
 
   override render(width: number): string[] {
+    this.lastWidth = width;
     const vp = this.viewport?.();
     if (!vp || vp.height <= 0) {
       return this.renderAll(width);
@@ -65,7 +70,8 @@ export class WindowedContainer extends Container {
     this.lastRendered = 0;
     const draw = (i: number): string[] => {
       const child = children[i] as Component;
-      const out = child.render(width);
+      const rendered = child.render(width);
+      const out = this.decorate ? this.decorate(child, rendered) : rendered;
       this.lastRendered++;
       this.measure(child, out.length);
       outs[i] = out;
@@ -148,6 +154,43 @@ export class WindowedContainer extends Container {
     return this as never;
   }
 
+  /** The height the layout uses for `child`: measured, or the one-time estimate render() would give it, so both agree on where things are. */
+  private heightOf(child: Component): number {
+    let h = this.heights.get(child);
+    if (h === undefined) {
+      h = this.measured > 0 ? Math.max(1, Math.round(this.measuredSum / this.measured)) : DEFAULT_HEIGHT;
+      this.heights.set(child, h);
+    }
+    return h;
+  }
+
+  /**
+   * The line `child` starts at, in the transcript's lines as the next render lays them out; undefined when it is not one of the
+   * children. Scrolling there puts the item at the top of the window (ticket 363).
+   */
+  lineOffsetOf(child: Component): number | undefined {
+    let offset = 0;
+    for (const c of this.children) {
+      if (c === child) {
+        return offset;
+      }
+      offset += this.heightOf(c);
+    }
+    return undefined;
+  }
+
+  /** The index of the item showing at transcript line `line`, by the same layout as lineOffsetOf. */
+  indexAtLine(line: number): number {
+    let offset = 0;
+    for (let i = 0; i < this.children.length; i++) {
+      offset += this.heightOf(this.children[i] as Component);
+      if (offset > line) {
+        return i;
+      }
+    }
+    return Math.max(0, this.children.length - 1);
+  }
+
   /** An item was drawn: its height is now real, and goes into the average that unseen items are guessed from. */
   private measure(child: Component, height: number): void {
     if (this.seen.has(child)) {
@@ -162,6 +205,18 @@ export class WindowedContainer extends Container {
 
   private renderAll(width: number): string[] {
     this.lastRendered = this.children.length;
+    if (this.decorate) {
+      const lines: string[] = [];
+      const layout: Array<{ component: Component; height: number }> = [];
+      for (const child of this.children) {
+        const out = this.decorate(child, child.render(width));
+        lines.push(...out);
+        layout.push({ component: child, height: out.length });
+        this.measure(child, out.length);
+      }
+      this.mouse().mouseLayout = { width, children: layout };
+      return lines;
+    }
     const lines = super.render(width);
     const layout = this.mouse().mouseLayout?.children;
     if (layout) {

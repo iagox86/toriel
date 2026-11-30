@@ -77,6 +77,7 @@ import { ClipboardActions } from "./clipboard-actions.ts";
 import { CompletionSources } from "./completion-sources.ts";
 import { ClipboardTerminal } from "./clipboard-terminal.ts";
 import { InfoPanel } from "./info-panel.ts";
+import { highlight, type Match, TranscriptSearch } from "./transcript-search.ts";
 import type { ToolRun } from "./tool-run.ts";
 import { accent, assertTruecolor, attention, dim, OSC_RESET_BG, OSC_SET_BG, streaming } from "./theme.ts";
 import { Switcher, } from "./switcher.ts";
@@ -138,6 +139,10 @@ class Controller {
   choicePanel = new ChoicePanel();
   rewindPicker = new RewindPicker();
   historySearch = new HistorySearch();
+  /** ctrl-f in a session: find text anywhere in the transcript (ticket 363). */
+  transcriptSearch = new TranscriptSearch();
+  /** Where the view was when the transcript search opened, for ctrl-g to go back to. */
+  private searchReturn?: { top: number; following: boolean };
   /** The prompt for a secret (askSecret); while it is open it owns every key. */
   private secretPrompt = new SecretPrompt();
   private secretDraft = "";
@@ -257,6 +262,16 @@ class Controller {
     // the transcript draws only what is in view (ticket 225); ScrollView knows where that is from the previous frame
     this.chatRoot.viewport = () => ({ top: this.scroll.scrollTop, height: this.scroll.viewportHeight, following: this.scroll.isFollowingEnd });
     this.chatRoot.onShift = (lines) => this.scroll.scrollBy(lines);
+    // the transcript search's match, in reverse video while the search is open
+    this.chatRoot.decorate = (child, lines) => {
+      const m = this.transcriptSearch.isOpen ? this.transcriptSearch.shown() : undefined;
+      if (!m || m.component !== child || lines[m.line] === undefined) {
+        return lines;
+      }
+      const out = lines.slice();
+      out[m.line] = highlight(lines[m.line] as string, m.col, this.transcriptSearch.query.length);
+      return out;
+    };
     this.editor = new InputEditor(this.tui, editorTheme, { paddingX: 1 });
     this.editor.setAutocompleteMaxVisible(autocompleteMaxVisible());
     // looked up at every redraw: a leading `!` (a shell command, not a message) turns the border to the warning colour as it is typed
@@ -666,7 +681,7 @@ class Controller {
 
   /** Whether a paste has somewhere to go: not while a panel or dialog is waiting for its own keys. */
   private canPaste(): boolean {
-    return !(this.choicePanel.isOpen || this.infoPanel.isOpen || this.historySearch.isOpen || this.openDialog(this.viewing));
+    return !(this.choicePanel.isOpen || this.infoPanel.isOpen || this.historySearch.isOpen || this.transcriptSearch.isOpen || this.openDialog(this.viewing));
   }
 
   copyText(text: string): Promise<boolean | string> {
@@ -876,6 +891,13 @@ class Controller {
     }
     if (this.historySearch.isOpen) {
       return this.searchKeys(data);
+    }
+    if (this.transcriptSearch.isOpen) {
+      return this.transcriptSearchKeys(data);
+    }
+    if (matchesKey(data, Key.ctrl("f")) && this.viewing && !this.rewindPicker.isOpen && !this.switching.isOpen) {
+      this.openTranscriptSearch();
+      return true;
     }
     if (matchesKey(data, Key.ctrl("v"))) {
       void this.clip.paste();
@@ -1144,6 +1166,91 @@ class Controller {
     return true;
   }
 
+  /** ctrl-f: the search line takes the input box (its text comes back when the search closes). */
+  private openTranscriptSearch(): void {
+    this.searchDraft = this.editor.getText();
+    this.searchReturn = { top: this.scroll.scrollTop, following: this.scroll.isFollowingEnd };
+    this.transcriptSearch.open();
+    this.editor.setText(this.transcriptSearch.promptText());
+    this.notify("enter/up older - down newer - esc stay here - ctrl-g go back; collapsed output is searched once ctrl-o shows it");
+    this.tui.requestRender();
+  }
+
+  /** Close the transcript search: the input box gets its text back; `back` returns the view to where it was when the search opened. */
+  closeTranscriptSearch(back: boolean): void {
+    if (!this.transcriptSearch.isOpen) {
+      return;
+    }
+    this.transcriptSearch.close();
+    this.editor.setText(this.searchDraft);
+    const ret = this.searchReturn;
+    this.searchReturn = undefined;
+    if (back && ret) {
+      if (ret.following) {
+        this.scroll.scrollToEnd();
+      } else {
+        this.scroll.scrollTo(ret.top, { disableFollow: true });
+      }
+    }
+    this.tui.requestRender();
+  }
+
+  /** Scroll so the match's line sits a third of the way down the window. */
+  private showMatch(m: Match): void {
+    const start = this.chatRoot.lineOffsetOf(m.component);
+    if (start !== undefined) {
+      const top = Math.max(0, start + m.line - Math.floor(this.scroll.viewportHeight / 3));
+      this.scroll.scrollTo(top, { disableFollow: true });
+    }
+    this.editor.setText(this.transcriptSearch.promptText());
+    this.tui.requestRender();
+  }
+
+  /** Keys while the transcript search line is open; it swallows everything. */
+  private transcriptSearchKeys(data: string): boolean {
+    const search = this.transcriptSearch;
+    const result = search.handleKey(data);
+    switch (result) {
+      case "close":
+      case "cancel":
+        this.closeTranscriptSearch(result === "cancel");
+        return true;
+      case "search": {
+        if (search.query === "") {
+          break;
+        }
+        // from the item at the bottom of the window: the search goes back from what the user can see
+        const from = this.chatRoot.indexAtLine(this.scroll.scrollTop + Math.max(0, this.scroll.viewportHeight - 1));
+        void search.search(
+          { children: () => this.chatRoot.children, width: () => this.chatRoot.lastWidth || this.tui.terminal.columns },
+          from,
+          (m) => this.showMatch(m),
+          () => {
+            this.editor.setText(search.promptText());
+            this.tui.requestRender();
+          },
+        );
+        break;
+      }
+      case "older":
+      case "newer": {
+        const m = search.step(result);
+        if (m) {
+          this.showMatch(m);
+          return true;
+        }
+        break;
+      }
+      case "none":
+        break;
+      default:
+        result satisfies never;
+    }
+    this.editor.setText(search.promptText());
+    this.tui.requestRender();
+    return true;
+  }
+
   /** History texts (oldest first) for what is on screen. */
   private currentHistory(): string[] {
     let prompts: Array<{ ts: number; text: string }> = [];
@@ -1197,6 +1304,8 @@ class Controller {
 
   rebuildChat(): void {
     this.wakeOnType.cancel();
+    // another session (or a rebuilt one): the search's matches point at items that are gone
+    this.closeTranscriptSearch(false);
     this.syncHistory();
     this.syncCommands();
     this.chatRoot.clear();
