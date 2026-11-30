@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { type AgentProfile, isModelTier, MODEL_TIERS, parseAgent, profileArgs } from "../src/agents.ts";
+import { type AgentProfile, isModelTier, MODEL_TIERS, parseAgent, profileArgs, projectProfileWidens } from "../src/agents.ts";
 
 const DIR = path.join(import.meta.dirname, "..", "agents");
 const files = fs.readdirSync(DIR).filter((f) => f.endsWith(".md") && f !== "README.md").sort();
@@ -22,7 +22,7 @@ const GATED = new Set(["bash", "edit", "write"]);
 
 describe("shipped agent profiles", () => {
   it("has the profiles the delegation skill relies on", () => {
-    for (const name of ["explore", "summarize", "code-review", "plan", "test-runner", "git-archaeology", "research-web", "edit-writing", "docs-writer", "implement", "triage", "advisory-diff", "binary-diff", "debug", "crash-analysis", "re-explain", "re-find", "re-trace", "vuln-hunt", "design", "ticket-brief"]) {
+    for (const name of ["explore", "summarize", "code-review", "plan", "test-runner", "git-archaeology", "research-web", "edit-writing", "docs-writer", "implement", "triage", "advisory-diff", "binary-diff", "debug", "crash-analysis", "re-explain", "re-find", "re-trace", "vuln-hunt", "design"]) {
       assert.ok(profiles.some((p) => p.agent.name === name), `agents/${name}.md is missing`);
     }
   });
@@ -93,4 +93,27 @@ describe("worker lanes (ticket 79)", () => {
       assert.ok(profileArgs(agent, { isNew: true }).includes("--no-mcp"));
     });
   }
+});
+
+// The project-local profile lives in .toriel/agents (ticket 383): the glob at the top only reads agents/,
+// so this one is checked explicitly - same limits, and its tool list pinned to the five read tools.
+describe("the project-local ticket-brief profile", () => {
+  const file = path.join(DIR, "..", ".toriel", "agents", "ticket-brief.md");
+  const agent = parseAgent(fs.readFileSync(file, "utf8"), "project", file);
+
+  it("exists and keeps the shipped size limits", () => {
+    assert.equal(agent.name, "ticket-brief");
+    assert.ok(agent.description.length <= 160, `description is ${agent.description.length} characters (limit 160): it is shown in every parent's tool description`);
+    assert.doesNotMatch(agent.description, /\n/);
+    assert.ok(agent.prompt.length <= 2500, `prompt is ${agent.prompt.length} characters (limit 2500)`);
+    assert.ok(agent.prompt.trim().length > 0);
+    assert.equal(agent.model, "cheap");
+  });
+
+  it("is read-only: exactly the five vikunja read tools, with extensions on", () => {
+    assert.deepEqual(agent.tools, ["mcp__vikunja__tasks_read*", "mcp__vikunja__tasks_list*", "mcp__vikunja__task_comments_list*", "mcp__vikunja__labels_list*", "mcp__vikunja__projects_list*"]);
+    assert.equal(agent.extensions, true, "pi's MCP support is an extension");
+    assert.equal(agent.canSpawn, false);
+    assert.equal(projectProfileWidens(agent), undefined, "a coordinator agent must be able to start it");
+  });
 });

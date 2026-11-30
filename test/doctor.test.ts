@@ -276,7 +276,6 @@ describe("doctor checks", () => {
       { ...setup({}).opts, tty: true, env: { TMUX: "/tmp/tmux-1000/default,1,0" }, probeTmux: () => ({ extendedKeys: "on", clientTerm: "xterm-kitty", clientFeatures: "RGB" }), kittyConfig: "", startup: [] },
       setup({ gitMcp: "none" }).opts,
       setup({ gdbMcp: "none", bnMcp: "codemode" }).opts,
-      setup({ vikunjaMcp: "none" }).opts,
       setup({ config: { authorizerChain: ["toriel-grants"], permission: { "*": "allow", path: { "*": "allow", [GRANTS_RULE]: "ask" } } } }).opts,
       { ...setup({ settings: '{"sandbox":"bwrap"}' }).opts, probeBwrap: () => "bwrap is not installed (the bubblewrap package)" },
       setup({}).opts,
@@ -597,7 +596,7 @@ describe("doctor checks", () => {
   });
 
   it("mcp-exposure: several servers advised in one run keep one backup holding the original", () => {
-    const s = setup({ gitMcp: "deferred", gdbMcp: "deferred", bnMcp: "deferred", vikunjaMcp: "deferred", mcpExtra: { busy: { command: "x" }, idle: { command: "y", exposure: "direct" } } });
+    const s = setup({ gitMcp: "deferred", gdbMcp: "deferred", bnMcp: "deferred", mcpExtra: { busy: { command: "x" }, idle: { command: "y", exposure: "direct" } } });
     const usage = { sessions: 20, byServer: { busy: 10 }, declared: { idle: 20 } };
     const found = collectFindings({ ...s.opts, startup: [], mcpUsage: () => usage }).filter((f) => f.id === "mcp-exposure");
     assert.equal(found.length, 2, "busy gets direct, idle gets deferred");
@@ -740,18 +739,6 @@ describe("doctor checks", () => {
     assert.deepEqual(grade("mcp-git-server", { gdbMcp: "none", bnMcp: "none" }), [], "one server's problem is not another's");
   });
 
-  it("asks for the vikunja MCP server the same way, for the ticket-brief agent", () => {
-    const grade = (over: object) => collectFindings(setup(over).opts).filter((x) => x.id === "mcp-vikunja-server");
-    assert.deepEqual(grade({}), []);
-    assert.deepEqual(grade({ vikunjaMcp: "deferred" }), [], "any exposure will do");
-    const [vikunja] = grade({ vikunjaMcp: "none" });
-    assert.equal(vikunja?.level, "feature");
-    assert.match(vikunja?.message ?? "", /^the "vikunja" MCP server is missing from .*mcp\.yaml: the ticket-brief agent needs it/);
-    assert.equal(vikunja?.fix, undefined, "a missing entry needs the user's own command and args: no automatic fix");
-    assert.ok(vikunja?.manual, "a missing entry needs the user's own command and args: a manual line is required");
-    assert.deepEqual(grade({ gdbMcp: "none", bnMcp: "none" }), [], "one server's problem is not another's");
-    assert.deepEqual(collectFindings(setup({ vikunjaMcp: "none" }).opts).filter((x) => x.id.startsWith("mcp-") && x.id !== "mcp-vikunja-server"), [], "missing vikunja does not raise the other servers");
-  });
 
   it("checks that bwrap works unless the sandbox setting is off (the default is on since 2026-11-15)", () => {
     const broken = () => "bwrap is not installed (the bubblewrap package)";
@@ -884,7 +871,7 @@ describe("doctor report", () => {
     assert.match(text, /Required: all 5 ok/);
     assert.match(text, /Recommended: all 7 ok/);
     assert.doesNotMatch(text, / ok {7}/);
-    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(24 ok\)/);
+    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(23 ok\)/);
   });
 });
 
@@ -913,7 +900,7 @@ describe("doctor report colours", () => {
   it("colours the compact report too, with the passing checks' count dim", () => {
     const coloured = renderDoctor(checks(), { compact: true, style: ANSI_STYLE });
     assert.match(coloured, /Required\x1b\[22m: \x1b\[32mall 5 ok\x1b\[39m/);
-    assert.match(coloured, /\x1b\[2m {2}\(24 ok\)\x1b\[22m/);
+    assert.match(coloured, /\x1b\[2m {2}\(23 ok\)\x1b\[22m/);
   });
 });
 

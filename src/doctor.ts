@@ -50,7 +50,6 @@ const MCP_AGENT_SERVERS: ReadonlyArray<{ name: string; hint: string }> = [
   { name: "git", hint: "toriel-git-mcp, started without --repository" },
   { name: "gdb", hint: "gdb-mcp, e.g. uv run gdb-mcp" },
   { name: "binaryninja", hint: "a Binary Ninja MCP server" },
-  { name: "vikunja", hint: "a Vikunja MCP server (an entry whose URL or command reaches your Vikunja instance)" },
 ];
 
 export interface CatalogEntry {
@@ -84,7 +83,6 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "bundled-packages", level: "feature", title: "the pi packages toriel carries are installed with it (ask_user_question, web search, the permission gate, memory; ticket 230)" },
   { id: "mcp-gdb-server", level: "feature", title: "the gdb MCP server is configured in mcp.yaml (the debug and crash-analysis agents need it)" },
   { id: "mcp-binaryninja-server", level: "feature", title: "the binaryninja MCP server is configured in mcp.yaml (the re-explain, re-find, re-trace and binary-diff agents need it)" },
-  { id: "mcp-vikunja-server", level: "feature", title: "the vikunja MCP server is configured in mcp.yaml (the ticket-brief agent needs it)" },
   { id: "mcp-skill-stale", level: "feature", title: "the skills of the configured MCP servers are fresh: re-explored by /mcp explore after the server's tools last changed and within 30 days (ticket 308)" },
   { id: "agent-lanes", level: "feature", title: "every model tier in agentLanes (cheap, medium, expensive) names a provider pi knows (models.json or a login)" },
   { id: "litellm-models", level: "feature", title: "pi's models.json matches what the litellm proxy says about each route (context window, output limit, cost)", needsProbe: "litellm" },
