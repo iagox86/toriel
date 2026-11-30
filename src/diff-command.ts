@@ -1,9 +1,9 @@
 // /diff (ticket 313): the panel text for one session, from its file history (the whole session, or one turn) or from git. Shared by the
 // session view and the switcher; reads files and runs git only, so a sleeping session is not woken.
 import { FILE_HISTORY_DIR } from "./config.ts";
-import { type GitChanges, gitChanges, gitDiff } from "./git-diff.ts";
+import { type GitChanges, GitFailed, gitChanges, gitDiff } from "./git-diff.ts";
 import { historyDirFor } from "./rewind-code.ts";
-import { changingTurns, historyDiff, renderDiff, shownPath, turnStarts } from "./session-diff.ts";
+import { changingTurns, historyDiff, printable, renderDiff, shownPath, turnStarts } from "./session-diff.ts";
 import { errText } from "./util.ts";
 
 export interface DiffTarget {
@@ -29,12 +29,15 @@ async function gitView(target: DiffTarget): Promise<DiffResult> {
   try {
     changes = await gitChanges(target.cwd);
   } catch (err) {
+    if (err instanceof GitFailed) {
+      return { notice: `diff --git: git could not list the changes in ${shownPath(target.cwd, "/")}: ${errText(err)}` };
+    }
     return { notice: `diff --git: ${shownPath(target.cwd, "/")} is not in a git repository (${errText(err)})` };
   }
-  if (changes.files.length === 0) {
+  const files = changes.files.length === 0 ? [] : await gitDiff(changes);
+  if (files.length === 0) {
     return { notice: `diff --git: nothing differs from HEAD in ${shownPath(changes.top, "/")}` };
   }
-  const files = await gitDiff(changes);
   const base = changes.base === "HEAD" ? "HEAD" : "an empty repository (no commit yet)";
   return {
     panel: renderDiff(`${target.name}: git diff against ${base}, untracked files included`, files, target.cwd, {
@@ -52,7 +55,13 @@ async function gitExtra(cwd: string, covered: ReadonlySet<string>): Promise<numb
   }
 }
 
+/** The /diff panel or notice for `target`. A notice names paths and the session, which can hold control characters: they are made visible. */
 export async function diffReport(target: DiffTarget, opts: DiffOptions, historyRoot: string = FILE_HISTORY_DIR): Promise<DiffResult> {
+  const r = await report(target, opts, historyRoot);
+  return "notice" in r ? { notice: printable(r.notice) } : r;
+}
+
+async function report(target: DiffTarget, opts: DiffOptions, historyRoot: string): Promise<DiffResult> {
   if (opts.git) {
     return gitView(target);
   }

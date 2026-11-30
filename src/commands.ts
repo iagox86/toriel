@@ -132,7 +132,6 @@ Examples:
     complete: async (typed: string) => (typed.trim().includes(" ") ? [] : matching(["set", "done", "failed", "clear", "get"], typed)),
   }) satisfies CommandSpec;
 
-/** /doctor is the same command in a session and in the switcher. */
 /** /diff in both views (ticket 313): what a session changed, from its file history or from git. */
 const diffSpec = (scope: "session" | "switcher") =>
   ({
@@ -146,7 +145,7 @@ Sources:
   --turn [N]    the same, for one turn: the newest turn that changed files, or N such turns back (2 = the one before). A turn is a message that started a run; its diff ends where the next turn begins, so later edits do not blur it
   --git         git's view: the working tree against HEAD in the session's directory, untracked files included, whoever made the changes
 
-Only reads files and runs git: a sleeping session is not woken. Long diffs are cut (the file list stays complete); binary and very large files are listed without lines.
+Only reads files and runs git: a sleeping session is not woken. Long diffs are cut (the file list stays complete up to 500 files); binary and very large files are listed without lines.
 
 Examples:
   /diff
@@ -158,6 +157,7 @@ Examples:
     },
   }) satisfies CommandSpec;
 
+/** /doctor is the same command in a session and in the switcher. */
 const doctorSpec = {
   name: "doctor",
   description: "check the setup and say how to fix what is wrong (--fix applies the safe fixes)",

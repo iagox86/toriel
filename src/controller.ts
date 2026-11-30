@@ -77,7 +77,7 @@ import { ClipboardActions } from "./clipboard-actions.ts";
 import { CompletionSources } from "./completion-sources.ts";
 import { ClipboardTerminal } from "./clipboard-terminal.ts";
 import { InfoPanel } from "./info-panel.ts";
-import { highlight, type Match, TranscriptSearch } from "./transcript-search.ts";
+import { decorateMatch, type Match, TranscriptSearch } from "./transcript-search.ts";
 import type { ToolRun } from "./tool-run.ts";
 import { accent, assertTruecolor, attention, dim, OSC_RESET_BG, OSC_SET_BG, streaming } from "./theme.ts";
 import { Switcher, } from "./switcher.ts";
@@ -265,12 +265,7 @@ class Controller {
     // the transcript search's match, in reverse video while the search is open
     this.chatRoot.decorate = (child, lines) => {
       const m = this.transcriptSearch.isOpen ? this.transcriptSearch.shown() : undefined;
-      if (!m || m.component !== child || lines[m.line] === undefined) {
-        return lines;
-      }
-      const out = lines.slice();
-      out[m.line] = highlight(lines[m.line] as string, m.col, this.transcriptSearch.query.length);
-      return out;
+      return m && m.component === child ? decorateMatch(lines, m) : lines;
     };
     this.editor = new InputEditor(this.tui, editorTheme, { paddingX: 1 });
     this.editor.setAutocompleteMaxVisible(autocompleteMaxVisible());
@@ -1197,13 +1192,21 @@ class Controller {
 
   /** Scroll so the match's line sits a third of the way down the window. */
   private showMatch(m: Match): void {
+    const third = Math.floor(this.scroll.viewportHeight / 3);
+    // the items between the new top and the match get their real heights first, or unseen ones' estimates could put it off screen
+    this.chatRoot.measureBefore(m.component, third, this.transcriptWidth());
     const start = this.chatRoot.lineOffsetOf(m.component);
     if (start !== undefined) {
-      const top = Math.max(0, start + m.line - Math.floor(this.scroll.viewportHeight / 3));
+      const top = Math.max(0, start + m.line - third);
       this.scroll.scrollTo(top, { disableFollow: true });
     }
     this.editor.setText(this.transcriptSearch.promptText());
     this.tui.requestRender();
+  }
+
+  /** The width the transcript's items render at (the last frame's; the terminal's before the first). */
+  private transcriptWidth(): number {
+    return this.chatRoot.lastWidth || this.tui.terminal.columns;
   }
 
   /** Keys while the transcript search line is open; it swallows everything. */
@@ -1222,7 +1225,7 @@ class Controller {
         // from the item at the bottom of the window: the search goes back from what the user can see
         const from = this.chatRoot.indexAtLine(this.scroll.scrollTop + Math.max(0, this.scroll.viewportHeight - 1));
         void search.search(
-          { children: () => this.chatRoot.children, width: () => this.chatRoot.lastWidth || this.tui.terminal.columns },
+          { children: () => this.chatRoot.children, width: () => this.transcriptWidth() },
           from,
           (m) => this.showMatch(m),
           () => {

@@ -6,12 +6,13 @@
 import type { Component } from "@earendil-works/pi-tui";
 import { Key, matchesKey } from "@earendil-works/pi-tui";
 
-/** A match: the item (a child of the transcript), the line within its rendered lines, and the column in that line's plain text. */
+/** A match: the item (a child of the transcript), the line within its rendered lines, the column in that line's plain text, and the text matched there. */
 export interface Match {
   index: number;
   component: Component;
   line: number;
   col: number;
+  text: string;
 }
 
 const ANSI = /\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b_[^\x1b]*\x1b\\/g;
@@ -22,17 +23,44 @@ export const plainText = (line: string): string => line.replace(ANSI, "");
 /** Whether the query matches case-sensitively: it has a capital letter (smart case, as in less and vim). */
 export const caseSensitive = (query: string): boolean => query !== query.toLowerCase();
 
-/** The columns where `query` occurs in `plain`. */
-export function findAll(plain: string, query: string): number[] {
+/**
+ * A finder for `query` (smart case): the column and text of each occurrence in a plain line. It matches in the line itself, not in a
+ * lower-cased copy, whose length can differ ("İ" lower-cases to two code units), so a column is always one of the line's.
+ */
+export function matcher(query: string): (plain: string) => Array<{ col: number; text: string }> {
   if (query === "") {
-    return [];
+    return () => [];
   }
-  const hay = caseSensitive(query) ? plain : plain.toLowerCase();
-  const needle = caseSensitive(query) ? query : query.toLowerCase();
-  const out: number[] = [];
-  for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + needle.length)) {
-    out.push(at);
+  const re = new RegExp(query.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&"), caseSensitive(query) ? "gu" : "giu");
+  return (plain) => {
+    const out: Array<{ col: number; text: string }> = [];
+    for (const m of plain.matchAll(re)) {
+      out.push({ col: m.index, text: m[0] });
+    }
+    return out;
+  };
+}
+
+/** The columns where `query` occurs in `plain`. */
+export const findAll = (plain: string, query: string): number[] => matcher(query)(plain).map((m) => m.col);
+
+/** Whether an escape is an SGR that turns reverse video off: a full reset (empty or 0 among its parameters) or 27. */
+function endsReverse(esc: string): boolean {
+  const m = /^\x1b\[([0-9;:]*)m$/.exec(esc);
+  return m !== null && (m[1] as string).split(";").some((p) => p === "" || Number(p) === 0 || p === "27");
+}
+
+/**
+ * `lines` (an item's rendered lines) with match `m` in reverse video, when the line still holds the matched text at its column; an
+ * item that changed since the search (a streaming reply, a toggled tool output) is left as it is rather than lit in the wrong place.
+ */
+export function decorateMatch(lines: string[], m: Match): string[] {
+  const line = lines[m.line];
+  if (line === undefined || plainText(line).slice(m.col, m.col + m.text.length) !== m.text) {
+    return lines;
   }
+  const out = lines.slice();
+  out[m.line] = highlight(line, m.col, m.text.length);
   return out;
 }
 
@@ -50,7 +78,7 @@ export function highlight(line: string, col: number, len: number): string {
     if (esc) {
       out += esc[0];
       // a reset inside the match would end the reverse video: turn it back on
-      if (lit && /^\x1b\[0?m$|^\x1b\[27m$/.test(esc[0])) {
+      if (lit && endsReverse(esc[0])) {
         out += on;
       }
       i += esc[0].length;
@@ -105,6 +133,8 @@ export class TranscriptSearch {
   /** Index into `matches` of the one shown. */
   current = -1;
   scanning = false;
+  /** Matches found so far by a running scan (`matches` gets them all, in order, when it ends). */
+  private foundSoFar = 0;
   /** The last step went round the end. */
   wrapped = false;
   private generation = 0;
@@ -135,6 +165,7 @@ export class TranscriptSearch {
     this.matches = [];
     this.current = -1;
     this.scanning = false;
+    this.foundSoFar = 0;
     this.wrapped = false;
   }
 
@@ -184,7 +215,8 @@ export class TranscriptSearch {
     this.current = -1;
     this.wrapped = false;
     this.scanning = true;
-    const query = this.query;
+    this.foundSoFar = 0;
+    const find = matcher(this.query);
     const children = src.children().slice();
     const width = src.width();
     const found: Match[] = [];
@@ -207,10 +239,12 @@ export class TranscriptSearch {
       }
       // bottom line first: the search goes back from where the user is
       for (let line = lines.length - 1; line >= 0; line--) {
-        const cols = findAll(plainText(lines[line] as string), query);
-        for (let c = cols.length - 1; c >= 0; c--) {
-          const m: Match = { index, component, line, col: cols[c] as number };
+        const hits = find(plainText(lines[line] as string));
+        for (let c = hits.length - 1; c >= 0; c--) {
+          const hit = hits[c] as { col: number; text: string };
+          const m: Match = { index, component, line, col: hit.col, text: hit.text };
           found.push(m);
+          this.foundSoFar = found.length;
           if (!first) {
             first = m;
             this.matches = [m];
@@ -245,7 +279,7 @@ export class TranscriptSearch {
     if (this.stale) {
       state = this.query ? "enter to search" : "type, then enter";
     } else if (this.scanning) {
-      state = this.matches.length > 0 ? `${this.matches.length} so far, searching...` : "searching...";
+      state = this.foundSoFar > 0 ? `${this.foundSoFar} so far, searching...` : "searching...";
     } else if (this.matches.length === 0) {
       state = "no match";
     } else {

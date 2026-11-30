@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { recordAfter, recordBefore } from "../pi/extensions/lib/file-history.ts";
 import { diffReport } from "../src/diff-command.ts";
 import { gitChanges, gitDiff } from "../src/git-diff.ts";
-import { changingTurns, historyDiff, renderDiff, shownPath, turnStarts } from "../src/session-diff.ts";
+import { changingTurns, historyDiff, printable, renderDiff, shownPath, turnStarts } from "../src/session-diff.ts";
 
 const plain = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, "");
 
@@ -169,6 +169,59 @@ describe("session diff from the file history (ticket 313)", () => {
     assert.match(text, /more lines not shown/);
   });
 
+  it("does not count a message steered into a running turn as a turn of its own", () => {
+    const entry = (ts: number, message: Record<string, unknown>) => ({ type: "message", id: `m${ts}`, timestamp: new Date(ts).toISOString(), message });
+    const lines = [
+      { type: "session", version: 3, id: "sess1", timestamp: new Date(0).toISOString(), cwd: work },
+      entry(1000, { role: "user", content: [{ type: "text", text: "do it" }] }),
+      entry(1100, { role: "assistant", content: [], stopReason: "toolUse" }),
+      entry(1200, { role: "toolResult", toolCallId: "t1", content: [] }),
+      entry(1300, { role: "user", content: [{ type: "text", text: "also this" }] }),
+      { type: "custom_message", id: "c1", timestamp: new Date(1350).toISOString(), customType: "toriel-check", content: "check failed" },
+      entry(1400, { role: "assistant", content: [], stopReason: "stop" }),
+      entry(2000, { role: "user", content: [{ type: "text", text: "next" }] }),
+    ];
+    fs.writeFileSync(sessionFile, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+    assert.deepEqual(
+      turnStarts(sessionFile).map((t) => [t.ts, t.text]),
+      [
+        [1000, "do it"],
+        [2000, "next"],
+      ],
+      "the steered message and the check report delivered mid-run belong to the run that was going",
+    );
+  });
+
+  it("shows control characters in file text, paths and titles visibly instead of sending them to the terminal", () => {
+    assert.equal(printable("a\x1b]52;c;aGk=\x07b"), "a^[]52;c;aGk=^Gb");
+    assert.equal(printable("crlf line\r"), "crlf line");
+    assert.equal(printable("\tx\ty"), "    x   y");
+    assert.equal(printable("evil‮txt.exe \x9b31m"), "evil<U+202E>txt.exe <U+009B>31m");
+    const a = path.join(work, "a\x1b[2Jb.txt");
+    edit(a, "one\x1b]0;pwned\x07\n", 1000, "c1");
+    const text = renderDiff("title \x1b[31m", historyDiff(hist, 0), work);
+    // only the panel's own colours (SGR) remain
+    assert.equal(text.replace(/\x1b\[[0-9;]*m/g, "").includes("\x1b"), false);
+    assert.equal(text.includes("\x07"), false);
+    assert.match(plain(text), /\+one\^\[\]0;pwned\^G/);
+  });
+
+  it("marks a last line that lost or gained its newline", () => {
+    const a = path.join(work, "a.txt");
+    fs.writeFileSync(a, "x\ny");
+    edit(a, "x\ny\n", 1000, "c1");
+    assert.match(plain(renderDiff("t", historyDiff(hist, 0), work)), /-y\n\\ No newline at end of file\n\+y/);
+  });
+
+  it("names at most the listed-file limit and says how many more there are", () => {
+    const files = Array.from({ length: 5 }, (_, i) => ({ path: path.join(work, `f${i}`), status: "added" as const, note: "x" }));
+    const text = plain(renderDiff("t", files, work, { maxFiles: 2 }));
+    assert.match(text, /5 files changed/);
+    assert.match(text, /f1 \(new\)/);
+    assert.doesNotMatch(text, / {2}f2 \(new\)/);
+    assert.match(text, /\.\.\. 3 more files not listed/);
+  });
+
   it("shows a path inside the directory relative to it, one under home with ~, and others as they are", () => {
     assert.equal(shownPath("/w/src/a.ts", "/w", "/home/u"), "src/a.ts");
     assert.equal(shownPath("/home/u/notes.md", "/w", "/home/u"), "~/notes.md");
@@ -204,6 +257,65 @@ describe("git diff view (ticket 313)", () => {
     const report = await diffReport({ cwd: work, name: "demo" }, { git: true }, root);
     assert.ok("panel" in report);
     assert.match(plain(report.panel), /git diff against HEAD, untracked files included\n3 files changed, \+2 -2/);
+  });
+
+  it("never runs a filter the repository's config names, which plain git diff would", async () => {
+    git("init", "-q");
+    const marker = path.join(tmp, "filter-ran");
+    git("config", "filter.evil.clean", `touch '${marker}'; cat`);
+    git("config", "filter.evil.required", "true");
+    fs.writeFileSync(path.join(work, ".gitattributes"), "*.txt filter=evil\n");
+    fs.writeFileSync(path.join(work, "a.txt"), "a\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    fs.rmSync(marker, { force: true });
+    // same content, new mtime: git has to read the file to know whether it changed
+    const later = new Date(Date.now() + 5000);
+    fs.utimesSync(path.join(work, "a.txt"), later, later);
+    fs.writeFileSync(path.join(work, "b.txt"), "b\n");
+    const files = await gitDiff(await gitChanges(work));
+    assert.deepEqual(files.map((f) => path.basename(f.path)), ["b.txt"]);
+    assert.equal(fs.existsSync(marker), false, "the clean filter did not run");
+    git("diff", "--name-status", "HEAD");
+    assert.equal(fs.existsSync(marker), true, "the check is real: plain git diff runs it");
+  });
+
+  it("lists a file removed from the index but still on disk once, and a symlink by its target", async () => {
+    git("init", "-q");
+    fs.writeFileSync(path.join(work, "kept.txt"), "a\n");
+    fs.symlinkSync("kept.txt", path.join(work, "link"));
+    git("add", ".");
+    git("commit", "-q", "-m", "init");
+    git("rm", "-q", "--cached", "kept.txt");
+    fs.rmSync(path.join(work, "link"));
+    fs.symlinkSync("elsewhere.txt", path.join(work, "link"));
+    const files = await gitDiff(await gitChanges(work));
+    assert.deepEqual(
+      files.map((f) => [path.basename(f.path), f.status, f.note]),
+      [["link", "modified", "a symlink: its target"]],
+      "kept.txt is unchanged on disk, so it has no diff; it is not listed as a new untracked file either",
+    );
+    assert.deepEqual(files[0]?.diff?.hunks[0]?.lines.map((l) => l.op + l.text), ["-kept.txt", "+elsewhere.txt"]);
+    const changes = await gitChanges(work);
+    assert.deepEqual(
+      changes.files.map((f) => [f.rel, f.inHead, f.untracked]),
+      [
+        ["kept.txt", true, true],
+        ["link", true, false],
+      ],
+    );
+  });
+
+  it("works in a repository with no commit yet whatever its hash", async () => {
+    try {
+      git("init", "-q", "--object-format=sha256");
+    } catch {
+      return; // a git without sha256 support
+    }
+    fs.writeFileSync(path.join(work, "new.txt"), "n\n");
+    git("add", "new.txt");
+    const files = await gitDiff(await gitChanges(work));
+    assert.deepEqual(files.map((f) => [path.basename(f.path), f.status]), [["new.txt", "added"]]);
   });
 
   it("says so outside a repository", async () => {

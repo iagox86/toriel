@@ -179,6 +179,25 @@ export class WindowedContainer extends Container {
     return undefined;
   }
 
+  /**
+   * Measure `child` and the items just above it, at `width`, until at least `above` lines of them are real: scrolling so a line of
+   * `child` sits that far down the window then lands where it should, instead of where the estimates of unseen items put it (a
+   * transcript search jumping into history, ticket 363). Those items are in the next window anyway, so the layout above it keeps
+   * its estimates and the onShift anchor is undisturbed.
+   */
+  measureBefore(child: Component, above: number, width: number): void {
+    const at = this.children.indexOf(child);
+    let covered = 0;
+    for (let i = at; i >= 0 && (i === at || covered < above); i--) {
+      const c = this.children[i] as Component;
+      const h = c.render(width).length;
+      this.measure(c, h);
+      if (i !== at) {
+        covered += h;
+      }
+    }
+  }
+
   /** The index of the item showing at transcript line `line`, by the same layout as lineOffsetOf. */
   indexAtLine(line: number): number {
     let offset = 0;

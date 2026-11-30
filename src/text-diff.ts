@@ -5,6 +5,8 @@
 export interface DiffLine {
   op: " " | "-" | "+";
   text: string;
+  /** The last line of its text, with no newline after it (diff prints "\ No newline at end of file" under it). */
+  noEol?: true;
 }
 
 export interface Hunk {
@@ -23,6 +25,9 @@ export interface TextDiff {
   /** The change was too large to compare line by line: the differing middle shows as removed, then added. */
   coarse: boolean;
 }
+
+/** Marks a last line with no newline after it while the lines are compared. */
+const NO_EOL = "\u0000no-eol";
 
 /** Edit distance past which the middle of a change is shown as one block out and one block in (memory and time grow with its square). */
 const MAX_EDIT = 2000;
@@ -112,7 +117,18 @@ export function diffLines(a: readonly string[], b: readonly string[]): { lines: 
 
 /** The unified diff of two texts: hunks with `context` kept lines around each change, and the counts. */
 export function unifiedDiff(oldText: string, newText: string, context = 3): TextDiff {
-  const { lines, coarse } = diffLines(splitLines(oldText), splitLines(newText));
+  // a last line without its newline differs from the same text with one, as in diff (the marker cannot be in a text line: a NUL
+  // makes a file binary, and binary files are not diffed)
+  const marked = (text: string): string[] => {
+    const out = splitLines(text);
+    if (out.length > 0 && !text.endsWith("\n")) {
+      out[out.length - 1] += NO_EOL;
+    }
+    return out;
+  };
+  const diffed = diffLines(marked(oldText), marked(newText));
+  const coarse = diffed.coarse;
+  const lines = diffed.lines.map((l): DiffLine => (l.text.endsWith(NO_EOL) ? { op: l.op, text: l.text.slice(0, -NO_EOL.length), noEol: true } : l));
   const hunks: Hunk[] = [];
   let added = 0;
   let removed = 0;
@@ -142,11 +158,12 @@ export function unifiedDiff(oldText: string, newText: string, context = 3): Text
     }
     const start = Math.max(0, i - context);
     let end = i;
-    // extend while the next change is within two contexts of the last one
+    // extend while at most two contexts of kept lines separate the next change from the last one (diff -u merges hunks whose
+    // context would touch)
     let last = i;
     for (let j = i; j < lines.length; j++) {
       if ((lines[j] as DiffLine).op !== " ") {
-        if (j - last > 2 * context) {
+        if (j - last - 1 > 2 * context) {
           break;
         }
         last = j;
