@@ -126,6 +126,8 @@ export class ChildManager {
   onActivity?: (s: DaemonSession) => void;
   /** A run starts from idle: the session is being used (an unparked session publishes itself again, ticket 269). */
   onRunStart?: (s: DaemonSession) => void;
+  /** Every tool_execution_start/end event of a session (the post-turn checks note the files write and edit touch; ticket 314). */
+  onToolEvent?: (s: DaemonSession, event: Record<string, unknown>) => void;
   /** The limits that decide which sessions get the toriel_agent tools: the same object the subagent manager enforces. */
   private readonly subagentLimits: SubagentLimits;
   /** Called when a session's process is stopped or found dead (subagents end with their session; foreground ones with their parent). */
@@ -862,6 +864,9 @@ export class ChildManager {
     }
     this.hub.broadcast({ type: "event", session: s.id, event });
     this.takeSkillLoad(s, event);
+    if (event.type === "tool_execution_start" || event.type === "tool_execution_end") {
+      this.onToolEvent?.(s, event);
+    }
     // the append itself: the transcript, not an inference, says an inject landed
     const injected = injectedId(event);
     if (injected !== undefined) {

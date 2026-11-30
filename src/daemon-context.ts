@@ -1,5 +1,6 @@
 // What every command handler works with: the daemon's collaborators, passed
 // explicitly instead of read from module-level state.
+import type { PostTurnChecks } from "./daemon-checks.ts";
 import type * as net from "node:net";
 import type { PeerIo } from "./socket-peer.ts";
 import type { BridgeTracker } from "./daemon-bridge.ts";
@@ -39,6 +40,8 @@ export interface DaemonContext {
   tips?: TipService;
   /** The idle goal reminder (ticket 361); absent in a context built without it. */
   goalIdle?: GoalIdleReminders;
+  /** The checks after edits (ticket 314); absent in contexts that run none. */
+  checks?: PostTurnChecks;
   /** Permission grants (docs/permissions.md). */
   grants: GrantStore;
   /** The permission presets, held in memory and written by the daemon alone (by-reference presets, tickets 364-367). */

@@ -83,7 +83,8 @@ export async function doctorMain(args: readonly string[], io: DoctorIo, opts: Do
   const { scanCacheReporting } = await import("./cache-reporting.ts");
   const cacheReport = () => scanCacheReporting(join(piAgentDir(opts.env ?? process.env), "sessions"));
   const { TIPS_FILE } = await import("./config.ts");
-  const options = { probeLitellm, probeChat: probeChatServer, mcpUsage, cacheReport, tipsFile: TIPS_FILE, ...opts, startup: [], tty: io.tty === true };
+  const { checksFile } = await import("./checks.ts");
+  const options = { probeLitellm, probeChat: probeChatServer, mcpUsage, cacheReport, tipsFile: TIPS_FILE, checksFile: checksFile(), ...opts, startup: [], tty: io.tty === true };
   const checks = doctor.runDoctor(options);
   const style = io.color ? doctor.ANSI_STYLE : undefined;
   io.write(`${doctor.renderDoctor(checks, { style })}\n`);

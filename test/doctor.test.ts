@@ -301,6 +301,12 @@ describe("doctor checks", () => {
         fs.writeFileSync(tipsFile, JSON.stringify({ generated: [], shown: [], sectionCursor: 0, failures: 3, lastError: "timed out" }));
         return { ...s.opts, tipsFile, startup: [] };
       })(),
+      (() => {
+        const s = setup({});
+        const checksFile = path.join(s.agentDir, "checks.yaml");
+        fs.writeFileSync(checksFile, "- dir: relative\n  checks: [{ run: x }]\n");
+        return { ...s.opts, checksFile, startup: [] };
+      })(),
       setup({ mcpExtra: { broken: { exposure: "direct" } } }).opts,
       { ...setup({ mcpExtra: { busy: { command: "x" } } }).opts, mcpUsage: () => ({ sessions: 20, byServer: { busy: 10 }, declared: {} }) },
       { ...setup({}).opts, cacheReport: () => ({ byModel: { "litellm/local-model": { longSessions: 5, cachedCalls: 0 } } }) },
@@ -520,6 +526,23 @@ describe("doctor checks", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("checks-config: a bad entry, a missing dir and a program not on PATH are named; a missing file says nothing (ticket 314)", () => {
+    const s = setup({});
+    const checksFile = path.join(s.agentDir, "checks.yaml");
+    const bin = path.join(s.agentDir, "bin");
+    fs.mkdirSync(bin, { recursive: true });
+    fs.writeFileSync(path.join(bin, "lint-it"), "#!/bin/sh\n", { mode: 0o755 });
+    const find = () => collectFindings({ ...s.opts, checksFile, pathDirs: [bin], startup: [] }).filter((f) => f.id === "checks-config");
+    assert.deepEqual(find(), [], "no checks.yaml: no checks, nothing to say");
+    fs.writeFileSync(checksFile, `- dir: ${s.agentDir}\n  checks:\n    - run: lint-it --strict\n    - run: cd sub && make\n    - { name: tests, run: no-such-tool test }\n- dir: /no/such/dir\n  checks: [{ run: lint-it }]\n- dir: x\n  checks: [{ run: lint-it }]\n`);
+    const found = find().map((f) => f.message);
+    assert.equal(found.length, 3, found.join(" | "));
+    assert.match(found.join("\n"), /dir must be absolute/);
+    assert.match(found.join("\n"), /\/no\/such\/dir does not exist/);
+    assert.match(found.join("\n"), /check tests runs no-such-tool, which is not on PATH/);
+    assert.ok(find().every((f) => f.manual !== undefined), "checks.yaml is the user's: no automatic fix");
   });
 
   it("tips-refill: a note once the cheap lane has failed to write tips three times in a row, and nothing before (ticket 300)", () => {
@@ -861,7 +884,7 @@ describe("doctor report", () => {
     assert.match(text, /Required: all 5 ok/);
     assert.match(text, /Recommended: all 7 ok/);
     assert.doesNotMatch(text, / ok {7}/);
-    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(23 ok\)/);
+    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(24 ok\)/);
   });
 });
 
@@ -890,7 +913,7 @@ describe("doctor report colours", () => {
   it("colours the compact report too, with the passing checks' count dim", () => {
     const coloured = renderDoctor(checks(), { compact: true, style: ANSI_STYLE });
     assert.match(coloured, /Required\x1b\[22m: \x1b\[32mall 5 ok\x1b\[39m/);
-    assert.match(coloured, /\x1b\[2m {2}\(23 ok\)\x1b\[22m/);
+    assert.match(coloured, /\x1b\[2m {2}\(24 ok\)\x1b\[22m/);
   });
 });
 

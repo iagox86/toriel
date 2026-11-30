@@ -14,6 +14,7 @@
 //
 // Run: node daemon.ts   (from a shell where `node` is >= 22.18; children inherit
 // this env, including pi settings/auth/extensions.)
+import { PostTurnChecks } from "./daemon-checks.ts";
 import "./migrate-on-start.ts";
 import * as fs from "node:fs";
 import { buildInfo } from "./build-id.ts";
@@ -138,8 +139,11 @@ function createContext(shutdown: () => void): DaemonContext {
   const autoNamer = new AutoNamer(naming, { log });
   // the idle goal reminder (ticket 361): held by the same usage budget as scheduled runs; timers live in memory only
   ctx.goalIdle = new GoalIdleReminders(() => ctx, { delayMs: goalIdleDelay(), budget: (uuid) => host.budget?.(uuid), log });
+  ctx.checks = new PostTurnChecks(() => ctx, { log });
+  children.onToolEvent = (s, event) => ctx.checks?.noteTool(s, event);
   children.onSettled = (s, info) => {
     s.promptSentAt = undefined;
+    void ctx.checks?.onSettled(s, info);
     ctx.subagents.onSettled(s);
     ctx.goalIdle?.onSettled(s, info);
     void autoNamer.onSettled(s);
@@ -155,6 +159,7 @@ function createContext(shutdown: () => void): DaemonContext {
   children.onActivity = (s) => ctx.subagents.onActivity(s);
   children.onRunStart = (s) => {
     s.promptSentAt = undefined;
+    ctx.checks?.onRunStart(s);
     ctx.goalIdle?.onRunStart(s);
     if (s.sessionId && ctx.published.takeResume(s.sessionId)) {
       log(`session ${s.id} is in use again: published to chat again (it was published when parked)`);
@@ -162,6 +167,7 @@ function createContext(shutdown: () => void): DaemonContext {
     }
   };
   children.onStopped = (s, crash) => {
+    ctx.checks?.forget(s);
     ctx.goalIdle?.forget(s);
     ctx.subagents.onStopped(s, crash);
   };

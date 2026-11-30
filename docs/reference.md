@@ -412,6 +412,30 @@ The agent can start a shell command and carry on: `bash({command, run_in_backgro
 - **One notice per end (ticket 362).** A job that ends while the agent works is announced when the run settles, not at once, and not at all if the agent read the job to its end after it exited in that run (the read already showed the exit; pi builds a follow-up's text when it is sent, so a queued notice could not be taken back). A job that ends while the agent is idle is announced at once. `EndNotices` in toriel-jobs.ts.
 - Not yet: `/jobs`, and a status segment. Design notes: docs/design.md "Background commands".
 
+## Checks after edits (ticket 314)
+
+Commands you configure per directory (a typecheck, a linter, the tests) that the daemon runs after an agent's run changed files, telling the agent what failed. Passing checks say nothing to the agent.
+
+```yaml
+# ~/.config/toriel/checks.yaml (TORIEL_CHECKS overrides the path)
+- dir: ~/projects/toriel          # sessions in this directory or below it (worktrees inside it too)
+  checks:
+    - name: lint
+      run: npm run check -- --typecheck --lint
+      files: ["*.ts"]             # changed files that make it run; a glob without / matches the file name; none = any change
+      timeout: 5m                 # default 5m, at most 30m
+    - name: rubocop
+      run: bundle exec rubocop
+      failOn: "\\d+ offenses? detected"   # output matching this fails the check even on exit 0 (warnings a tool does not fail on)
+```
+
+- **Only your config.** The file is yours, in `~/.config/toriel`, never a file in the project: a cloned repo must not be able to make toriel run commands by itself. The commands run like a `!command` (bash, in the session's directory, with its environment, not sandboxed), since you wrote them. Every dir that holds the session's directory contributes its checks, the closest first, one per name.
+- **When.** When a run settles (a turn chain from a prompt to idle), not after each edit. The changed files are the ones pi's `write` and `edit` calls named, plus, in a git work tree, the modified and untracked files (`git ls-files --modified --others --exclude-standard`) whose modification time is after the run started, so a change made through bash counts too. Nothing changed, nothing runs. Not after an abort (esc: the user stopped the agent) or a compaction. One pass per session at a time.
+- **Failures** reach the agent as a `toriel-check` custom message (never a user message), which starts its next turn: each failing check with its command, why it failed (`exit N`, `stopped after Ns`, or a `failOn` match on exit 0) and the last 4000 characters of its output, and a line saying warnings count too. The transcript and chat show one line, `checks failed: lint (exit 1)`. A report is dropped when a run started while the checks ran (that run's settle checks again).
+- **The loop guard.** Each report starts a turn, so a check the agent cannot fix would loop it: after 3 failing runs in a row (`MAX_FAIL_STREAK`) the check still runs after each change but the agent is no longer told, and a durable notice tells you; when it passes again, a notice says so and its failures are reported again.
+- **Lint warnings.** Most linters exit 0 on warnings, so an agent reading "ok" moves on. Use the linter's own switch (`biome lint --error-on-warnings`, `eslint --max-warnings 0`) or `failOn`.
+- Not yet: LSP diagnostics (layer 2 of the ticket), skipping a check the agent itself just ran, a `/checks` command. Sources: `checks.ts` (config, matching, report; pure), `daemon-checks.ts` (`PostTurnChecks`).
+
 ## Command sandbox
 
 On by default since 2026-11-15 (`"sandbox": "bwrap"`; `"sandbox": "off"` in the toriel settings turns it off; the owner had run it for days first). Without bubblewrap that really runs, every `bash` command of a scoped session is refused (it never runs unsandboxed), and `toriel doctor` says so. Every `bash` command (foreground or background) of a **directory-scoped** session (any agent-profile session; see `TORIEL_SCOPE_ROOT`) runs inside [bubblewrap](https://github.com/containers/bubblewrap): the whole filesystem is read-only except the places below, so a program the agent runs (`npm run`, `make`, `find -exec`, an interpreter) cannot write where the scope link would have stopped pi's own write tool. Unscoped sessions and `!command` are never sandboxed. The setting is read when a session starts. The findings behind the design, with the probes that back each claim, are in docs/sandbox-spike.md.
@@ -517,6 +541,8 @@ Shows sessions you choose in a Chatto server, so you can follow them, answer the
 
 **Chat bridge (tickets 271, 293, 295).** With the `chatto` setting on: the token can be read and a token file is owner-only (`chat-bridge-token`), `@chatto/client` is installed (`chat-bridge-package`), and, from `toriel doctor` in a terminal only (the in-app `/doctor` lists it as skipped; it would block the screen), `chat-bridge-server`: a child process (`bridge/probe-cli.ts`, at most 20 s) connects with the bot's token and checks that the server answers and takes the token, that `chatto.group` is a group the bot can see (else it lists the ones it can), that `chatto.inboxChannel` is not held by a room the bot can see in another group, and that the bot may create rooms there when the server reports its group permissions (a permission key with room/channel and create in it, not granted). When the inbox name is not in the group's visible rooms the probe creates it - the one call the bridge would make at its next start, so a name a room the bot cannot see holds is refused here and said, and the bridge finds the channel the probe made when it starts; rooms are otherwise not joined or posted. What cannot be seen is not claimed: a server that reports no group permissions leaves the create-rooms question to the create itself, which now answers it (already_exists means the name is held where the bot cannot see). Every finding is `manual`: the groups, rooms and roles live on the chat server.
 
+**Checks after edits (ticket 314).** `checks-config` (feature) reads `checks.yaml` when it exists and names what keeps a check from running: an entry it cannot read (left out), a `dir` that does not exist, a command whose program (its first word after any `VAR=value`) is not on PATH; a missing file is no checks and says nothing. The fix is manual: which commands to run, and where, is yours.
+
 **Tips (ticket 300).** `tips-refill` (feature, a note) reads `tips.json` and speaks up once the cheap lane has failed to write tips 3 times in a row, with the last error; nothing breaks meanwhile (the built-in tips keep working), so it is never a problem count. Its fix is manual: which cheap model works is yours to say (`agentLanes.cheap`), or `tips: false`.
 
 At start-up the daemon logs every finding (`WARNING [level]: ...`) and the controller's notice line shows the required and recommended ones in full plus "N suggestions: /doctor lists them" for the rest, refreshed every 10 s. `warnNoPermissionSystem: false` silences the permission-related items there (the explicit report still shows them). The checks live in `src/doctor.ts` (`CATALOG` is the list; `collectFindings` makes them) and `src/resources.ts` (`auditFindings`); adding a requirement means adding a check (AGENTS.md).
@@ -599,6 +625,7 @@ A session's address is its UUID (pi's session id). toriel picks it before pi sta
 - `TORIEL_SUMMARY_MODEL` - model for /summarize and /why (overrides `summaryModel`)
 - `TORIEL_GOAL_IDLE_MS` - how long a session with an open goal sits idle before the idle goal reminder (default 10 minutes; tests)
 - `TORIEL_TIPS=0` - no startup tip and no model calls for tips (the `tips` setting does the same from the file)
+- `TORIEL_CHECKS` - path of the checks after edits (default `~/.config/toriel/checks.yaml`; ticket 314)
 - `TORIEL_TIPS_FILE` - path of the tips backlog (default `$XDG_DATA_HOME/toriel/tips.json`)
 - `TORIEL_AUTO_NAME=0` - never name sessions automatically (the `autoName` setting does the same from the file; tests set it)
 - `TORIEL_AGENTS_DIR` - replaces the user agent-profile directory (default `~/.config/toriel/agents`; tests)
@@ -689,6 +716,7 @@ Daemon side:
 - `mode-cycle.ts` (the shift+tab cycle normal -> auto -> plan, pure), `auto-mode.ts` (auto mode's always-ask floor: `floorReason`, `commandFloor`, `shellCommands`, `isPermissionPrompt`; pure), `permissions.ts` (the grant store: pure, clock injected, dormant restore, glob matching, each session's current preset; also `withSuggestion`, which attaches pi's suggested grant to a dialog), `daemon-permissions.ts` (the `permission_*` handlers, presets included, and expiry notices), `permission-presets.ts` (the preset file: read, write, what a save keeps, the typo hint; ticket 357), `permission-commands.ts` / `permission-format.ts` (`/permissions`, its completion and listing, the pick lists)
 - `compact-wait.ts` (manual compaction that outlives pi's RPC timeout), `model-match.ts` / `think-match.ts` (resolve what was typed after /model and /think), `skill-notice.ts` (pure: `skillNameFromPath` - the skill name a read path loads, a normalized `.../skills/<name>/SKILL.md` whose directory name is a plausible skill name, and nothing else; the skill load notice, ticket 317)
 - `compact-wait.ts` (manual compaction that outlives pi's RPC timeout), `model-match.ts` / `think-match.ts` (resolve what was typed after /model and /think)
+- `checks.ts` / `daemon-checks.ts` - checks after edits (ticket 314): checks.yaml, which checks a change wants, failures, the report and the loop guard (pure); noting edited files and running the checks when a run settles
 - `tips.ts` / `daemon-tips.ts` / `tip-command.ts` - startup tips and /tip (ticket 300): the tip sources, checks and picking (pure); the daemon's backlog in `tips.json` and its background refill on the cheap lane; asking for one and showing it
 - `goal-idle.ts` / `daemon-goal-idle.ts` - the idle goal reminder (ticket 361): the arm and cancel rules and the once-per-stretch timers (pure); the daemon's hooks, the checks before a fire and the delivery
 - `goal-lines.ts` - goal changes as transcript rows (ticket 348): the line wording, which sessions' goals changed between two session lists, and placing the rows among a view's items by time.

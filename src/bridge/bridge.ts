@@ -21,7 +21,7 @@ import { oneLine } from "../util.ts";
 import { parseChatCommand } from "./chat-commands.ts";
 import { chatStateLabel, runChatCommand } from "./command-runner.ts";
 import { HISTORY_TURNS, quoteUser, renderHistory } from "./history.ts";
-import { idleReminderOf, promptCommandOf } from "../daemon-bridge.ts";
+import { checkReportOf, idleReminderOf, promptCommandOf } from "../daemon-bridge.ts";
 import { parseLocalCommand } from "../local-command.ts";
 import { localCommandOf, localCommandPost } from "./local-command-post.ts";
 
@@ -938,6 +938,12 @@ export class Bridge {
     const reminder = idleReminderOf(m);
     if (reminder !== undefined) {
       await this.adapter.post(roomId, `⏰ ${reminder}`);
+      return;
+    }
+    // a check report (ticket 314): which checks failed, in one line
+    const checks = checkReportOf(m);
+    if (checks !== undefined) {
+      await this.adapter.post(roomId, `✗ ${checks}`);
       return;
     }
     const command = promptCommandOf(m);

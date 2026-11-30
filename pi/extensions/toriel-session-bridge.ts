@@ -32,7 +32,9 @@ export const LOCAL_COMMAND_TYPE = "toriel-local-command";
 export const COMMAND_PROMPT_TYPE = "toriel-command-prompt";
 /** The idle goal reminder (ticket 361): the model reads the prompt, the transcript and chat show `details.label`. */
 export const IDLE_REMINDER_TYPE = "toriel-idle-reminder";
-export const REQUEST_TYPES: ReadonlySet<string> = new Set([CUSTOM_TYPE, LOCAL_COMMAND_TYPE, COMMAND_PROMPT_TYPE, IDLE_REMINDER_TYPE]);
+/** A check report (ticket 314): the model reads the failures, the transcript and chat show `details.label`. */
+export const CHECK_TYPE = "toriel-check";
+export const REQUEST_TYPES: ReadonlySet<string> = new Set([CUSTOM_TYPE, LOCAL_COMMAND_TYPE, COMMAND_PROMPT_TYPE, IDLE_REMINDER_TYPE, CHECK_TYPE]);
 
 interface Pending {
   id: string;

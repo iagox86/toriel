@@ -12,6 +12,7 @@ import { bundlesBytes, fmtBytes } from "./feedback-admin.ts";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
 import { homedir } from "node:os";
+import { parseChecks } from "./checks.ts";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { applyDrift, cachedFor, diffRoutes, type GatewayKind, type LitellmProbe, readGateways, readRoutesCache } from "./litellm-models.ts";
 import { fmtClock } from "./when.ts";
@@ -104,6 +105,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "tmux-hyperlinks", level: "feature", title: "tmux passes clickable links (OSC 8 hyperlinks) through to the terminal (terminal-features)" },
   { id: "kitty-shift-enter", level: "feature", title: "kitty sends Shift+Enter distinctly under tmux (kitty.conf mapping)" },
   { id: "truecolor", level: "feature", title: "the terminal shows toriel's theme as intended (truecolor)" },
+  { id: "checks-config", level: "feature", title: "the checks after edits in checks.yaml can run (the file reads, each dir exists, each command is on PATH)" },
   { id: "tips-refill", level: "feature", title: "the cheap lane can write startup tips (the tips backlog refills without failing)" },
   { id: "feedback-size", level: "feature", title: "the /feedback bundles do not take much disk (toriel feedback prune clears them)" },
   { id: "grants-path-rule", level: "hardening", title: "an agent cannot read or edit the permission grants file with the file tools unasked (a path rule; bash reads need the sandbox hide)", needsPermissionPackage: true },
@@ -157,6 +159,8 @@ export interface DoctorOptions extends AuditOptions {
   kittyConfig?: string;
   /** The /feedback bundle folders (ticket 240). Not set: the size check is skipped (`toriel doctor` passes the real one). */
   feedbackDir?: string;
+  /** The checks after edits (ticket 314). Not set: nothing to report (`toriel doctor` and /doctor pass the real one). */
+  checksFile?: string;
   /** The tips backlog (ticket 300). Not set: nothing to report (the daemon, `toriel doctor` and /doctor pass the real one). */
   tipsFile?: string;
   /** How much recent sessions used each MCP server (ticket 304; reads pi's session files, so only `toriel doctor` passes it). Not set: the exposure check is skipped. */
@@ -560,6 +564,9 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
     out.push({ id: "clipboard", level: "feature", message: "xclip is not on PATH, so paste and /btw's copy have no clipboard (install xclip; copying may still work through the terminal)", manual: "installing xclip is a system package install" });
   }
   // tip refills that keep failing are only said in the daemon log otherwise (ticket 300)
+  if (opts.checksFile !== undefined) {
+    out.push(...checksFindings(opts.checksFile, env, opts.pathDirs ?? (env.PATH ?? "").split(delimiter).filter(Boolean)));
+  }
   if (opts.tipsFile !== undefined) {
     const tips = normalizeTipsState(readJsonOr<unknown>(opts.tipsFile, undefined));
     if (tips.failures >= TIP_FAILURE_ALERT) {
@@ -843,4 +850,42 @@ export function applyFixes(file: string, fixes: readonly Fix[], now: Date = new 
   copyFileSync(file, backup);
   writeFileAtomic(file, `${after}\n`, statSync(file).mode & 0o777);
   return backup;
+}
+
+/**
+ * checks-config (ticket 314): what keeps a check in checks.yaml from running - a line the file cannot be read at, a dir that does
+ * not exist, a command whose program is not on PATH. A missing file is no checks, so nothing to say.
+ */
+export function checksFindings(file: string, env: NodeJS.ProcessEnv, dirs: readonly string[]): Finding[] {
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return [];
+  }
+  const manual = "checks.yaml is yours: which commands to run, and where, is not something doctor can guess";
+  const config = parseChecks(text, env.HOME ?? homedir());
+  const out: Finding[] = config.problems.map((p) => ({ id: "checks-config", level: "feature" as const, message: `${file}: ${p}; that entry is not used`, manual }));
+  for (const d of config.dirs) {
+    if (!existsSync(d.dir)) {
+      out.push({ id: "checks-config", level: "feature", message: `${file}: the directory ${d.dir} does not exist, so its checks never run`, manual });
+    }
+    for (const c of d.checks) {
+      const program = commandProgram(c.run);
+      if (program !== undefined && !program.includes("/") && !onPath(program, dirs)) {
+        out.push({ id: "checks-config", level: "feature", message: `${file}: check ${c.name} runs ${program}, which is not on PATH; it would fail every time`, manual });
+      }
+    }
+  }
+  return out;
+}
+
+/** The program a simple command line starts (after any VAR=value words), or undefined for one doctor cannot judge (a shell builtin, a subshell). */
+export function commandProgram(run: string): string | undefined {
+  const words = run.trim().split(/\s+/);
+  const first = words.find((w) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(w));
+  if (first === undefined || /^[({!]|^(?:cd|source|\.|exec|time|test|\[)$/.test(first)) {
+    return undefined;
+  }
+  return first;
 }

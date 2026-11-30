@@ -7,7 +7,8 @@ import { AssistantMessage, BashRow, CompactionRow, ToolRow, UserMessage } from "
 import { type ActivityState, reduceActivity } from "./activity.ts";
 import { messagesAdded } from "./drift.ts";
 import { repairFences } from "./fence-repair.ts";
-import { COMMAND_PROMPT_TYPE, idleReminderOf, INJECT_TYPE, LOCAL_COMMAND_TYPE, promptCommandOf } from "./daemon-bridge.ts";
+import { CHECK_TYPE } from "./checks.ts";
+import { COMMAND_PROMPT_TYPE, checkReportOf, idleReminderOf, INJECT_TYPE, LOCAL_COMMAND_TYPE, promptCommandOf } from "./daemon-bridge.ts";
 import { IDLE_REMINDER_TYPE } from "./goal-idle.ts";
 import { binaryReadDisplay } from "./binary-view.ts";
 import { prettyError } from "./error-format.ts";
@@ -352,7 +353,7 @@ const JOB_TYPE = "toriel-job";
 
 /** True for the custom message type of a session-bridge injection (current or pre-rename) or a background job's exit notice: all show like a received message. */
 export function isInjectType(customType: string | undefined): boolean {
-  return customType === INJECT_TYPE || customType === LEGACY_INJECT_TYPE || customType === JOB_TYPE || customType === LOCAL_COMMAND_TYPE || customType === COMMAND_PROMPT_TYPE || customType === IDLE_REMINDER_TYPE;
+  return customType === INJECT_TYPE || customType === LEGACY_INJECT_TYPE || customType === JOB_TYPE || customType === LOCAL_COMMAND_TYPE || customType === COMMAND_PROMPT_TYPE || customType === IDLE_REMINDER_TYPE || customType === CHECK_TYPE;
 }
 
 /** A session-bridge injection: a custom message the daemon delivered, shown like a received user message. */
@@ -420,7 +421,7 @@ export function applyEvent(view: SessionView, ev: Record<string, unknown>, env: 
         effects.messageEnded = true;
         if (messageText(m).trim()) {
           const local = parseLocalCommand(messageText(m));
-          const command = promptCommandOf(m as { customType?: string; details?: unknown }) ?? idleReminderOf(m as { customType?: string; details?: unknown });
+          const command = promptCommandOf(m as { customType?: string; details?: unknown }) ?? idleReminderOf(m as { customType?: string; details?: unknown }) ?? checkReportOf(m as { customType?: string; details?: unknown });
           effects.summary = oneLineFlat(command ?? (local ? `$ ${local.command}` : messageText(m)), 80);
         }
       }
@@ -522,6 +523,11 @@ function injectItem(m: { customType?: string; content?: unknown; details?: unkno
   const reminder = idleReminderOf(m);
   if (reminder !== undefined) {
     return noteRow(reminder);
+  }
+  // a check report (ticket 314): the agent reads the failures; the transcript shows which checks failed, in one toriel line
+  const checks = checkReportOf(m);
+  if (checks !== undefined) {
+    return noteRow(checks);
   }
   if (m.customType === LOCAL_COMMAND_TYPE) {
     const d = m.details as { command?: unknown; output?: unknown; exitCode?: unknown; cancelled?: unknown } | undefined;
