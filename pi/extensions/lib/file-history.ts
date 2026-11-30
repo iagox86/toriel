@@ -221,6 +221,18 @@ export interface CodePlan {
 
 const textOf = (dir: string, s: FileState): string => (s.kind === "file" ? fs.readFileSync(blobFile(dir, s.sha), "utf8") : "");
 
+/** The kept content of a file state, or undefined when it is not a kept file or its blob is gone (/diff, ticket 313). */
+export function readBlob(dir: string, s: FileState): Buffer | undefined {
+  if (s.kind !== "file") {
+    return undefined;
+  }
+  try {
+    return fs.readFileSync(blobFile(dir, s.sha));
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * What the agent's edits since `sinceMs` (the time of the message rewound to) did, file by file: the state each file had at that moment is
  * the "before" of its first recorded call since then. A file that holds that state already is `same`; one whose content is not what the

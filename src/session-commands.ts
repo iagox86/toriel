@@ -45,6 +45,7 @@ import { saveInfo, sessionInfo } from "./session-info.ts";
 import { fmtClock, fmtDuration } from "./when.ts";
 import { log } from "./log.ts";
 import { showTip } from "./tip-command.ts";
+import { diffReport } from "./diff-command.ts";
 
 const COMPACT_TIMEOUT_MS = 10 * 60_000;
 
@@ -128,6 +129,7 @@ export class SessionCommands {
       performance: (c) => this.performance(c.opts.model as string | undefined),
       comment: (c) => this.comment(c.args.join(" "), c.opts.clear === true),
       info: () => this.info(),
+      diff: (c) => this.diff(c),
       // only asks the daemon: a sleeping session is not woken
       tip: () => showTip(this.h),
       help: () => {
@@ -301,6 +303,22 @@ export class SessionCommands {
     this.h.switching.open();
     this.h.switcher.hint = `${note} (using it again unparks it)`;
     this.h.tui.requestRender();
+  }
+
+  /** /diff (ticket 313). Does NOT wake a sleeping session: it reads the file history and runs git only. */
+  private async diff(call: Invocation): Promise<void> {
+    const meta = this.viewedMeta();
+    if (!meta) {
+      this.h.notify("diff: no session on screen");
+      return;
+    }
+    const r = await diffReport({ file: meta.sessionFile, cwd: meta.cwd, name: meta.sessionName ?? "this session" }, { turn: call.opts.turn as true | string | undefined, git: call.opts.git === true });
+    if ("panel" in r) {
+      this.h.infoPanel.show(r.panel);
+      this.h.tui.requestRender();
+    } else {
+      this.h.notify(r.notice);
+    }
   }
 
   private viewedMeta(): SessionMeta | undefined {

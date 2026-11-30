@@ -161,6 +161,13 @@ the ones a change wants after the agent's turn and tells the agent what failed, 
 fixed in the next turn instead of noticed later. Format and details: "Checks after edits" in
 [docs/reference.md](docs/reference.md).
 
+### Seeing what a session changed
+
+`/diff` (in a session, or on the highlighted one in the switcher) shows what the agent changed: the file list with lines
+added and removed, then each file's hunks. `/diff --turn` shows only the newest turn that changed files (`--turn 2` the
+one before), and `/diff --git` shows git's view of the working tree, untracked files included, for changes made through
+bash. Details: "Seeing what a session changed" in [docs/reference.md](docs/reference.md).
+
 ### Background commands
 
 An agent can start a long shell command with `run_in_background` and carry on; it is told

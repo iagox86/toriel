@@ -43,6 +43,7 @@ import { operateSchedule, showSchedules } from "./schedule-commands.ts";
 import { goalAction, requestGoal } from "./goals.ts";
 import { errText, fireAndReport } from "./util.ts";
 import { showTip } from "./tip-command.ts";
+import { diffReport } from "./diff-command.ts";
 
 const LOCK_BITS = 64 | 128; // kitty caps_lock / num_lock, reported in the modifier field
 
@@ -748,10 +749,24 @@ export class SwitcherActions {
   }
 
   /** The rest: help, listings, feedback, leaving, stopping the daemon. */
-  private miscCommands(): Pick<Record<SwitcherCommandName, CommandHandler>, "agents" | "feedback" | "mouse" | "help" | "exit" | "quit" | "kill-daemon" | "schedules" | "cancel" | "pause" | "resume" | "permissions" | "doctor" | "cd" | "tip"> {
+  private miscCommands(): Pick<Record<SwitcherCommandName, CommandHandler>, "agents" | "feedback" | "mouse" | "help" | "exit" | "quit" | "kill-daemon" | "schedules" | "cancel" | "pause" | "resume" | "permissions" | "doctor" | "cd" | "tip" | "diff"> {
     const leave = async () => {
       this.h.dispose();
     };
+    // /diff on the highlighted session (ticket 313): reads files and runs git only, so a sleeping session stays asleep
+    const diff = this.needsTarget("diff", async (t, _arg, call) => {
+      if (!t.cwd) {
+        this.h.switcher.hint = `diff: ${t.name} has no known directory`;
+        return;
+      }
+      const r = await diffReport({ file: t.key.startsWith("/") ? t.key : undefined, cwd: t.cwd, name: t.name }, { turn: call.opts.turn as true | string | undefined, git: call.opts.git === true });
+      if ("panel" in r) {
+        this.h.infoPanel.show(r.panel);
+      } else {
+        this.h.switcher.hint = r.notice;
+      }
+      this.h.tui.requestRender();
+    });
     return {
       agents: async () => {
         const { agents, problems } = loadAgentsChecked(process.cwd());
@@ -767,6 +782,7 @@ export class SwitcherActions {
       mouse: async (call) => this.h.setMouse(call.args[0] ?? ""),
       cd: async (call) => this.cd(call.args.join(" ")),
       tip: async () => showTip(this.h),
+      diff,
       help: async () => {
         this.h.infoPanel.show(styleListing(listing(SWITCHER_COMMANDS)));
       },

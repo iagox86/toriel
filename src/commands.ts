@@ -133,6 +133,31 @@ Examples:
   }) satisfies CommandSpec;
 
 /** /doctor is the same command in a session and in the switcher. */
+/** /diff in both views (ticket 313): what a session changed, from its file history or from git. */
+const diffSpec = (scope: "session" | "switcher") =>
+  ({
+    name: "diff",
+    description: scope === "session" ? "show what this session changed: its files, per turn, or git's view" : "show what the highlighted session changed: its files, per turn, or git's view",
+    needsSession: scope === "switcher",
+    help: `Shows the changes in a scrollable panel: the file list with lines added and removed first, then each file's hunks.
+
+Sources:
+  (default)     the file history: what the agent's write and edit tools changed this session, from the file before its first edit to the file as it is now. A file something else changed after the agent's last edit says so. A change made through bash (sed -i, a formatter, git) is not in it; when git shows more changed files, the panel says so
+  --turn [N]    the same, for one turn: the newest turn that changed files, or N such turns back (2 = the one before). A turn is a message that started a run; its diff ends where the next turn begins, so later edits do not blur it
+  --git         git's view: the working tree against HEAD in the session's directory, untracked files included, whoever made the changes
+
+Only reads files and runs git: a sleeping session is not woken. Long diffs are cut (the file list stays complete); binary and very large files are listed without lines.
+
+Examples:
+  /diff
+  /diff --turn
+  /diff --turn 2
+  /diff --git`,
+    build: (cmd: Command) => {
+      cmd.option("-t, --turn [n]", "only one turn: the newest that changed files, or N such turns back").option("-g, --git", "git's view of the working tree instead of the file history");
+    },
+  }) satisfies CommandSpec;
+
 const doctorSpec = {
   name: "doctor",
   description: "check the setup and say how to fix what is wrong (--fix applies the safe fixes)",
@@ -204,6 +229,7 @@ export const SWITCHER_COMMANDS = [
   permissionsSpec("all"),
   goalSpec("switcher"),
   doctorSpec,
+  diffSpec("switcher"),
   { name: "stop", needsSession: true, description: "stop the highlighted session's process (file kept; respawns on next prompt)",
     help: "Stops the highlighted session's pi process but keeps its file; the next message (or /reload, /model, !command) starts it again. Use it to free memory or MCP servers." },
   {
@@ -491,6 +517,7 @@ export const SESSION_COMMANDS = [
   permissionsSpec("session"),
   goalSpec("session"),
   doctorSpec,
+  diffSpec("session"),
   { name: "abort", description: "interrupt the running agent",
     help: "Interrupts the agent's current turn, like esc. Messages still queued come back into the box." },
   { name: "background", description: "move the command the agent is waiting for to the background",
