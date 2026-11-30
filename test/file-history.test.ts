@@ -218,7 +218,7 @@ describe("pruneFrom", () => {
       readChanges(w.dir).map((c) => c.call),
       ["c1"],
     );
-    assert.equal(fs.readdirSync(path.join(w.dir, "blobs")).length, 1);
+    assert.equal(fs.readdirSync(path.join(w.dir, "blobs")).length, 2, "c1's before (v0) and after (v1) copies stay, c2's v2 goes");
     pruneFrom(w.dir, 0);
     assert.deepEqual(readChanges(w.dir), []);
   });

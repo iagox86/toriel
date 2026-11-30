@@ -68,7 +68,8 @@ describe("session diff from the file history (ticket 313)", () => {
     );
     fs.writeFileSync(a, "four\n");
     files = historyDiff(hist, 0);
-    assert.match(files[0]?.note ?? "", /changed after the agent's last edit/);
+    assert.match(files[0]?.note ?? "", /changed after the agent's last edit \(by you or a command\): shown as it is now/);
+    assert.deepEqual(files[0]?.diff?.hunks[0]?.lines.map((l) => l.op + l.text), ["-one", "+four"], "the whole session is the net change, what a commit would take");
     fs.writeFileSync(a, "one\n");
     fs.rmSync(b);
     assert.deepEqual(historyDiff(hist, 0), [], "changes that were undone leave nothing to show");
@@ -86,6 +87,18 @@ describe("session diff from the file history (ticket 313)", () => {
       { op: "+", text: "two" },
     ]);
     assert.equal(first[0]?.note, undefined);
+    // the newest turn ends with what the agent left, even when the file changed since
+    fs.writeFileSync(a, "four\n");
+    const last = historyDiff(hist, 2000, 9999);
+    assert.deepEqual(last[0]?.diff?.hunks[0]?.lines.map((l) => l.op + l.text), ["-two", "+three"]);
+    assert.match(last[0]?.note ?? "", /shown as the agent left it/);
+    // a journal from before those copies were kept: the file as it is now stands in
+    for (const blob of fs.readdirSync(path.join(hist, "blobs"))) {
+      if (fs.readFileSync(path.join(hist, "blobs", blob), "utf8") === "three\n") {
+        fs.rmSync(path.join(hist, "blobs", blob));
+      }
+    }
+    assert.match(historyDiff(hist, 2000, 9999)[0]?.note ?? "", /shown as it is now/);
   });
 
   it("finds turn starts in the session file (user messages and messages that wake the agent) and the turns that changed files, newest first", () => {

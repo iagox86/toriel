@@ -113,12 +113,20 @@ export function historyDiff(dir: string, sinceMs: number, untilMs?: number): Fil
     if (later) {
       after = stateContent(dir, later.before);
     } else {
-      after = diskContent(file);
       const last = calls[calls.length - 1] as Change;
       const now = stateOf(dir, file, false) ?? { kind: "absent" as const };
       const same = last.after !== undefined && now.kind === last.after.kind && (now.kind !== "file" || now.sha === (last.after as typeof now).sha);
-      if (!same) {
-        note = untilMs === undefined ? "changed after the agent's last edit (by you or a command): shown as it is now" : "changed by something else since: shown as it is now";
+      // a turn ends with what the agent left (its copy is kept since ticket 313; older journals have none, so the file as it is now
+      // stands in); the whole session ends with the file now, the net change you would commit
+      const left = last.after === undefined || untilMs === undefined ? undefined : stateContent(dir, last.after);
+      if (same || left === undefined || left.kind === "lost") {
+        after = diskContent(file);
+        if (!same) {
+          note = "changed after the agent's last edit (by you or a command): shown as it is now";
+        }
+      } else {
+        after = left;
+        note = "changed since (by you or a command): shown as the agent left it";
       }
     }
     const d = fileDiff(file, before, after, note);
@@ -185,7 +193,11 @@ export function renderDiff(title: string, files: readonly FileDiff[], cwd: strin
   const maxLines = opts.maxLines ?? MAX_PANEL_LINES;
   const added = files.reduce((n, f) => n + (f.diff?.added ?? 0), 0);
   const removed = files.reduce((n, f) => n + (f.diff?.removed ?? 0), 0);
-  const counts = (f: FileDiff): string => (f.diff ? `${success(`+${f.diff.added}`)} ${attention(`-${f.diff.removed}`)}` : dim("   "));
+  // the counts column is padded to the widest, so the paths line up
+  const addW = Math.max(2, ...files.map((f) => `+${f.diff?.added ?? 0}`.length));
+  const remW = Math.max(2, ...files.map((f) => `-${f.diff?.removed ?? 0}`.length));
+  const counts = (f: FileDiff): string =>
+    f.diff ? `${success(`+${f.diff.added}`.padStart(addW))} ${attention(`-${f.diff.removed}`.padEnd(remW))}` : dim(" ".repeat(addW + 1 + remW));
   const tag = (f: FileDiff): string => (f.status === "modified" ? "" : dim(` (${f.status === "added" ? "new" : "deleted"})`));
   const out: string[] = [header(title), `${files.length} file${files.length === 1 ? "" : "s"} changed, ${success(`+${added}`)} ${attention(`-${removed}`)}`, ""];
   for (const f of files) {
