@@ -294,7 +294,7 @@ describe("explore records (ticket 308)", () => {
     await x.handlers[2]?.({ type: "agent_before_settle", outcome: "completed" }, ctx);
     await x.handlers[3]?.({ type: "agent_settled" }, ctx);
     assert.equal(notices.length, 1);
-    assert.match(notices[0] ?? "", /^could not record the explore of git in .*mcp-explore-records\.json: .* \(the doctor will still call the skill stale\)$/);
+    assert.match(notices[0] ?? "", /^could not record the explore of git in .*mcp-explore-records\.json: .* \(without the record, a later change of the server's tools is not noticed\)$/);
   });
 
   it("listens for the settle boundary when the daemon named a records file, even without a summaries file", () => {

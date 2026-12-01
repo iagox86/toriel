@@ -206,19 +206,24 @@ export default function (pi: Pi) {
     }
   };
 
-  const atBoundary = (state: { outcome?: string; continue?: boolean }) => {
+  type Boundary = { outcome?: string; continue?: boolean; message?: { stopReason?: string } };
+  const atBoundary = (state: Boundary, kind: "turn" | "settle") => {
     if (state.outcome === "aborted" || queue.pending.length === 0) {
       return undefined;
     }
-    if (state.continue !== true) {
-      // the run would end here: a ride-along message must not keep it going
+    // Whether the run goes on without us. pi's `continue` only says an earlier extension asked for another turn (it starts
+    // false at every boundary); after a tool-call turn the agent loop runs the next turn for the tool results by itself, and
+    // tells no handler so. (A tool batch that terminates the run also ends in toolUse: a warning delivered there extends a
+    // run that was ending - rare, and it costs one turn.)
+    const goesOn = state.continue === true || (kind === "turn" && state.message?.stopReason === "toolUse");
+    if (!goesOn && !queue.pending.some((p) => !ridesAlong(p))) {
+      // only ride-along messages, and the run would end here: they must not keep it going
       for (const p of queue.dropRideAlong()) {
         report({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
       }
-      if (queue.pending.length === 0) {
-        return undefined;
-      }
+      return undefined;
     }
+    // the run goes on (by itself, or for an ordinary message that continues it): everything pending rides with it
     return { entries: queue.takeAll().map(entryFor), continue: true };
   };
 
@@ -242,8 +247,8 @@ export default function (pi: Pi) {
   pi.on("agent_start", () => {
     busy = true;
   });
-  pi.on("turn_end", (event) => atBoundary(event as { outcome?: string; continue?: boolean }));
-  pi.on("agent_before_settle", (event) => atBoundary(event as { outcome?: string; continue?: boolean }));
+  pi.on("turn_end", (event) => atBoundary(event as Boundary, "turn"));
+  pi.on("agent_before_settle", (event) => atBoundary(event as Boundary, "settle"));
   pi.on("turn_start", (_event, ctx) => {
     settle(ctx, false);
   });

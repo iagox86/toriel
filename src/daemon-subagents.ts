@@ -240,7 +240,7 @@ export class SubagentManager {
     const warning = continuing && !rec.budgetWarned ? budgetWarning({ turns: rec.turns, maxTurns: rec.maxTurns, tokens: rec.tokens, budget: rec.budget }) : undefined;
     if (warning !== undefined) {
       rec.budgetWarned = true;
-      deliverToSession(this.ctx(), s, warning, { type: BUDGET_WARNING_TYPE, data: {}, label: "budget warning" }).catch((err: unknown) => {
+      deliverToSession(this.ctx(), s, warning, { type: BUDGET_WARNING_TYPE, data: {}, label: "budget warning", rideAlong: true }).catch((err: unknown) => {
         log(`subagent ${rec.handle}: the budget warning could not be delivered: ${errText(err)}`);
       });
     }

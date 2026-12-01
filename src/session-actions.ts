@@ -232,8 +232,14 @@ export class SessionActions {
       view.queue = [];
     }
     if (queued.length > 0) {
-      // expanded: setText drops the editor's pastes, so a marker put back would point at nothing (ticket 288)
-      this.h.editor.setText([...queued, this.h.editor.getExpandedText()].filter((t) => t.trim()).join(separator));
+      // the draft keeps its pastes as markers (setText alone would empty the paste store they point into, ticket 288)
+      const draft = this.h.editor.saveDraft();
+      const lead = queued.filter((t) => t.trim()).join(separator);
+      if (draft.text.trim()) {
+        this.h.editor.restoreDraft(draft, lead ? `${lead}${separator}` : "");
+      } else {
+        this.h.editor.setText(lead);
+      }
       this.h.notify(`${verb} - ${queued.length} queued message${queued.length === 1 ? "" : "s"} back in the editor`);
     } else {
       this.h.notify(verb);

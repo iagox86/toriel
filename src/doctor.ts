@@ -81,7 +81,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "settings-yaml", level: "feature", title: "the toriel settings are in settings.yaml (an old settings.json is converted, comments added)" },
   { id: "permission-package", level: "recommended", title: "pi-permission-system is installed and has a usable config" },
   { id: "grants-chain", level: "feature", title: 'permission grants are switched on ("toriel-grants" in authorizerChain)', needsPermissionPackage: true },
-  { id: "agent-servers", level: "feature", title: "every MCP server a shipped agent profile names is configured in mcp.yaml (git, gdb, binaryninja: the agents with those tools need them)" },
+  { id: "agent-servers", level: "feature", title: "every MCP server a shipped agent profile names is configured in mcp.yaml (the agents with its tools need it)" },
   { id: "web-package", level: "feature", title: "pi-web-access is installed (the research-web and advisory-diff agents need its web tools)" },
   { id: "bundled-packages", level: "feature", title: "the pi packages toriel carries are installed with it (ask_user_question, web search, the permission gate, memory; ticket 230)" },
   { id: "mcp-skill-stale", level: "feature", title: "the skills of the configured MCP servers are fresh: re-explored by /mcp explore after the server's tools last changed and within 30 days (ticket 308)" },

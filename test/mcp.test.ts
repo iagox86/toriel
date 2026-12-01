@@ -117,6 +117,18 @@ describe("skillForServer", () => {
     assert.equal(skillForServer([dir], "nope"), undefined);
   });
 
+  it("prefers the closest name to a longer one that only contains it, whatever order the directory lists them in (ticket 381)", () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-skill-rank-"));
+    for (const name of ["github-mcp", "ghidra-mcp-bethington-setup", "ghidra", "git-mcp", "gitlab-notes"]) {
+      fs.mkdirSync(path.join(d, name), { recursive: true });
+    }
+    assert.equal(skillForServer([d], "git"), "git-mcp");
+    assert.equal(skillForServer([d], "github"), "github-mcp");
+    assert.equal(skillForServer([d], "ghidra"), "ghidra");
+    assert.equal(skillForServer([d], "lab"), "gitlab-notes", "a name only contained still matches when nothing closer does");
+    fs.rmSync(d, { recursive: true, force: true });
+  });
+
   it("treats a missing skills dir as no skills at all", () => {
     assert.equal(skillForServer([path.join(dir, "gone")], "mealie"), undefined);
   });

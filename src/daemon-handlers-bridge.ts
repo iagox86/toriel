@@ -39,8 +39,13 @@ export async function deliverToSession(ctx: DaemonContext, s: DaemonSession, bod
       // the command never reached the extension: nothing is pending there, so steer instead
       ctx.bridges.fail(s.id, id);
       announceBridgeQueue(ctx, s);
+      if (kind?.rideAlong) {
+        throw err;
+      }
       log(`session ${s.id}: bridge inject ${id} was refused (${errText(err)}); using steering`);
     }
+  } else if (kind?.rideAlong) {
+    throw new Error("the session has no bridge, and a message that only rides along a run is never steered");
   } else if (ctx.bridges.shouldWarnLegacy(s.id)) {
     log(`session ${s.id}: no session bridge; using legacy steering. Restart the session.`);
   }

@@ -242,7 +242,7 @@ export default function (pi: Pi): void {
       if (failed !== undefined && names.length > 0) {
         // only an explore's failure is worth a word: the doctor would go on calling its skill unexplored
         ctx?.ui?.notify?.(
-          `could not record the explore of ${names.join(", ")} in ${recordsFile}: ${failed} (the doctor will still call the skill stale)`,
+          `could not record the explore of ${names.join(", ")} in ${recordsFile}: ${failed} (without the record, a later change of the server's tools is not noticed)`,
           "warning",
         );
       }

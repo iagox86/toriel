@@ -84,3 +84,18 @@ describe("editor history", () => {
     assert.equal(e.getText(), "draft");
   });
 });
+
+describe("editor drafts (ticket 288)", () => {
+  it("a saved draft comes back with its large paste still a marker that expands to the pasted text", () => {
+    const e = editor();
+    const pasted = Array.from({ length: 13 }, (_, i) => `log line ${i + 1}`).join("\n");
+    e.handleInput("see: ");
+    e.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+    const draft = e.saveDraft();
+    e.setText("(ctrl-r) search:");
+    assert.equal(e.getExpandedText(), "(ctrl-r) search:", "setText emptied the paste store");
+    e.restoreDraft(draft, "queued one\n");
+    assert.match(e.getText(), /^queued one\nsee: \[paste #1 \+13 lines\]$/);
+    assert.equal(e.getExpandedText(), `queued one\nsee: ${pasted}`);
+  });
+});

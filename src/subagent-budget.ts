@@ -32,7 +32,11 @@ export function budgetNearCap(b: BudgetFigures): boolean {
 export const BUDGET_WARNING_TYPE = "toriel-budget";
 /** Tokens left at which a run is warned, unless 20% of its budget is more (ticket 382). */
 export const WARN_TOKENS_LEFT = 25_000;
-/** Below this many tokens left a warning is pointless: there is no room for the report it asks for. */
+/**
+ * Below this many tokens left a warning is pointless: there is no room for the report it asks for. So a budget under twice
+ * this (the line is at most half the budget) gets no token warning, and one big step can jump past the line and this floor
+ * at once, leaving none.
+ */
 export const REPORT_ROOM = 8_000;
 /** Turns left at which a run with maxTurns is warned, unless 20% of maxTurns is fewer. */
 export const WARN_TURNS_LEFT = 10;

@@ -127,6 +127,11 @@ export interface InjectKind {
   type: typeof LOCAL_COMMAND_TYPE | typeof COMMAND_PROMPT_TYPE | typeof IDLE_REMINDER_TYPE | typeof CHECK_TYPE | typeof BUDGET_WARNING_TYPE;
   data: Record<string, unknown>;
   label?: string;
+  /**
+   * Only for a run that goes on (a budget warning, ticket 382): never steered when the bridge is missing or refuses it, since a
+   * steer into a session that has stopped would start a turn. deliverToSession throws instead.
+   */
+  rideAlong?: boolean;
 }
 
 /** The id of the inject a pi event shows being appended to the transcript, if it is one. */

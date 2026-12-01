@@ -399,8 +399,9 @@ function assistantTexts(messages: ReadonlyArray<{ role?: string; content?: unkno
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role === "custom" && typeof m.customType === "string" && INJECT_TYPES.has(m.customType)) {
-      // an inject encountered after the newest kept text sits between two kept texts
-      if (found.length >= 1) {
+      // an inject encountered after the newest kept text sits between two kept texts; not the budget warning (ticket 382),
+      // which comes before the report on purpose: the text after it is the report, however much longer the narration before
+      if (found.length >= 1 && m.customType !== "toriel-budget") {
         injectBetween = true;
       }
       continue;

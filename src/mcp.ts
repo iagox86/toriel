@@ -252,12 +252,16 @@ function skillInDir(dir: string, name: string): string | undefined {
     return undefined;
   }
   const needle = name.toLowerCase();
-  for (const entry of entries) {
-    if (entry.toLowerCase().includes(needle)) {
-      return entry;
-    }
-  }
-  return undefined;
+  // the closest name first, in a fixed order (readdir's is not): "git" is git-mcp, not github-mcp, whose date the
+  // staleness check would otherwise borrow (ticket 381)
+  const rank = (entry: string): number => {
+    const e = entry.toLowerCase();
+    return e === needle ? 0 : e === `${needle}-mcp` ? 1 : e.startsWith(`${needle}-`) ? 2 : e.includes(needle) ? 3 : 4;
+  };
+  const best = entries
+    .filter((e) => rank(e) < 4)
+    .sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0))[0];
+  return best;
 }
 
 /**
