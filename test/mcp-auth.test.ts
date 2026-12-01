@@ -119,6 +119,17 @@ describe("SecretPrompt", () => {
     assert.deepEqual(p.key("\r"), { kind: "cancel" });
   });
 
+  it("a paste is appended as text, never read as a key, and one with inner newlines or control bytes is refused (ticket 388)", () => {
+    const p = new SecretPrompt();
+    p.open("token");
+    assert.equal(p.paste("\r"), false, "a pasted newline does not finish the prompt");
+    assert.equal(p.isOpen, true);
+    assert.equal(p.paste("sk-123\n"), true);
+    assert.equal(p.paste("line one\nline two"), false);
+    assert.equal(p.paste("\x1b[A"), false);
+    assert.deepEqual(p.key("\r"), { kind: "done", value: "sk-123" });
+  });
+
   it("control sequences (arrows) are not part of the secret", () => {
     const p = new SecretPrompt();
     p.open("token");

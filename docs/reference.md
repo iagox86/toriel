@@ -672,6 +672,8 @@ Pasting and selecting (Linux; `wl-clipboard` on Wayland, `xclip` on X11):
   else and for non-PNG types. Live echo, live events and file replays all use
   the one `UserMessage` component. The base64 stays in memory with the row.
 - Middle click pastes the primary selection (whatever you last highlighted).
+- While a secret prompt is open (an API key, a bearer token), ctrl-v and middle click paste into it and never into the chat box;
+  only one line of plain text is taken, and an image is refused (`PasteRoute` in `clipboard-actions.ts`; ticket 388).
 - Text selected inside toriel is copied to both the clipboard and the primary
   selection, so either paste finds it. Shift+click still hands the mouse to the
   terminal.

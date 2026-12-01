@@ -62,11 +62,20 @@ export class SecretPrompt {
       this.buffer = "";
       return { kind: "more" };
     }
-    const text = data.startsWith(PASTE_START) ? data.slice(PASTE_START.length).replace(PASTE_END, "") : data;
-    // printable text only: control sequences (arrows, function keys) and newlines are not part of a secret
-    if (text !== "" && !/[\x00-\x1f\x7f]/.test(text.replace(/[\r\n]+$/, ""))) {
-      this.buffer += text.replace(/[\r\n]+$/, "");
-    }
+    this.paste(data.startsWith(PASTE_START) ? data.slice(PASTE_START.length).replace(PASTE_END, "") : data);
     return { kind: "more" };
+  }
+
+  /**
+   * Pasted text (ctrl-v, a middle click): appended, never read as a key, so a pasted newline cannot finish the prompt. Returns
+   * false when it was refused: printable text only, since control sequences and inner newlines are not part of a secret.
+   */
+  paste(text: string): boolean {
+    const line = text.replace(/[\r\n]+$/, "");
+    if (line === "" || /[\x00-\x1f\x7f]/.test(line)) {
+      return false;
+    }
+    this.buffer += line;
+    return true;
   }
 }

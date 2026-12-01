@@ -246,7 +246,11 @@ class Controller {
       notify: (text) => this.notify(text),
       daemonChecked: (verdict, hello) => this.onDaemonChecked(verdict, hello),
     }, this.build);
-    this.clip = new ClipboardActions(this, () => this.canPaste());
+    this.clip = new ClipboardActions(this, {
+      canPaste: () => this.canPaste(),
+      secretOpen: () => this.secretPrompt.isOpen,
+      pasteSecret: (text) => this.pasteSecret(text),
+    });
     this.completions = new CompletionSources(this);
     this.tui = guardClicks(
       new TuiAltScreen(new ClipboardTerminal(() => this.clip.onMiddleClick()), true, undefined, {
@@ -853,6 +857,10 @@ class Controller {
       return true;
     }
     if (this.secretPrompt.isOpen) {
+      if (matchesKey(data, Key.ctrl("v"))) {
+        void this.clip.paste();
+        return true;
+      }
       return this.secretKeys(data);
     }
     // a dialog owns the keys (and the screen): panels opened before it, e.g. a /btw answer, wait behind it
@@ -1145,8 +1153,7 @@ class Controller {
     const label = this.secretPrompt.label;
     const result = this.secretPrompt.key(data);
     if (result.kind === "more") {
-      this.editor.setText(this.secretPrompt.masked());
-      this.notify(`${label}: ${this.secretPrompt.length} characters (enter saves, esc cancels)`);
+      this.showSecret(label);
     } else {
       this.restoreSaved(this.secretDraft);
       this.secretDraft = undefined;
@@ -1156,6 +1163,21 @@ class Controller {
     }
     this.tui.requestRender();
     return true;
+  }
+
+  /** The chat box while a secret is typed: a dot per character, never the text. */
+  private showSecret(label: string): void {
+    this.editor.setText(this.secretPrompt.masked());
+    this.notify(`${label}: ${this.secretPrompt.length} characters (enter saves, esc cancels)`);
+  }
+
+  /** A ctrl-v or middle-click paste while the secret prompt is open goes into it, never into the chat box (ticket 388). */
+  private pasteSecret(text: string): void {
+    if (this.secretPrompt.paste(text)) {
+      this.showSecret(this.secretPrompt.label);
+    } else {
+      this.notify(`${this.secretPrompt.label}: that paste is not one line of plain text, so it was left out`);
+    }
   }
 
   /** Keys while the ctrl-r search line is open; it swallows everything. */

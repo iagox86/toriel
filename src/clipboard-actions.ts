@@ -5,27 +5,47 @@ import { Clipboard, copyFailureMessage, isTextType } from "./clipboard.ts";
 import type { Host } from "./host.ts";
 import { osc52Output, osc52Result } from "./osc52.ts";
 
+/** Where a paste goes. The secret prompt comes first: while it is open nothing pasted may reach the chat box (ticket 388). */
+export interface PasteRoute {
+  /** Whether the chat box takes a paste: not while a panel or dialog is waiting for its own keys. */
+  canPaste(): boolean;
+  secretOpen(): boolean;
+  /** Text into the open secret prompt. */
+  pasteSecret(text: string): void;
+}
+
 export class ClipboardActions {
-  readonly clipboard = new Clipboard();
+  readonly clipboard: Clipboard;
 
   private readonly h: Host;
-  private readonly canPaste: () => boolean;
+  private readonly route: PasteRoute;
 
-  /** `canPaste`: whether a paste has somewhere to go (not while a panel or dialog is waiting for its own keys). */
-  constructor(host: Host, canPaste: () => boolean) {
+  constructor(host: Host, route: PasteRoute, clipboard = new Clipboard()) {
     this.h = host;
-    this.canPaste = canPaste;
+    this.route = route;
+    this.clipboard = clipboard;
   }
 
-  /** Text into the chat box the way a terminal paste would put it. */
+  private hasTarget(): boolean {
+    return this.route.secretOpen() || this.route.canPaste();
+  }
+
+  /**
+   * Text where it belongs, decided now rather than before the clipboard read: a secret prompt that opened meanwhile gets it,
+   * and the chat box gets it the way a terminal paste would put it.
+   */
   private insertPaste(text: string): void {
-    this.h.editor.pasteText(text);
+    if (this.route.secretOpen()) {
+      this.route.pasteSecret(text);
+    } else if (this.route.canPaste()) {
+      this.h.editor.pasteText(text);
+    }
     this.h.tui.requestRender();
   }
 
   /** ctrl-v: the clipboard's text, or its image. */
   async paste(): Promise<void> {
-    if (!this.canPaste()) {
+    if (!this.hasTarget()) {
       return;
     }
     if (this.clipboard.problem) {
@@ -39,6 +59,10 @@ export class ClipboardActions {
         this.insertPaste(text);
         return;
       }
+    }
+    if (this.route.secretOpen()) {
+      this.h.notify("only text can be pasted into this prompt");
+      return;
     }
     await this.pasteImage();
   }
@@ -63,7 +87,12 @@ export class ClipboardActions {
       this.h.notify(`that image is ${fmtBytes(image.data.length)}; the limit is ${fmtBytes(MAX_IMAGE_BYTES)}`);
       return;
     }
-    this.insertPaste(this.h.attachments.add(image.mimeType, image.data));
+    if (this.route.secretOpen() || !this.route.canPaste()) {
+      // a prompt or panel opened while the image was read: the marker is not text for it
+      return;
+    }
+    this.h.editor.pasteText(this.h.attachments.add(image.mimeType, image.data));
+    this.h.tui.requestRender();
     this.h.notify(`image attached (${fmtBytes(image.data.length)}) - it goes with your next message`);
   }
 
@@ -75,12 +104,12 @@ export class ClipboardActions {
   onMiddleClick(): boolean {
     if (!this.clipboard.available) {
       // said, not silent: the click still goes on to the terminal layer
-      if (this.canPaste()) {
+      if (this.hasTarget()) {
         this.h.notify(`middle-click paste is off: ${this.clipboard.problem}`);
       }
       return false;
     }
-    if (this.canPaste()) {
+    if (this.hasTarget()) {
       void this.pastePrimary();
     }
     return true;
