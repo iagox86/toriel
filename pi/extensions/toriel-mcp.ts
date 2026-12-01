@@ -240,7 +240,8 @@ export default function (pi: Pi): void {
     const stamp = (names: readonly string[], ctx: Ctx): void => {
       const failed = recordExploreRecords(recordsFile, pi.getAllTools?.() ?? [], names, sightedAt);
       if (failed !== undefined && names.length > 0) {
-        // only an explore's failure is worth a word: the doctor would go on calling its skill unexplored
+        // only an explore's failure is worth a word: without the record the check can only age the skill by its file's date, so
+        // a later change of the server's tools goes unnoticed (ticket 381: the error used to be swallowed)
         ctx?.ui?.notify?.(
           `could not record the explore of ${names.join(", ")} in ${recordsFile}: ${failed} (without the record, a later change of the server's tools is not noticed)`,
           "warning",

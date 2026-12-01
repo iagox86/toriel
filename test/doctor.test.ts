@@ -759,6 +759,16 @@ describe("doctor checks", () => {
     assert.match(found[0]?.manual ?? "", /add it with \/mcp add or by hand$/);
   });
 
+  it("spells a server the way pi does: one server named two ways by two profiles is one finding (ticket 384)", () => {
+    const { opts } = setup({});
+    const shippedAgents = [
+      { name: "dash-speller", tools: ["mcp__my-srv__x"] },
+      { name: "under-speller", tools: ["mcp__my_srv__x"] },
+    ];
+    const found = collectFindings({ ...opts, shippedAgents }).filter((x) => x.id === "agent-servers");
+    assert.equal(found.length, 1, "my-srv and my_srv are one server: both profiles' names in one finding");
+    assert.match(found[0]?.message ?? "", /the dash-speller and under-speller agents/);
+  });
 
   it("checks that bwrap works unless the sandbox setting is off (the default is on since 2026-11-15)", () => {
     const broken = () => "bwrap is not installed (the bubblewrap package)";

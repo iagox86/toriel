@@ -98,4 +98,19 @@ describe("editor drafts (ticket 288)", () => {
     assert.match(e.getText(), /^queued one\nsee: \[paste #1 \+13 lines\]$/);
     assert.equal(e.getExpandedText(), `queued one\nsee: ${pasted}`);
   });
+
+  it("a paste after a restore takes the next id, so the restored pair (map and counter) is complete", () => {
+    const e = editor();
+    const first = Array.from({ length: 13 }, (_, i) => `one ${i + 1}`).join("\n");
+    const second = Array.from({ length: 13 }, (_, i) => `two ${i + 1}`).join("\n");
+    e.handleInput("first: ");
+    e.handleInput(`\x1b[200~${first}\x1b[201~`);
+    const draft = e.saveDraft();
+    e.setText("");
+    e.restoreDraft(draft);
+    e.handleInput(" second: ");
+    e.handleInput(`\x1b[200~${second}\x1b[201~`);
+    assert.match(e.getText(), /\[paste #2 \+13 lines\]$/, "the new paste got a fresh id, not 1 again");
+    assert.match(e.getExpandedText(), /second: two/, "the new paste expands with its own content");
+  });
 });

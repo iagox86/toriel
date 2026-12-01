@@ -27,7 +27,11 @@ export async function deliverToSession(ctx: DaemonContext, s: DaemonSession, bod
   if (s.sessionBridge === undefined) {
     await ctx.children.detectBridge(s);
   }
-  s.promptSentAt = Date.now();
+  // a ride-along message never starts a run (the bridge drops one in an idle session), so it is not a prompt in flight: the
+  // busy-window paths (checks, the idle-goal reminder) may treat the session as free right after it
+  if (!kind?.rideAlong) {
+    s.promptSentAt = Date.now();
+  }
   if (s.sessionBridge) {
     const id = ctx.bridges.newId();
     ctx.bridges.track(s.id, { id, text: body, ...(kind?.label ? { label: kind.label } : {}) });

@@ -3,7 +3,7 @@ import { after, describe, it } from "node:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { explainMcpFailure, mcpCompletions, mcpEntry, mcpListLines, mcpNotConnectedNote, mcpServerConnected, parseMcpStatus, skillForServer } from "../src/mcp.ts";
+import { explainMcpFailure, mcpCompletions, mcpEntry, mcpListLines, mcpNotConnectedNote, mcpServerConnected, parseMcpStatus, skillForServer, skillWrittenAt } from "../src/mcp.ts";
 
 describe("explainMcpFailure", () => {
   it("says a proxy page is probably answering when the sign-in got HTML instead of JSON, and keeps pi's text", () => {
@@ -144,7 +144,7 @@ describe("skillForServer", () => {
     fs.rmSync(regDir, { recursive: true, force: true });
   });
 
-  it("scans extension-provided skills roots too, earlier dirs first", () => {
+  it("scans extension-provided skills roots too: a closer name wins across dirs, dir order wins ties", () => {
     // the real layout: ~/.pi/agent/skills plus ~/.pi/agent/<extension>/skills
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-agent-"));
     fs.mkdirSync(path.join(root, "skills", "other-vikunja-skill"), { recursive: true });
@@ -155,8 +155,55 @@ describe("skillForServer", () => {
       "# the vikunja job board workflow\n",
     );
     const dirs = [path.join(root, "skills"), path.join(root, "pi-hermes-memory", "skills")];
-    assert.equal(skillForServer(dirs, "vikunja"), "other-vikunja-skill");
+    // the explored skill (vikunja-mcp, rank 1) beats an earlier dir's weak "contains" match (rank 3): which skill is the
+    // server's must not ride readdir order across dirs (ticket 381)
+    assert.equal(skillForServer(dirs, "vikunja"), "vikunja-mcp");
     assert.equal(skillForServer([path.join(root, "pi-hermes-memory", "skills")], "vikunja"), "vikunja-mcp");
+    // an equally close match in the earlier dir wins on dir order
+    fs.mkdirSync(path.join(root, "skills", "va-1"), { recursive: true });
+    fs.mkdirSync(path.join(root, "pi-hermes-memory", "skills", "va-2"), { recursive: true });
+    assert.equal(skillForServer(dirs, "va"), "va-1", "equally close in both dirs: the earlier dir wins");
+  });
+});
+
+describe("skillWrittenAt (ticket 381)", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-written-"));
+  const old = new Date(Date.now() - 40 * 86_400_000);
+  fs.mkdirSync(path.join(root, "skills", "git-mcp"), { recursive: true });
+  fs.writeFileSync(path.join(root, "skills", "git-mcp", "SKILL.md"), "# git\n");
+  fs.utimesSync(path.join(root, "skills", "git-mcp", "SKILL.md"), old, old);
+  fs.mkdirSync(path.join(root, "skills", "old"), { recursive: true });
+  fs.utimesSync(path.join(root, "skills", "old"), old, old); // a skill dir with no SKILL.md: the dir's own mtime stands in
+  fs.mkdirSync(path.join(root, "skills", "github-mcp"), { recursive: true });
+  fs.writeFileSync(path.join(root, "skills", "github-mcp", "SKILL.md"), "# fresh\n");
+  const weak = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-written-weak-"));
+  fs.mkdirSync(path.join(weak, "ghidra"), { recursive: true });
+  fs.writeFileSync(path.join(weak, "ghidra", "SKILL.md"), "# another server's skill, freshly written\n");
+  after(() => {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(weak, { recursive: true, force: true });
+  });
+
+  it("takes the skill file's date, falling back to the entry's own mtime, and reads nothing for no close match", () => {
+    const dirs = [path.join(root, "skills")];
+    const at = skillWrittenAt(dirs, "git");
+    assert.notEqual(at, undefined);
+    assert.ok(Math.abs(new Date(at as string).getTime() - old.getTime()) < 60_000, "the SKILL.md's mtime, not now");
+    assert.notEqual(skillWrittenAt(dirs, "old"), undefined, "no SKILL.md: the entry's own mtime stands in");
+    assert.equal(skillWrittenAt(dirs, "nothing"), undefined);
+  });
+
+  it("gives no date for a weak contains match: its file must not stand in for a record", () => {
+    // for a server named "r", only ghidra exists and only as a contains (rank 3) match: no date, so the verdict is back
+    // to "no record" and bare /mcp explore picks the server up
+    assert.equal(skillWrittenAt([weak], "r"), undefined);
+    assert.notEqual(skillWrittenAt([weak], "ghidra"), undefined, "an exact match keeps its date");
+  });
+
+  it("ignores a same-server weak match when a closer entry exists elsewhere-in-dir", () => {
+    // "git" matches git-mcp (rank 1) and github-mcp (rank 3): the close one's date, never the weak one's
+    const at = skillWrittenAt([path.join(root, "skills")], "git");
+    assert.ok(Math.abs(new Date(at as string).getTime() - old.getTime()) < 60_000, "git-mcp's old date, not github-mcp's fresh one");
   });
 });
 

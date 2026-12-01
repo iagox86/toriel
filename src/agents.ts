@@ -264,12 +264,20 @@ export function mcpServersOf(tools: readonly string[]): string[] {
 }
 
 /**
- * Whether mcp.yaml configures `server` (as a tool name spells it: a dash in the entry's name is an underscore there). Any exposure
- * will do: a session of a profile registers the servers it names as direct (TORIEL_MCP_DIRECT, ticket 298).
+ * An mcp.yaml entry's name as a profile's tool id spells it: pi replaces everything but letters, digits and underscores in
+ * "mcp__<server>__<tool>" with underscores (@earendil-works/pi-mcp naming), so a dash or a dot in the entry's name reads as _.
+ */
+export function toolServerName(name: string): string {
+  return name.replace(/[^A-Za-z0-9_]/g, "_");
+}
+
+/**
+ * Whether mcp.yaml configures `server` (as a tool name spells it, see toolServerName). Any exposure will do: a session of a
+ * profile registers the servers it names as direct (TORIEL_MCP_DIRECT, ticket 298).
  */
 export function mcpServerConfigured(server: string, servers: Readonly<Record<string, McpServerInfo>>): boolean {
-  const want = server.replace(/-/g, "_");
-  return Object.keys(servers).some((name) => name.replace(/-/g, "_") === want);
+  const want = toolServerName(server);
+  return Object.keys(servers).some((name) => toolServerName(name) === want);
 }
 
 /** One warning per MCP server the profile names that mcp.yaml does not configure. */

@@ -1168,6 +1168,7 @@ class Controller {
         this.editor.setText(this.historySearch.current() ?? "");
       } else {
         this.restoreSaved(this.searchDraft);
+        this.searchDraft = undefined;
       }
       this.historySearch.close();
     }
@@ -1192,6 +1193,7 @@ class Controller {
     }
     this.transcriptSearch.close();
     this.restoreSaved(this.searchDraft);
+    this.searchDraft = undefined;
     const ret = this.searchReturn;
     this.searchReturn = undefined;
     if (back && ret) {

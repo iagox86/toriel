@@ -16,7 +16,7 @@ import { parseChecks } from "./checks.ts";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { applyDrift, cachedFor, diffRoutes, type GatewayKind, type LitellmProbe, readGateways, readRoutesCache } from "./litellm-models.ts";
 import { fmtClock } from "./when.ts";
-import { type AgentProfile, loadAgents, mcpServerConfigured, mcpServersOf, mergeMcpServers } from "./agents.ts";
+import { type AgentProfile, loadAgents, mcpServerConfigured, mcpServersOf, mergeMcpServers, toolServerName } from "./agents.ts";
 import { piAgentDir } from "./pi-dir.ts";
 import { startupProblems } from "./preflight.ts";
 import { type AuditOptions, auditFindings, type Finding, type Fix, type Level, PI_RESOURCES_DIR } from "./resources.ts";
@@ -348,10 +348,12 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
   const mcpFile = opts.mcpFile ?? mcpYamlFile(env);
   const servers = mergeMcpServers([mcpFile]);
   // the servers come from the profiles (ticket 384): one check, one finding per missing server, so a new shipped profile cannot go unchecked
+  // keyed by the name as pi spells it in tool ids, so one server that two profiles spell differently is still one finding
   const usersOf = new Map<string, string[]>();
   for (const a of shipped) {
     for (const server of mcpServersOf(a.tools ?? [])) {
-      usersOf.set(server, [...(usersOf.get(server) ?? []), a.name]);
+      const key = toolServerName(server);
+      usersOf.set(key, [...(usersOf.get(key) ?? []), a.name]);
     }
   }
   for (const [server, names] of [...usersOf].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {

@@ -185,11 +185,12 @@ export default function (pi: Pi) {
     }
     pumping = true;
     try {
-      // an idle session starts no turn for a ride-along message: the run it was for is over
-      for (const p of queue.dropRideAlong()) {
-        report({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
-      }
       while (!busy) {
+        // an idle session starts no turn for a ride-along message: the run it was for is over (checked every round, so a
+        // warning cannot sneak into a turn this pump itself started after an earlier one was dropped)
+        for (const p of queue.dropRideAlong()) {
+          report({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
+        }
         const p = queue.takeOne();
         if (!p) {
           break;
