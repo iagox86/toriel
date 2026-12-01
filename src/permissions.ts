@@ -95,6 +95,22 @@ export function cappedReason(surface: string): string | undefined {
 }
 
 /**
+ * Why a typed grant's surface is one pi never asks about, or undefined when it is one (ticket 387). The usual slip is the tool id
+ * first (`/permissions add mcp__github__get_me "*"`), which made a grant on a surface named after the tool that matched nothing and
+ * looked right in the list. A file-path surface is not judged here: it has its own refusal (cappedReason).
+ */
+export function surfaceProblem(surface: string): string | undefined {
+  const s = surface.trim();
+  if (GRANT_SURFACES.includes(s) || isCappedSurface(s)) {
+    return undefined;
+  }
+  const usage = `the surface comes first: /permissions add <surface> <pattern>, with a surface of ${GRANT_SURFACES.join(", ")}`;
+  const mcp = /^mcp__/.test(s) || /^[A-Za-z0-9_-]+__[A-Za-z0-9_*-]+$/.test(s);
+  const guess = mcp ? ` - for an MCP tool: /permissions add mcp "${s.startsWith("mcp__") ? s : `mcp__${s}`}"` : "";
+  return `"${s}" is not a surface pi asks about, so a grant on it would never match (nothing was granted); ${usage}${guess}`;
+}
+
+/**
  * Why a hand-written `mcp` grant would never match, or undefined when it can (ticket 356). pi asks about an MCP tool as the
  * single pattern `mcp__<server>__<tool>` (its full tool name, `-` in the server name turned into `_`), and the grants link is
  * handed only that pattern; pi's config rules also match spellings such as `github:*` or `github_get_*`, but a grant does not.

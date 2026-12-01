@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { answerablePrompt, exemptPaths, protectedPaths, touchesProtected } from "../src/daemon-permissions.ts";
 import { MCP_EXPLORE_RECORDS_FILE, MCP_SUMMARIES_FILE } from "../src/config.ts";
-import { cappedReason, coversPattern, GrantStore, isCappedSurface, mcpPatternHint } from "../src/permissions.ts";
+import { cappedReason, coversPattern, GrantStore, isCappedSurface, mcpPatternHint, surfaceProblem } from "../src/permissions.ts";
 
 const HOUR = 3_600_000;
 const T0 = Date.UTC(2026, 10, 1, 12, 0, 0);
@@ -543,6 +543,15 @@ describe("MCP grant patterns (ticket 356)", () => {
     assert.equal(coversPattern("mcp__github__get_*", asked), false);
     assert.equal(coversPattern("github:*", asked), false);
     assert.equal(coversPattern("github_*", asked), false);
+  });
+
+  it("refuses a typed surface pi never asks about, and points a tool id at the mcp surface (ticket 387)", () => {
+    for (const ok of ["bash", "mcp", "tool", "skill", "path_write", "external_directory"]) {
+      assert.equal(surfaceProblem(ok), undefined, ok);
+    }
+    assert.match(surfaceProblem("mcp__github__get_me") ?? "", /never match.*surface of bash, mcp, tool, skill - for an MCP tool: \/permissions add mcp "mcp__github__get_me"$/);
+    assert.match(surfaceProblem("github__get_me") ?? "", /\/permissions add mcp "mcp__github__get_me"$/);
+    assert.match(surfaceProblem("bsh") ?? "", /"bsh" is not a surface.*skill$/, "no MCP guess for a plain word");
   });
 
   it("warns about a typed mcp pattern that can never match, and suggests the full-name spelling", () => {

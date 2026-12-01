@@ -345,7 +345,9 @@ Declared once in `src/commands.ts` with help and completion like the other famil
                                       re-enable, if any
 /permissions add <surface> <pattern> [--for 1h|--session] [--note ...]
                                       e.g.  /permissions add bash "git status *" --for 1h
-                                      surface completes from: bash mcp tool skill
+                                      surface completes from: bash mcp tool skill;
+                                      any other surface is refused (a tool id typed
+                                      first gets "/permissions add mcp ..."; ticket 387)
 /permissions revoke <id|#id|pattern>  remove one; no argument opens a pick list
 /permissions revoke --all
 /permissions --help

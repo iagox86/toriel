@@ -100,6 +100,12 @@ describe("daemon: permission grants", () => {
     await assert.rejects(c.request({ type: "permission_add", uuid: UUID, surface: "path_write", pattern: "/tmp/*" }), /file-path/);
     await assert.rejects(c.request({ type: "permission_add", uuid: UUID, surface: "bash", pattern: "ls", for: "soonish" }), /cannot read "soonish" as a duration/);
     await assert.rejects(c.request({ type: "permission_add", surface: "bash", pattern: "ls" }), /needs a session/);
+    await assert.rejects(
+      c.request({ type: "permission_add", uuid: UUID, surface: "mcp__github__get_me", pattern: "r1", source: "command" }),
+      /"mcp__github__get_me" is not a surface pi asks about.*nothing was granted.*\/permissions add mcp "mcp__github__get_me"/,
+      "the tool id typed where the surface goes (ticket 387)",
+    );
+    assert.equal((await c.request({ type: "permission_list", uuid: UUID })).grants.length, 0, "no grant was made");
     assert.equal((await c.request({ type: "permission_add", uuid: UUID, surface: "bash", pattern: "ls", for: "never" })).grant.expiresAt, null);
     assert.equal((await c.request({ type: "permission_add", uuid: UUID, surface: "bash", pattern: "ls", for: "session" })).grant.expiresAt, null);
   });
@@ -1004,7 +1010,8 @@ describe("daemon: permission presets (ticket 357)", () => {
     const h = await start();
     const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
     const { c, session } = await savedSession(h);
-    await c.request({ type: "permission_add", session, surface: "foo", pattern: "x" });
+    // only a dialog's row can carry a surface outside the four (ticket 387)
+    await c.request({ type: "permission_add", session, surface: "foo", pattern: "x", source: "dialog" });
     await c.request({ type: "permission_add", session, surface: "bash", pattern: "ma\tke" });
     await c.request({ type: "permission_add", session, surface: "bash", pattern: "make" });
     const made = await c.request({ type: "permission_preset", action: "new", session, name: "review" });
