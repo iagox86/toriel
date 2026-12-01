@@ -167,8 +167,8 @@ export function explorePromptServers(event: unknown): string[] | undefined {
   }
 }
 
-/** Stamp the explore records at a run's settle (ticket 308): every connected server's fresh tool hash as `latest`, with `sightedAt` (when this session's view of its servers was set up) as its sighting time, so a sighting from before the skill's write is not evidence in the staleness check; and the servers an explore prompt named, stamped with the hash their tools hash to now and the time now, as `explored`. One read and one write; no write when nothing changed (a session that settles often must not widen the read-merge-write race). Never throws: a lost record only means the server looks stale again later. */
-export function recordExploreRecords(file: string, tools: readonly ToolNamespaceInfo[], names: readonly string[], sightedAt: string): void {
+/** Stamp the explore records at a run's settle (ticket 308): every connected server's fresh tool hash as `latest`, with `sightedAt` (when this session's view of its servers was set up) as its sighting time, so a sighting from before the skill's write is not evidence in the staleness check; and the servers an explore prompt named, stamped with the hash their tools hash to now and the time now, as `explored`. One read and one write; no write when nothing changed (a session that settles often must not widen the read-merge-write race). Never throws: it returns why the record could not be written, for the caller to say when the run was an explore (ticket 381: a silent failure left the doctor's "no record" standing with nothing to explain it). */
+export function recordExploreRecords(file: string, tools: readonly ToolNamespaceInfo[], names: readonly string[], sightedAt: string): string | undefined {
   try {
     const current = loadExploreRecords(file);
     const hashes = computeToolHashes(tools);
@@ -179,8 +179,9 @@ export function recordExploreRecords(file: string, tools: readonly ToolNamespace
     if (JSON.stringify(canonicalize(merged)) !== JSON.stringify(canonicalize(current))) {
       saveExploreRecords(file, merged);
     }
-  } catch {
-    // see above
+    return undefined;
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err);
   }
 }
 
@@ -236,8 +237,16 @@ export default function (pi: Pi): void {
     pi.on("agent_end", () => recordSummaries(summariesFile, file, pi.getAllTools?.() ?? []));
   }
   if (recordsFile) {
-    const stamp = (names: readonly string[]): void => {
-      recordExploreRecords(recordsFile, pi.getAllTools?.() ?? [], names, sightedAt);
+    const stamp = (names: readonly string[], ctx: Ctx): void => {
+      const failed = recordExploreRecords(recordsFile, pi.getAllTools?.() ?? [], names, sightedAt);
+      if (failed !== undefined && names.length > 0) {
+        // only an explore's failure is worth a word: without the record the check can only age the skill by its file's date, so
+        // a later change of the server's tools goes unnoticed (ticket 381: the error used to be swallowed)
+        ctx?.ui?.notify?.(
+          `could not record the explore of ${names.join(", ")} in ${recordsFile}: ${failed} (without the record, a later change of the server's tools is not noticed)`,
+          "warning",
+        );
+      }
       pendingExplore = undefined;
     };
     // agent_settled is the only event a run certainly ends with: before_settle can fire more than once per run
@@ -247,12 +256,12 @@ export default function (pi: Pi): void {
       lastOutcome = (event as { outcome?: RunOutcome }).outcome;
       return undefined;
     });
-    pi.on("agent_settled", (event) => {
+    pi.on("agent_settled", (event, ctx) => {
       // an explore skill is stamped only for a run whose last settle boundary said completed: an aborted run
       // skips before_settle (it goes agent_end -> agent_settled) and a run continued past its first boundary
       // counts only by its last boundary - either way what the tools looked like is recorded, whatever ended the run
       const ok = (event as { aborted?: boolean }).aborted !== true && lastOutcome === "completed";
-      stamp(ok ? (pendingExplore ?? []) : []);
+      stamp(ok ? (pendingExplore ?? []) : [], ctx);
       lastOutcome = undefined;
     });
   }

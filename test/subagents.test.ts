@@ -227,6 +227,15 @@ describe("subagentResultText", () => {
     assert.equal(subagentResultText(messages), "z".repeat(1000));
   });
 
+  it("returns the report written after a budget warning, however long the narration before it (ticket 382)", () => {
+    const messages = [
+      { role: "assistant", content: [{ type: "text", text: report }] },
+      notice("toriel-budget"),
+      { role: "assistant", content: [{ type: "text", text: "Report: fixed the parser; tests pass." }] },
+    ];
+    assert.equal(subagentResultText(messages), "Report: fixed the parser; tests pass.");
+  });
+
   it("returns the newest text when a terse answer follows a long text with no notice between", () => {
     const messages = [
       { role: "assistant", content: [{ type: "text", text: report }] },

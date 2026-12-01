@@ -34,7 +34,17 @@ export const COMMAND_PROMPT_TYPE = "toriel-command-prompt";
 export const IDLE_REMINDER_TYPE = "toriel-idle-reminder";
 /** A check report (ticket 314): the model reads the failures, the transcript and chat show `details.label`. */
 export const CHECK_TYPE = "toriel-check";
-export const REQUEST_TYPES: ReadonlySet<string> = new Set([CUSTOM_TYPE, LOCAL_COMMAND_TYPE, COMMAND_PROMPT_TYPE, IDLE_REMINDER_TYPE, CHECK_TYPE]);
+/** A subagent's "your budget is nearly spent, write your report" (ticket 382). */
+export const BUDGET_TYPE = "toriel-budget";
+export const REQUEST_TYPES: ReadonlySet<string> = new Set([CUSTOM_TYPE, LOCAL_COMMAND_TYPE, COMMAND_PROMPT_TYPE, IDLE_REMINDER_TYPE, CHECK_TYPE, BUDGET_TYPE]);
+/**
+ * Types that only ride along a run that goes on by itself: at a boundary where the run would end they are dropped, not
+ * appended with a continue, and an idle session never gets a turn started for one. A budget warning that arrived as the
+ * subagent was finishing must not buy it another turn, or its last message, the one the parent receives, would be a reply
+ * to the warning instead of its report.
+ */
+export const RIDE_ALONG_TYPES: ReadonlySet<string> = new Set([BUDGET_TYPE]);
+const ridesAlong = (p: { type?: string }): boolean => p.type !== undefined && RIDE_ALONG_TYPES.has(p.type);
 
 interface Pending {
   id: string;
@@ -121,6 +131,14 @@ export class InjectQueue {
   drop(id: string): void {
     this.inflight.delete(id);
   }
+
+  /** Take the pending ride-along messages out (the run they were for is ending); returns them. */
+  dropRideAlong(): Pending[] {
+    const gone = this.pending.filter(ridesAlong);
+    const kept = this.pending.filter((p) => !ridesAlong(p));
+    this.pending.splice(0, this.pending.length, ...kept);
+    return gone;
+  }
 }
 
 export default function (pi: Pi) {
@@ -168,6 +186,11 @@ export default function (pi: Pi) {
     pumping = true;
     try {
       while (!busy) {
+        // an idle session starts no turn for a ride-along message: the run it was for is over (checked every round, so a
+        // warning cannot sneak into a turn this pump itself started after an earlier one was dropped)
+        for (const p of queue.dropRideAlong()) {
+          report({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
+        }
         const p = queue.takeOne();
         if (!p) {
           break;
@@ -184,10 +207,24 @@ export default function (pi: Pi) {
     }
   };
 
-  const atBoundary = (state: { outcome?: string }) => {
+  type Boundary = { outcome?: string; continue?: boolean; message?: { stopReason?: string } };
+  const atBoundary = (state: Boundary, kind: "turn" | "settle") => {
     if (state.outcome === "aborted" || queue.pending.length === 0) {
       return undefined;
     }
+    // Whether the run goes on without us. pi's `continue` only says an earlier extension asked for another turn (it starts
+    // false at every boundary); after a tool-call turn the agent loop runs the next turn for the tool results by itself, and
+    // tells no handler so. (A tool batch that terminates the run also ends in toolUse: a warning delivered there extends a
+    // run that was ending - rare, and it costs one turn.)
+    const goesOn = state.continue === true || (kind === "turn" && state.message?.stopReason === "toolUse");
+    if (!goesOn && !queue.pending.some((p) => !ridesAlong(p))) {
+      // only ride-along messages, and the run would end here: they must not keep it going
+      for (const p of queue.dropRideAlong()) {
+        report({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
+      }
+      return undefined;
+    }
+    // the run goes on (by itself, or for an ordinary message that continues it): everything pending rides with it
     return { entries: queue.takeAll().map(entryFor), continue: true };
   };
 
@@ -211,8 +248,8 @@ export default function (pi: Pi) {
   pi.on("agent_start", () => {
     busy = true;
   });
-  pi.on("turn_end", (event) => atBoundary(event as { outcome?: string }));
-  pi.on("agent_before_settle", (event) => atBoundary(event as { outcome?: string }));
+  pi.on("turn_end", (event) => atBoundary(event as Boundary, "turn"));
+  pi.on("agent_before_settle", (event) => atBoundary(event as Boundary, "settle"));
   pi.on("turn_start", (_event, ctx) => {
     settle(ctx, false);
   });

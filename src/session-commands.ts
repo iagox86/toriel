@@ -12,7 +12,7 @@ import { ModeNoticeDebounce, modeOf, nextMode, switches } from "./mode-cycle.ts"
 import { probeEntry, parseStatusDetailed, readConfigs, statusReport } from "./mcp-doctor.ts";
 import { addMcpServer, readMcpYaml, removeMcpServer, setMcpServerHeaders } from "./mcp-config.ts";
 import { loadExploreRecords } from "../pi/extensions/lib/mcp-config.ts";
-import { bearerEnvHeader, bearerTokenHeader, MCP_ACTIONS, type McpAuthOptions, type McpEntry, mcpConfigFile, mcpEntry, mcpListLines, mcpNotConnectedNote, mcpServerConnected, parseHeaderArg, piSkillsDirs, skillForServer, withHeaders } from "./mcp.ts";
+import { bearerEnvHeader, bearerTokenHeader, MCP_ACTIONS, type McpAuthOptions, type McpEntry, mcpConfigFile, mcpEntry, mcpListLines, mcpNotConnectedNote, mcpServerConnected, parseHeaderArg, piSkillsDirs, skillForServer, skillWrittenAt, withHeaders } from "./mcp.ts";
 import { mcpExploreAllPrompt, mcpExplorePrompt } from "./mcp-explore-prompt.ts";
 import { stalenessReason, stalenessVerdict, type StalenessInput } from "./mcp-staleness.ts";
 import { gatewayKind, probeLitellmAsync } from "./litellm-models.ts";
@@ -1309,7 +1309,13 @@ export class SessionCommands {
       if (entry?.enabled === false) {
         continue; // a server the owner switched off is not this command's business, even if its skill is stale or it shows connected
       }
-      const input: StalenessInput = { hasSkill: skillForServer(skillsDirs, name) !== undefined, record: records.explored[name], latest: records.latest[name], now };
+      const input: StalenessInput = {
+        hasSkill: skillForServer(skillsDirs, name) !== undefined,
+        record: records.explored[name],
+        latest: records.latest[name],
+        skillWrittenAt: skillWrittenAt(skillsDirs, name),
+        now,
+      };
       const verdict = stalenessVerdict(input);
       if (verdict.kind === "fresh") {
         continue;

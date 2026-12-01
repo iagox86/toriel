@@ -8,6 +8,7 @@ import { type ActivityState, reduceActivity } from "./activity.ts";
 import { messagesAdded } from "./drift.ts";
 import { repairFences } from "./fence-repair.ts";
 import { CHECK_TYPE } from "./checks.ts";
+import { BUDGET_WARNING_TYPE } from "./subagent-budget.ts";
 import { COMMAND_PROMPT_TYPE, checkReportOf, idleReminderOf, INJECT_TYPE, LOCAL_COMMAND_TYPE, promptCommandOf } from "./daemon-bridge.ts";
 import { IDLE_REMINDER_TYPE } from "./goal-idle.ts";
 import { binaryReadDisplay } from "./binary-view.ts";
@@ -353,7 +354,7 @@ const JOB_TYPE = "toriel-job";
 
 /** True for the custom message type of a session-bridge injection (current or pre-rename) or a background job's exit notice: all show like a received message. */
 export function isInjectType(customType: string | undefined): boolean {
-  return customType === INJECT_TYPE || customType === LEGACY_INJECT_TYPE || customType === JOB_TYPE || customType === LOCAL_COMMAND_TYPE || customType === COMMAND_PROMPT_TYPE || customType === IDLE_REMINDER_TYPE || customType === CHECK_TYPE;
+  return customType === INJECT_TYPE || customType === LEGACY_INJECT_TYPE || customType === JOB_TYPE || customType === LOCAL_COMMAND_TYPE || customType === COMMAND_PROMPT_TYPE || customType === IDLE_REMINDER_TYPE || customType === CHECK_TYPE || customType === BUDGET_WARNING_TYPE;
 }
 
 /** A session-bridge injection: a custom message the daemon delivered, shown like a received user message. */

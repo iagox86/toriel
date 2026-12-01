@@ -84,3 +84,33 @@ describe("editor history", () => {
     assert.equal(e.getText(), "draft");
   });
 });
+
+describe("editor drafts (ticket 288)", () => {
+  it("a saved draft comes back with its large paste still a marker that expands to the pasted text", () => {
+    const e = editor();
+    const pasted = Array.from({ length: 13 }, (_, i) => `log line ${i + 1}`).join("\n");
+    e.handleInput("see: ");
+    e.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+    const draft = e.saveDraft();
+    e.setText("(ctrl-r) search:");
+    assert.equal(e.getExpandedText(), "(ctrl-r) search:", "setText emptied the paste store");
+    e.restoreDraft(draft, "queued one\n");
+    assert.match(e.getText(), /^queued one\nsee: \[paste #1 \+13 lines\]$/);
+    assert.equal(e.getExpandedText(), `queued one\nsee: ${pasted}`);
+  });
+
+  it("a paste after a restore takes the next id, so the restored pair (map and counter) is complete", () => {
+    const e = editor();
+    const first = Array.from({ length: 13 }, (_, i) => `one ${i + 1}`).join("\n");
+    const second = Array.from({ length: 13 }, (_, i) => `two ${i + 1}`).join("\n");
+    e.handleInput("first: ");
+    e.handleInput(`\x1b[200~${first}\x1b[201~`);
+    const draft = e.saveDraft();
+    e.setText("");
+    e.restoreDraft(draft);
+    e.handleInput(" second: ");
+    e.handleInput(`\x1b[200~${second}\x1b[201~`);
+    assert.match(e.getText(), /\[paste #2 \+13 lines\]$/, "the new paste got a fresh id, not 1 again");
+    assert.match(e.getExpandedText(), /second: two/, "the new paste expands with its own content");
+  });
+});

@@ -14,7 +14,13 @@ function fakeHost(meta: Record<string, unknown> | undefined, queue: string[], qu
   const view = { echoes: [] as string[], queue: [...queue] };
   const host = {
     viewing: KEY,
-    editor: { getText: () => editor, setText: (t: string) => (editor = t), addToHistory: () => undefined },
+    editor: {
+      getText: () => editor,
+      setText: (t: string) => (editor = t),
+      saveDraft: () => ({ text: editor, pastes: new Map(), pasteCounter: 0 }),
+      restoreDraft: (d: { text: string }, before = "") => (editor = before + d.text),
+      addToHistory: () => undefined,
+    },
     views: new Map([[KEY, view]]),
     metaForPath: () => meta,
     notify: (m: string) => notices.push(m),

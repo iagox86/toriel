@@ -84,6 +84,34 @@ describe("session bridge extension", () => {
     assert.equal(result.entries.length, 1);
   });
 
+  it("delivers a budget warning only into a run that goes on anyway, and drops it at the run's end instead of continuing it (ticket 382)", async () => {
+    const pi = fakePi();
+    pi.fire("agent_start");
+    // as pi sends them: `continue` starts false at every boundary; a tool-call turn is what says the run goes on
+    const toolTurn = { outcome: "completed", continue: false, message: { role: "assistant", stopReason: "toolUse" } };
+    const lastTurn = { outcome: "completed", continue: false, message: { role: "assistant", stopReason: "stop" } };
+    await pi.injectRaw({ id: "w1", text: "nearly out", type: "toriel-budget" });
+    const going = pi.fire("turn_end", toolTurn) as { entries: Array<{ customType: string }> };
+    assert.deepEqual(going.entries.map((e) => e.customType), ["toriel-budget"], "delivered after a tool-call turn");
+    await pi.injectRaw({ id: "w2", text: "nearly out", type: "toriel-budget" });
+    assert.equal(pi.fire("turn_end", lastTurn), undefined, "not after the answer: the run ends there");
+    assert.equal(pi.fire("agent_before_settle", { outcome: "completed", continue: false }), undefined, "a warning alone never continues a run");
+    assert.deepEqual(pi.statuses, [{ v: 1, kind: "dropped", id: "w2", why: "the run ended before it could be delivered" }]);
+    await pi.injectRaw({ id: "w3", text: "nearly out", type: "toriel-budget" });
+    await pi.inject("b1", "a real message");
+    const carried = pi.fire("agent_before_settle", { outcome: "completed", continue: false }) as { entries: Array<{ details: { id: string } }>; continue: boolean };
+    assert.deepEqual(carried.entries.map((e) => e.details.id), ["w3", "b1"], "an ordinary message continues the run, so the warning rides with it");
+    assert.equal(carried.continue, true);
+  });
+
+  it("never starts a turn for a budget warning in an idle session", async () => {
+    const pi = fakePi();
+    await pi.injectRaw({ id: "w1", text: "nearly out", type: "toriel-budget" });
+    await tick();
+    assert.equal(pi.sent.length, 0);
+    assert.deepEqual(pi.statuses, [{ v: 1, kind: "dropped", id: "w1", why: "the run ended before it could be delivered" }]);
+  });
+
   it("hands nothing over from an aborted turn", async () => {
     const pi = fakePi();
     pi.fire("agent_start");

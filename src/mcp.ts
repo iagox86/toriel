@@ -187,39 +187,73 @@ export function mcpConfigFile(): string {
  * The skills dirs pi has: the agent dir's own skills/ plus any
  * extension-provided skills root (<dir>/skills for every subdirectory of the
  * agent dir). The dirs skillForServer searches; a missing dir means no skills.
+ * Sorted, so the search's order does not ride readdir's.
  */
 export function piSkillsDirs(agentDir: string): string[] {
-  const dirs = [path.join(agentDir, "skills")];
+  const dirs: string[] = [];
   try {
+    const roots: string[] = [];
     for (const e of fs.readdirSync(agentDir, { withFileTypes: true })) {
       if (e.isDirectory()) {
-        dirs.push(path.join(agentDir, e.name, "skills"));
+        roots.push(e.name);
       }
+    }
+    for (const root of roots.sort()) {
+      dirs.push(path.join(agentDir, root, "skills"));
     }
   } catch {
     // no agent dir: only the own skills/ dir, which skillForServer treats as absent
   }
-  return dirs;
+  return [path.join(agentDir, "skills"), ...dirs];
 }
 
 /**
  * The name of a skill for `name` under any of the skills dirs `dirs` (the
  * agent dir's own skills/ plus any extension-provided skills roots like
- * <extension>/skills): a skill directory whose name contains it
+ * <extension>/skills): the entry whose name is the closest to it
  * (case-insensitive). A missing dir means no skills at all.
- * Earlier dirs win, and within a dir the first matching entry.
+ * Earlier dirs win ties, and within a dir a closer name wins a weaker one.
  */
 export function skillForServer(dirs: string[], name: string): string | undefined {
-  for (const dir of dirs) {
-    const skill = skillInDir(dir, name);
-    if (skill !== undefined) {
-      return skill;
+  return skillPathForServer(dirs, name)?.entry;
+}
+
+/**
+ * When the skill skillForServer finds for `name` was last written (its SKILL.md's mtime, else the entry's own), as an ISO time;
+ * undefined when there is no closely named skill (rank 3 counts a weak "contains" pairing of another server's skill, whose date
+ * must not stand in for a record or an unexplored server looks fresh), or it cannot be read. The staleness check's stand-in for
+ * an explore record a skill written before records were kept never got (ticket 381).
+ */
+export function skillWrittenAt(dirs: string[], name: string): string | undefined {
+  const found = skillPathForServer(dirs, name);
+  if (found === undefined || found.rank === 3) {
+    return undefined;
+  }
+  const at = path.join(found.dir, found.entry);
+  for (const file of [path.join(at, "SKILL.md"), at]) {
+    try {
+      return fs.statSync(file).mtime.toISOString();
+    } catch {
+      // try the next
     }
   }
   return undefined;
 }
 
-function skillInDir(dir: string, name: string): string | undefined {
+function skillPathForServer(dirs: string[], name: string): { dir: string; entry: string; rank: 0 | 1 | 2 | 3 } | undefined {
+  // the closest name overall, not the first dir that matches anything: "git" with a weak github-mcp skills dir of its own and
+  // git-mcp written by an explore elsewhere must still be git-mcp (a later dir's exact match beats an earlier dir's contains)
+  let best: { dir: string; entry: string; rank: 0 | 1 | 2 | 3 } | undefined;
+  for (const dir of dirs) {
+    const hit = skillInDir(dir, name);
+    if (hit !== undefined && (best === undefined || hit.rank < best.rank)) {
+      best = hit;
+    }
+  }
+  return best;
+}
+
+function skillInDir(dir: string, name: string): { dir: string; entry: string; rank: 0 | 1 | 2 | 3 } | undefined {
   let entries: string[];
   try {
     entries = fs.readdirSync(dir);
@@ -227,12 +261,16 @@ function skillInDir(dir: string, name: string): string | undefined {
     return undefined;
   }
   const needle = name.toLowerCase();
-  for (const entry of entries) {
-    if (entry.toLowerCase().includes(needle)) {
-      return entry;
-    }
-  }
-  return undefined;
+  // the closest name first, in a fixed order (readdir's is not): "git" is git-mcp, not github-mcp, whose date the
+  // staleness check would otherwise borrow (ticket 381)
+  const rank = (entry: string): number => {
+    const e = entry.toLowerCase();
+    return e === needle ? 0 : e === `${needle}-mcp` ? 1 : e.startsWith(`${needle}-`) ? 2 : e.includes(needle) ? 3 : 4;
+  };
+  const best = entries
+    .filter((e) => rank(e) < 4)
+    .sort((a, b) => rank(a) - rank(b) || (a < b ? -1 : a > b ? 1 : 0))[0];
+  return best === undefined ? undefined : { dir, entry: best, rank: rank(best) as 0 | 1 | 2 | 3 };
 }
 
 /**

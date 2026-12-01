@@ -1738,3 +1738,11 @@ Parked:
 - Wording nits: the save skip reason reuses the reader's "has an entry with" phrasing (daemon-permissions.ts); the delete notice says sessions "now have none" though they keep their loaded history; the switcher help describes save/load, which refuse there.
 - test/permission-daemon.test.ts starts one more session than one delete test uses (slows it only).
 - The doctor's `audit` test helper still sets `process.env.HOME`, because `~`-expansion in `shownPath` reads the process home (pre-existing).
+
+## The editor's saved drafts: what the paste store keeps and what it cannot (ticket 288; built 2026-11-30)
+
+A large paste sits in the input box as a `[paste #N +M lines]` marker backed by pi-tui's private `pastes` map; `getText()` returns the marker, `getExpandedText()` the content, and `setText()` empties the map. `InputEditor.saveDraft()/restoreDraft()` (src/editor.ts) copy that map and its counter - the same three pieces pi-tui's own undo keeps - and every save-and-put-back flow (ctrl-r, ctrl-f, the secret prompt, restoreQueued) goes through them now; the typed dialog answer reads `getExpandedText()`.
+
+Parked:
+- Save-during-history-browsing: the up/down history view has its own draft (`historyDraft`, never touching the paste store), but pressing ctrl-r/ctrl-f while browsing saves the history entry shown and discards the typed draft in the process (`setText` exits the browse). Restoring that typed draft too would mean parking the browse state in the saved draft; ask for it if it ever bites.
+- A queued message whose text literally contains marker-shaped text (`[paste #1 +5 lines]`, such as pasted toriel output) would be expanded into the restored paste's content at send, as anywhere else in pi-tui; folding queued text back into markers instead of plain text would avoid it, at the cost of the marker syntax.

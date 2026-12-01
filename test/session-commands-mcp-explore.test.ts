@@ -176,8 +176,10 @@ describe("bare /mcp explore", () => {
     assert.match(notice, /re-exploring 1 server\(s\)\.\.\.$/m);
   });
 
-  it("re-explores a server whose skill has no explore record (ticket 308)", async () => {
+  it("re-explores a server whose skill has no explore record and an old file (tickets 308, 381)", async () => {
     makeSkills("git", "gdb");
+    const old = new Date(Date.now() - 40 * 86_400_000);
+    fs.utimesSync(path.join(agentDir, "skills", "gdb", "SKILL.md"), old, old);
     const records = freshRecords();
     delete records.explored.gdb;
     writeRecords(records);
@@ -186,7 +188,7 @@ describe("bare /mcp explore", () => {
     await settle();
     assert.deepEqual(f.prompts, [mcpExploreAllPrompt(["gdb"])]);
     const notice = f.notices.find((n) => n.includes("re-exploring")) ?? "";
-    assert.match(notice, /^gdb: no record of a previous explore$/m);
+    assert.match(notice, /^gdb: the skill file is 40 days old, with no record of an explore since toriel started keeping them$/m);
   });
 
   it("names the stale server and the disconnected one together in one notice (ticket 330)", async () => {

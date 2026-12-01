@@ -2,6 +2,7 @@
 // side (daemon-subagents.ts) starts and stops the sessions; this decides
 // whether a spawn is allowed and keeps the records the tools read back.
 import type { AgentProfile } from "./agents.ts";
+import { BUDGET_WARNING_TYPE } from "./subagent-budget.ts";
 
 export interface SubagentLimits {
   /** How many subagent links may sit above a session that spawns (1 = only the user's sessions spawn). */
@@ -98,6 +99,8 @@ export interface SubagentRecord {
   /** Token budget of this run (profile or default, capped by what the parent had left). */
   budget: number;
   maxTurns?: number;
+  /** The near-the-limit warning went to this run (ticket 382): it is sent once. */
+  budgetWarned?: boolean;
 }
 
 /** A spawn waiting for a free slot (tickets 341, 345): no session exists yet, so it is only a line on its parent's row and in its toriel_agents list. */
@@ -388,7 +391,7 @@ export function abnormalEnd(lastStop: string | undefined, lastError: string | un
 }
 
 /** The custom message types that mark an injection or a background-job exit notice - keep in sync with isInjectType in src/transcript.ts (a drift test pins this). */
-export const INJECT_TYPES = new Set(["toriel-inject", "ronpi-inject", "toriel-job", "toriel-local-command", "toriel-command-prompt", "toriel-idle-reminder", "toriel-check"]);
+export const INJECT_TYPES = new Set(["toriel-inject", "ronpi-inject", "toriel-job", "toriel-local-command", "toriel-command-prompt", "toriel-idle-reminder", "toriel-check", BUDGET_WARNING_TYPE]);
 
 /** The newest `count` non-empty assistant texts in a message list, newest first, plus whether a custom injection or job notice sits between the newest two. */
 function assistantTexts(messages: ReadonlyArray<{ role?: string; content?: unknown; customType?: string }>, count: number): { texts: string[]; injectBetween: boolean } {
@@ -397,8 +400,9 @@ function assistantTexts(messages: ReadonlyArray<{ role?: string; content?: unkno
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
     if (m.role === "custom" && typeof m.customType === "string" && INJECT_TYPES.has(m.customType)) {
-      // an inject encountered after the newest kept text sits between two kept texts
-      if (found.length >= 1) {
+      // an inject encountered after the newest kept text sits between two kept texts; not the budget warning (ticket 382),
+      // which comes before the report on purpose: the text after it is the report, however much longer the narration before
+      if (found.length >= 1 && m.customType !== BUDGET_WARNING_TYPE) {
         injectBetween = true;
       }
       continue;

@@ -16,7 +16,7 @@ import { parseChecks } from "./checks.ts";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { applyDrift, cachedFor, diffRoutes, type GatewayKind, type LitellmProbe, readGateways, readRoutesCache } from "./litellm-models.ts";
 import { fmtClock } from "./when.ts";
-import { mcpWarnings, mergeMcpServers, loadAgents } from "./agents.ts";
+import { type AgentProfile, loadAgents, mcpServerConfigured, mcpServersOf, mergeMcpServers, toolServerName } from "./agents.ts";
 import { piAgentDir } from "./pi-dir.ts";
 import { startupProblems } from "./preflight.ts";
 import { type AuditOptions, auditFindings, type Finding, type Fix, type Level, PI_RESOURCES_DIR } from "./resources.ts";
@@ -24,7 +24,7 @@ import { legacySettingsFile, loadSettings, resolveChildConfig, settingsFile, yam
 import { addMcpServer, importMcpJson, readMcpYaml, redactEntry, renderMcpYaml, setMcpServerKey } from "./mcp-config.ts";
 import { type CacheReport, LONG_SESSION_CALLS, LONG_SESSION_CONTEXT, uncachedModels } from "./cache-reporting.ts";
 import { DIRECT_SHARE, exposureAdvice, type McpUsage, USAGE_WINDOW_DAYS } from "./mcp-usage.ts";
-import { piSkillsDirs, skillForServer } from "./mcp.ts";
+import { piSkillsDirs, skillForServer, skillWrittenAt } from "./mcp.ts";
 import { stalenessReason, stalenessVerdict, type StalenessInput } from "./mcp-staleness.ts";
 import { loadExploreRecords } from "../pi/extensions/lib/mcp-config.ts";
 import { MCP_EXPLORE_RECORDS_FILE } from "./config.ts";
@@ -45,12 +45,15 @@ function nameList(names: readonly string[]): string {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
 
-/** MCP servers the shipped agent profiles use, with how to set each up (one doctor check per server). */
-const MCP_AGENT_SERVERS: ReadonlyArray<{ name: string; hint: string }> = [
-  { name: "git", hint: "toriel-git-mcp, started without --repository" },
-  { name: "gdb", hint: "gdb-mcp, e.g. uv run gdb-mcp" },
-  { name: "binaryninja", hint: "a Binary Ninja MCP server" },
-];
+/**
+ * How to set up the MCP servers the shipped agent profiles are known to name. Only a hint: which servers are checked comes from the
+ * profiles themselves (ticket 384), so a profile naming a server missing here is still checked, with the generic hint.
+ */
+const MCP_SERVER_HINTS: Readonly<Record<string, string>> = {
+  git: "toriel-git-mcp, started without --repository",
+  gdb: "gdb-mcp, e.g. uv run gdb-mcp",
+  binaryninja: "a Binary Ninja MCP server",
+};
 
 export interface CatalogEntry {
   /** The id findings carry. */
@@ -78,11 +81,9 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "settings-yaml", level: "feature", title: "the toriel settings are in settings.yaml (an old settings.json is converted, comments added)" },
   { id: "permission-package", level: "recommended", title: "pi-permission-system is installed and has a usable config" },
   { id: "grants-chain", level: "feature", title: 'permission grants are switched on ("toriel-grants" in authorizerChain)', needsPermissionPackage: true },
-  { id: "mcp-git-server", level: "feature", title: "the git MCP server is configured in mcp.yaml (the code-review, git-archaeology and advisory-diff agents need it)" },
+  { id: "agent-servers", level: "feature", title: "every MCP server a shipped agent profile names is configured in mcp.yaml (the agents with its tools need it)" },
   { id: "web-package", level: "feature", title: "pi-web-access is installed (the research-web and advisory-diff agents need its web tools)" },
   { id: "bundled-packages", level: "feature", title: "the pi packages toriel carries are installed with it (ask_user_question, web search, the permission gate, memory; ticket 230)" },
-  { id: "mcp-gdb-server", level: "feature", title: "the gdb MCP server is configured in mcp.yaml (the debug and crash-analysis agents need it)" },
-  { id: "mcp-binaryninja-server", level: "feature", title: "the binaryninja MCP server is configured in mcp.yaml (the re-explain, re-find, re-trace and binary-diff agents need it)" },
   { id: "mcp-skill-stale", level: "feature", title: "the skills of the configured MCP servers are fresh: re-explored by /mcp explore after the server's tools last changed and within 30 days (ticket 308)" },
   { id: "agent-lanes", level: "feature", title: "every model tier in agentLanes (cheap, medium, expensive) names a provider pi knows (models.json or a login)" },
   { id: "litellm-models", level: "feature", title: "pi's models.json matches what the litellm proxy says about each route (context window, output limit, cost)", needsProbe: "litellm" },
@@ -152,6 +153,8 @@ export interface DoctorOptions extends AuditOptions {
   litellmCacheFile?: string;
   /** toriel's mcp.yaml (default: beside the settings file; tests inject). */
   mcpFile?: string;
+  /** The shipped agent profiles (default: toriel's agents/ directory); tests hand in their own. */
+  shippedAgents?: ReadonlyArray<Pick<AgentProfile, "name" | "tools">>;
   /** The /mcp explore records file (default: the state directory's mcp-explore-records.json; tests inject). */
   mcpRecords?: string;
   /** The text of kitty's config, including what it includes (default: read from kitty's config directory; tests inject). */
@@ -341,20 +344,32 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
   }
   // shipped agents that name mcp__<server>__* tools need the server configured; their sessions get its tools declared at once
   // whatever its exposure (TORIEL_MCP_DIRECT, ticket 298), so only a missing entry is a problem
-  const shipped = loadAgents(process.cwd(), env).agents.filter((a) => a.source === "built-in");
+  const shipped = opts.shippedAgents ?? loadAgents(process.cwd(), env).agents.filter((a) => a.source === "built-in");
   const mcpFile = opts.mcpFile ?? mcpYamlFile(env);
   const servers = mergeMcpServers([mcpFile]);
-  for (const server of MCP_AGENT_SERVERS) {
-    const users = shipped.filter((a) => (a.tools ?? []).some((t) => t.startsWith(`mcp__${server.name}__`)));
-    if (users.length > 0 && users.some((a) => mcpWarnings(a, servers).length > 0)) {
-      // a missing entry needs the server's own command/args, which are machine-specific (where it is installed, which runner), so doctor does not invent them and says so
-      out.push({
-        id: `mcp-${server.name}-server`,
-        level: "feature",
-        message: `the "${server.name}" MCP server is missing from ${mcpFile}: the ${nameList(users.map((a) => a.name))} ${users.length > 1 ? "agents need" : "agent needs"} it (${server.hint}); without it ${users.length > 1 ? "they have" : "it has"} no ${server.name} tool`,
-        manual: `its command depends on where the server is installed on this machine, so add it with /mcp add or by hand (${server.hint})`,
-      });
+  // the servers come from the profiles (ticket 384): one check, one finding per missing server, so a new shipped profile cannot go unchecked
+  // keyed by the name as pi spells it in tool ids, so one server that two profiles spell differently is still one finding
+  const usersOf = new Map<string, string[]>();
+  for (const a of shipped) {
+    for (const server of mcpServersOf(a.tools ?? [])) {
+      const key = toolServerName(server);
+      usersOf.set(key, [...(usersOf.get(key) ?? []), a.name]);
     }
+  }
+  for (const [server, names] of [...usersOf].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (mcpServerConfigured(server, servers)) {
+      continue;
+    }
+    const users = [...names].sort();
+    const hint = MCP_SERVER_HINTS[server];
+    const how = hint ? ` (${hint})` : "";
+    // a missing entry needs the server's own command/args, which are machine-specific (where it is installed, which runner), so doctor does not invent them and says so
+    out.push({
+      id: "agent-servers",
+      level: "feature",
+      message: `the "${server}" MCP server is missing from ${mcpFile}: the ${nameList(users)} ${users.length > 1 ? "agents need" : "agent needs"} it${how}; without it ${users.length > 1 ? "they have" : "it has"} no ${server} tool`,
+      manual: `its command depends on where the server is installed on this machine, so add it with /mcp add or by hand${how}`,
+    });
   }
   // a deferred server's every tool_search load re-sends the conversation uncached, a declared one costs cached tokens per call: so the
   // servers most sessions use are cheaper declared, and the rest cheaper deferred (ticket 304)
@@ -494,7 +509,13 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
     if (skillForServer(skillDirs, name) === undefined) {
       continue;
     }
-    const input: StalenessInput = { hasSkill: true, record: skillsRecords.explored[name], latest: skillsRecords.latest[name], now: skillsNow };
+    const input: StalenessInput = {
+      hasSkill: true,
+      record: skillsRecords.explored[name],
+      latest: skillsRecords.latest[name],
+      skillWrittenAt: skillWrittenAt(skillDirs, name),
+      now: skillsNow,
+    };
     const verdict = stalenessVerdict(input);
     if (verdict.kind === "fresh") {
       continue;

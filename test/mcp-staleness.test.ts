@@ -60,6 +60,23 @@ describe("stalenessVerdict", () => {
     const noRecord = { kind: "no-record" } as const;
     assert.deepEqual(stalenessVerdict(input({ record: undefined })), noRecord);
     assert.deepEqual(stalenessVerdict(input({ record: undefined, latest: { hash: "hash-b", at: AT.toISOString() } })), noRecord);
+    assert.deepEqual(stalenessVerdict(input({ record: undefined, skillWrittenAt: "not a date" })), noRecord, "an unreadable skill date is no stand-in");
+  });
+
+  it("ages a skill with no record by its file's date, the stand-in for an explore from before records were kept (ticket 381)", () => {
+    const fileAt = (days: number) => new Date(NOW.getTime() - days * DAY).toISOString();
+    assert.deepEqual(stalenessVerdict(input({ record: undefined, skillWrittenAt: fileAt(3) })), { kind: "fresh" });
+    assert.deepEqual(
+      stalenessVerdict(input({ record: undefined, skillWrittenAt: fileAt(3), latest: { hash: "hash-b", at: NOW.toISOString() } })),
+      { kind: "fresh" },
+      "the file has no tool hash, so a sighting cannot show a change",
+    );
+    assert.deepEqual(stalenessVerdict(input({ record: undefined, skillWrittenAt: fileAt(MCP_SKILL_STALE_DAYS) })), { kind: "old" });
+    assert.equal(
+      stalenessReason({ kind: "old" }, input({ record: undefined, skillWrittenAt: fileAt(36) })),
+      "the skill file is 36 days old, with no record of an explore since toriel started keeping them",
+    );
+    assert.deepEqual(stalenessVerdict(input({ skillWrittenAt: fileAt(90) })), { kind: "fresh" }, "a real record wins over the file's date");
   });
 
   it("is no-skill before anything else", () => {

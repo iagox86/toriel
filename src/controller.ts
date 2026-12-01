@@ -36,7 +36,7 @@ import { buildLayouts } from "./layout.ts";
 
 import { dialogOwner } from "./dialog-route.ts";
 import { DEFAULT_GRANT_DURATIONS, type DialogRequest, DialogPanel, isTextDialog, resolvedDialogNote, withOrigin, withOwnLayout } from "./dialogs.ts";
-import { configureEditorKeys, InputEditor, } from "./editor.ts";
+import { configureEditorKeys, type EditorDraft, InputEditor } from "./editor.ts";
 import { type ImageBlock, lastLine } from "./format.ts";
 import { RewindPicker } from "./rewind-picker.ts";
 import { CommandAutocomplete } from "./autocomplete.ts";
@@ -145,7 +145,7 @@ class Controller {
   private searchReturn?: { top: number; following: boolean };
   /** The prompt for a secret (askSecret); while it is open it owns every key. */
   private secretPrompt = new SecretPrompt();
-  private secretDraft = "";
+  private secretDraft: EditorDraft | undefined;
   private secretDone: ((value: string | undefined) => void) | undefined;
   /** Show full tool blocks instead of one summary line per run. */
   toolsExpanded = false;
@@ -206,7 +206,7 @@ class Controller {
     wake: () => void this.session.wakeForTyping(),
   });
   /** Editor text from before ctrl-r, restored on cancel. */
-  private searchDraft = "";
+  private searchDraft: EditorDraft | undefined;
   /** The daemon's initial session list has arrived (false while connecting or reconnecting). */
   private sessionsLoaded = false;
   /** Views still to be replaced by the daemon's replay after a reconnect. */
@@ -899,7 +899,7 @@ class Controller {
       return true;
     }
     if (matchesKey(data, Key.ctrl("r")) && !this.rewindPicker.isOpen && !this.switching.isOpen) {
-      this.searchDraft = this.editor.getText();
+      this.searchDraft = this.editor.saveDraft();
       this.historySearch.open(this.currentHistory());
       this.editor.setText(this.historySearch.promptText());
       this.notify("ctrl-r older - ctrl-s newer - enter use - esc cancel");
@@ -1120,7 +1120,8 @@ class Controller {
     if (this.secretPrompt.isOpen) {
       return Promise.resolve(undefined);
     }
-    this.secretDraft = this.editor.getText();
+    // with its pastes: the setText calls in between empty the editor's paste store (ticket 288)
+    this.secretDraft = this.editor.saveDraft();
     this.secretPrompt.open(label);
     this.editor.setText("");
     this.notify(`${label}: type or paste it (enter saves, esc cancels; it is not shown or stored anywhere else)`);
@@ -1128,6 +1129,15 @@ class Controller {
     return new Promise((resolve) => {
       this.secretDone = resolve;
     });
+  }
+
+  /** Put the input box back as a search or prompt found it, pastes and all (empty when nothing was saved). */
+  private restoreSaved(draft: EditorDraft | undefined): void {
+    if (draft) {
+      this.editor.restoreDraft(draft);
+    } else {
+      this.editor.setText("");
+    }
   }
 
   /** Keys while a secret is being typed: they feed the prompt and never reach the chat box. */
@@ -1138,8 +1148,8 @@ class Controller {
       this.editor.setText(this.secretPrompt.masked());
       this.notify(`${label}: ${this.secretPrompt.length} characters (enter saves, esc cancels)`);
     } else {
-      this.editor.setText(this.secretDraft);
-      this.secretDraft = "";
+      this.restoreSaved(this.secretDraft);
+      this.secretDraft = undefined;
       const done = this.secretDone;
       this.secretDone = undefined;
       done?.(result.kind === "done" ? result.value : undefined);
@@ -1154,7 +1164,12 @@ class Controller {
     if (result === "none") {
       this.editor.setText(this.historySearch.promptText());
     } else {
-      this.editor.setText(result === "accept" ? (this.historySearch.current() ?? "") : this.searchDraft);
+      if (result === "accept") {
+        this.editor.setText(this.historySearch.current() ?? "");
+      } else {
+        this.restoreSaved(this.searchDraft);
+        this.searchDraft = undefined;
+      }
       this.historySearch.close();
     }
     this.tui.requestRender();
@@ -1163,7 +1178,7 @@ class Controller {
 
   /** ctrl-f: the search line takes the input box (its text comes back when the search closes). */
   private openTranscriptSearch(): void {
-    this.searchDraft = this.editor.getText();
+    this.searchDraft = this.editor.saveDraft();
     this.searchReturn = { top: this.scroll.scrollTop, following: this.scroll.isFollowingEnd };
     this.transcriptSearch.open();
     this.editor.setText(this.transcriptSearch.promptText());
@@ -1177,7 +1192,8 @@ class Controller {
       return;
     }
     this.transcriptSearch.close();
-    this.editor.setText(this.searchDraft);
+    this.restoreSaved(this.searchDraft);
+    this.searchDraft = undefined;
     const ret = this.searchReturn;
     this.searchReturn = undefined;
     if (back && ret) {

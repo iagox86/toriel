@@ -533,6 +533,14 @@ async function handle(cmd) {
         persist(step);
         out({ type: "message_end", message: step });
         await sleep(30);
+        if (process.env.FAKE_PI_BRIDGE === "1" && bridgePending.length > 0) {
+          // the boundary after a tool-call turn, which the run goes on from anyway: the bridge appends what it holds (also at
+          // the last tool turn, where a terminating batch would end the run - like the real bridge, the warning rides)
+          for (const p of bridgePending.splice(0)) {
+            out({ type: "entry_appended", entry: persistCustom(p).entry });
+            bridgeStatus({ kind: "injected", id: p.id });
+          }
+        }
       }
       const failure = cmd.message.includes("[secret-error]")
         ? "provider exploded: ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 rejected the request"
@@ -542,6 +550,10 @@ async function handle(cmd) {
         const failed = { role: "assistant", content: [], stopReason: "error", errorMessage: failure };
         out({ type: "message_start", message: failed });
         out({ type: "message_end", message: failed });
+        for (const p of bridgePending.filter((x) => x.type === "toriel-budget")) {
+          bridgePending.splice(bridgePending.indexOf(p), 1);
+          bridgeStatus({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
+        }
         streaming = false;
         out({ type: "agent_settled" });
         return;
@@ -556,6 +568,10 @@ async function handle(cmd) {
           const stopped = { role: "assistant", content: [], stopReason: "aborted" };
           out({ type: "message_start", message: stopped });
           out({ type: "message_end", message: stopped });
+          for (const p of bridgePending.filter((x) => x.type === "toriel-budget")) {
+            bridgePending.splice(bridgePending.indexOf(p), 1);
+            bridgeStatus({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
+          }
           out({ type: "agent_settled" });
         }
         abortSettled = false;
@@ -570,6 +586,11 @@ async function handle(cmd) {
       out({ type: "message_start", message: assistant });
       persist(assistant);
       out({ type: "message_end", message: assistant });
+      // the run ends here: like the real bridge, a ride-along message (a budget warning, ticket 382) is dropped, not given a turn
+      for (const p of bridgePending.filter((x) => x.type === "toriel-budget")) {
+        bridgePending.splice(bridgePending.indexOf(p), 1);
+        bridgeStatus({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
+      }
       streaming = false;
       out({ type: "agent_settled" });
       return;

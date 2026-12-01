@@ -30,10 +30,37 @@ export function configureEditorKeys(): void {
   setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS, {}));
 }
 
+/** The input box's text with its large pastes, to put back later (ticket 288). */
+export interface EditorDraft {
+  text: string;
+  pastes: Map<number, string>;
+  pasteCounter: number;
+}
+
+/** pi-tui keeps a large paste as a "[paste #N +M lines]" marker in the text and its content here; setText empties both. */
+type PasteState = { pastes: Map<number, string>; pasteCounter: number };
+
 export class InputEditor extends Editor {
   /** Return true to consume the key before the editor sees it. */
   onKey?: (data: string) => boolean;
   debugLog?: string;
+
+  /**
+   * The box as it is, pastes included. getText() alone would keep only the markers, and the setText a restore needs empties
+   * the paste store, so a restored "[paste #1 +13 lines]" would point at nothing (the copy is what pi-tui's own undo keeps).
+   */
+  saveDraft(): EditorDraft {
+    const inner = this as unknown as PasteState;
+    return { text: this.getText(), pastes: new Map(inner.pastes), pasteCounter: inner.pasteCounter };
+  }
+
+  /** Put a saved draft back, its pastes still markers in the box; `before` goes in front of it (restored queued messages). */
+  restoreDraft(draft: EditorDraft, before = ""): void {
+    this.setText(before + draft.text);
+    const inner = this as unknown as PasteState;
+    inner.pastes = new Map(draft.pastes);
+    inner.pasteCounter = draft.pasteCounter;
+  }
 
   /** Replace the up/down history with `texts` (oldest first). */
   setHistory(texts: string[]): void {

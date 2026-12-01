@@ -4,7 +4,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DialogPanel, type DialogRequest, withOrigin, withOwnLayout } from "../src/dialogs.ts";
+import { configureEditorKeys, InputEditor } from "../src/editor.ts";
 import type { Host } from "../src/host.ts";
+import { selectListTheme } from "../src/pi-theme.ts";
 import { SessionActions } from "../src/session-actions.ts";
 import type { SessionView } from "../src/transcript.ts";
 
@@ -29,7 +31,7 @@ const pathAsk: DialogRequest = {
 };
 
 /** `owner`: the dialog belongs to a subagent (daemon id 9) but is shown, and answered, while viewing its parent (daemon id 1). */
-function setup(over: { shownAgoMs?: number; fail?: boolean; owner?: boolean; path?: boolean; base?: DialogRequest } = {}) {
+function setup(over: { shownAgoMs?: number; fail?: boolean; owner?: boolean; path?: boolean; base?: DialogRequest; editor?: unknown } = {}) {
   const sent: Array<Record<string, unknown>> = [];
   const requests: Array<Record<string, unknown>> = [];
   const notices: string[] = [];
@@ -40,7 +42,7 @@ function setup(over: { shownAgoMs?: number; fail?: boolean; owner?: boolean; pat
   const host = {
     viewing: over.owner ? PARENT_KEY : KEY,
     dialogPanel: panel,
-    editor: { getText: () => "", setText: () => {} },
+    editor: over.editor ?? { getText: () => "", getExpandedText: () => "", setText: () => {} },
     metaForPath: (key: string) => (over.owner ? (key === KEY ? { id: 9, attachedToYou: false } : { id: 1, attachedToYou: true }) : { id: 4, attachedToYou: true }),
     send: (cmd: Record<string, unknown>) => void sent.push(cmd),
     request: (cmd: Record<string, unknown>) => {
@@ -520,5 +522,21 @@ describe("a subagent's dialog shown in its parent's view", () => {
     (t.sa as unknown as { h: { metaForPath(k: string): unknown } }).h.metaForPath = () => ({ id: 4, attachedToYou: false });
     assert.equal(t.sa.dialogKeys(t.view, "1"), false);
     assert.deepEqual(t.sent, []);
+  });
+});
+
+describe("a typed-answer prompt (ask_user_question's own answer, pi's input dialog)", () => {
+  it("answers with the whole of a large paste, not the [paste #1 +N lines] marker the box shows (ticket 288)", () => {
+    configureEditorKeys();
+    const tui = { requestRender() {}, terminal: { rows: 24, columns: 80 } };
+    const editor = new InputEditor(tui as never, { borderColor: (s: string) => s, selectList: selectListTheme }, { paddingX: 1 });
+    const pasted = Array.from({ length: 13 }, (_, i) => `log line ${i + 1}`).join("\n");
+    editor.handleInput("it said: ");
+    editor.handleInput(`\x1b[200~${pasted}\x1b[201~`);
+    assert.match(editor.getText(), /\[paste #1 \+13 lines\]/, "the box shows a marker for the paste");
+    const t = setup({ base: { id: "q1", method: "input", title: "Type your answer:" }, editor });
+    assert.equal(t.sa.dialogKeys(t.view, "\r"), true);
+    assert.equal(answered(t.sent[0]), `it said: ${pasted}`);
+    assert.equal(editor.getText(), "", "the box is emptied after answering");
   });
 });
