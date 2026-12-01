@@ -27,6 +27,13 @@ export class WindowedContainer extends Container {
   /** The viewer's window; without it (or with no height yet) everything is rendered, as a plain container does. */
   viewport?: () => Viewport | undefined;
   /**
+   * The most lines the window can have (the terminal's rows). pi-tui's ScrollView learns its new height only after this render
+   * (updateLayout runs once the child's lines are in, and asks for no second frame), so the viewport read here is the last
+   * frame's: when the window grows (a popup closing over it, a taller terminal) a window that small would leave the newly shown
+   * rows blank until the next render (ticket 386). Real lines are drawn for at least this many.
+   */
+  maxHeight?: () => number;
+  /**
    * Called when items above the window turned out taller or shorter than estimated while the viewer is not pinned to the end:
    * the viewer should scroll by this many lines to keep what it is looking at in place.
    */
@@ -45,10 +52,11 @@ export class WindowedContainer extends Container {
 
   override render(width: number): string[] {
     this.lastWidth = width;
-    const vp = this.viewport?.();
-    if (!vp || vp.height <= 0) {
+    const seen = this.viewport?.();
+    if (!seen || seen.height <= 0) {
       return this.renderAll(width);
     }
+    const vp = { ...seen, height: Math.max(seen.height, this.maxHeight?.() ?? 0) };
     const children = this.children;
     const n = children.length;
     // An item never seen is given a height once (the average of those measured so far) and keeps it until it is drawn, so the

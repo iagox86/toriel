@@ -141,3 +141,31 @@ describe("WindowedContainer (ticket 225)", () => {
     assert.ok(rendered(items) < 150);
   });
 });
+
+describe("WindowedContainer when the window grows (ticket 386)", () => {
+  // a popup covered all but 3 rows; it closes, and this frame still sees the 3-row window (pi-tui updates it after the render)
+  it("pinned to the end, the whole screen is real lines on the first frame after the window grows", () => {
+    const { box } = build(1000, { top: 0, height: 3, following: true });
+    box.maxHeight = () => 24;
+    box.render(80);
+    const lines = box.render(80);
+    assert.deepEqual(lines.slice(-24).filter((l) => l === ""), [], "no blank rows where the popup was");
+  });
+
+  it("scrolled up, the rows below the old window are real lines too", () => {
+    const { box, look } = build(1000, { top: 0, height: 3, following: true });
+    box.maxHeight = () => 24;
+    box.render(80);
+    box.render(80);
+    look({ top: 1500, height: 3, following: false });
+    const lines = box.render(80);
+    assert.deepEqual(lines.slice(1500, 1524).filter((l) => l === ""), []);
+  });
+
+  it("without the screen height, a small window draws only a little more than itself (what the bug looked like)", () => {
+    const { box } = build(1000, { top: 0, height: 3, following: true });
+    box.render(80);
+    const lines = box.render(80);
+    assert.ok(lines.slice(-24).some((l) => l === ""));
+  });
+});
