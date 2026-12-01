@@ -263,14 +263,20 @@ export function mcpServersOf(tools: readonly string[]): string[] {
   return [...servers];
 }
 
+/**
+ * Whether mcp.yaml configures `server` (as a tool name spells it: a dash in the entry's name is an underscore there). Any exposure
+ * will do: a session of a profile registers the servers it names as direct (TORIEL_MCP_DIRECT, ticket 298).
+ */
+export function mcpServerConfigured(server: string, servers: Readonly<Record<string, McpServerInfo>>): boolean {
+  const want = server.replace(/-/g, "_");
+  return Object.keys(servers).some((name) => name.replace(/-/g, "_") === want);
+}
+
 /** One warning per MCP server the profile names that mcp.yaml does not configure. */
 export function mcpWarnings(profile: AgentProfile, servers: Readonly<Record<string, McpServerInfo>>): string[] {
-  const byName = new Map(Object.entries(servers).map(([name, info]) => [name.replace(/-/g, "_"), info]));
-  return mcpServersOf(profile.tools ?? []).flatMap((server) => {
-    const info = byName.get(server.replace(/-/g, "_"));
-    // any exposure will do: a session of the profile registers the servers it names as direct (TORIEL_MCP_DIRECT, ticket 298)
-    return info ? [] : [`${profile.name}: MCP server "${server}" is not configured in mcp.yaml`];
-  });
+  return mcpServersOf(profile.tools ?? []).flatMap((server) =>
+    mcpServerConfigured(server, servers) ? [] : [`${profile.name}: MCP server "${server}" is not configured in mcp.yaml`],
+  );
 }
 
 /** What a profile needs to know about an MCP server entry. */

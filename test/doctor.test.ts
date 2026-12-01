@@ -683,7 +683,7 @@ describe("doctor checks", () => {
   });
 
   it("asks for the git MCP server only when it is missing: the agents' sessions declare it directly whatever its exposure (ticket 298)", () => {
-    const grade = (gitMcp: string) => collectFindings(setup({ gitMcp }).opts).filter((x) => x.id === "mcp-git-server");
+    const grade = (gitMcp: string) => collectFindings(setup({ gitMcp }).opts).filter((x) => x.id === "agent-servers" && /"git"/.test(x.message));
     for (const fine of ["direct", "default", "deferred"]) {
       assert.deepEqual(grade(fine), [], fine);
     }
@@ -725,18 +725,34 @@ describe("doctor checks", () => {
     assert.match(off[0]?.message ?? "", /^@juicesharp\/rpiv-ask-user-question and pi-web-access are bundled/);
   });
 
-  it("asks for the gdb and binaryninja MCP servers the same way, one check per server", () => {
-    const grade = (id: string, over: object) => collectFindings(setup(over).opts).filter((x) => x.id === id);
-    assert.deepEqual(grade("mcp-gdb-server", {}), []);
-    assert.deepEqual(grade("mcp-binaryninja-server", {}), []);
-    assert.deepEqual(grade("mcp-gdb-server", { gdbMcp: "deferred" }), [], "any exposure will do");
-    const [gdb] = grade("mcp-gdb-server", { gdbMcp: "none" });
+  it("asks for the gdb and binaryninja MCP servers the same way: one check, a finding per missing server (ticket 384)", () => {
+    const grade = (over: object) => collectFindings(setup(over).opts).filter((x) => x.id === "agent-servers");
+    assert.deepEqual(grade({}), []);
+    assert.deepEqual(grade({ gdbMcp: "deferred" }), [], "any exposure will do");
+    const [gdb] = grade({ gdbMcp: "none" });
     assert.equal(gdb?.level, "feature");
-    assert.match(gdb?.message ?? "", /^the "gdb" MCP server is missing from .*mcp\.yaml: the crash-analysis and debug agents need it/);
-    const [missing] = grade("mcp-binaryninja-server", { bnMcp: "none" });
-    assert.match(missing?.message ?? "", /^the "binaryninja" MCP server is missing from .*mcp\.yaml: the binary-diff, re-explain, re-find and re-trace agents need it/);
-    assert.equal(missing?.fix, undefined, "a missing entry needs the user's own command and args: no automatic fix");
-    assert.deepEqual(grade("mcp-git-server", { gdbMcp: "none", bnMcp: "none" }), [], "one server's problem is not another's");
+    assert.match(gdb?.message ?? "", /^the "gdb" MCP server is missing from .*mcp\.yaml: the crash-analysis and debug agents need it \(gdb-mcp/);
+    const both = grade({ gdbMcp: "none", bnMcp: "none" });
+    assert.deepEqual(
+      both.map((f) => /"(\w+)"/.exec(f.message)?.[1]),
+      ["binaryninja", "gdb"],
+      "one finding per missing server, and git, which is configured, is not among them",
+    );
+    assert.match(both[0]?.message ?? "", /^the "binaryninja" MCP server is missing from .*mcp\.yaml: the binary-diff, re-explain, re-find and re-trace agents need it/);
+    assert.equal(both[0]?.fix, undefined, "a missing entry needs the user's own command and args: no automatic fix");
+    assert.match(both[0]?.manual ?? "", /add it with \/mcp add or by hand \(a Binary Ninja MCP server\)/);
+  });
+
+  it("checks every server the shipped profiles name, not a fixed list: a server doctor has no hint for still gets a finding (ticket 384)", () => {
+    const { opts } = setup({});
+    const shippedAgents = [
+      { name: "mealie-cook", tools: ["read", "mcp__mealie__*"] },
+      { name: "code-review", tools: ["mcp__git__git_read*"] },
+    ];
+    const found = collectFindings({ ...opts, shippedAgents }).filter((x) => x.id === "agent-servers");
+    assert.equal(found.length, 1, "git is configured; only mealie is missing");
+    assert.match(found[0]?.message ?? "", /^the "mealie" MCP server is missing from .*: the mealie-cook agent needs it; without it it has no mealie tool$/);
+    assert.match(found[0]?.manual ?? "", /add it with \/mcp add or by hand$/);
   });
 
 
@@ -871,7 +887,7 @@ describe("doctor report", () => {
     assert.match(text, /Required: all 5 ok/);
     assert.match(text, /Recommended: all 7 ok/);
     assert.doesNotMatch(text, / ok {7}/);
-    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(23 ok\)/);
+    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(21 ok\)/);
   });
 });
 
@@ -900,7 +916,7 @@ describe("doctor report colours", () => {
   it("colours the compact report too, with the passing checks' count dim", () => {
     const coloured = renderDoctor(checks(), { compact: true, style: ANSI_STYLE });
     assert.match(coloured, /Required\x1b\[22m: \x1b\[32mall 5 ok\x1b\[39m/);
-    assert.match(coloured, /\x1b\[2m {2}\(23 ok\)\x1b\[22m/);
+    assert.match(coloured, /\x1b\[2m {2}\(21 ok\)\x1b\[22m/);
   });
 });
 
