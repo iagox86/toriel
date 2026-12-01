@@ -210,10 +210,35 @@ export function piSkillsDirs(agentDir: string): string[] {
  * Earlier dirs win, and within a dir the first matching entry.
  */
 export function skillForServer(dirs: string[], name: string): string | undefined {
+  return skillPathForServer(dirs, name)?.entry;
+}
+
+/**
+ * When the skill skillForServer finds for `name` was last written (its SKILL.md's mtime, else the entry's own), as an ISO time;
+ * undefined when there is no skill or it cannot be read. The staleness check's stand-in for an explore record a skill written
+ * before records were kept never got (ticket 381).
+ */
+export function skillWrittenAt(dirs: string[], name: string): string | undefined {
+  const found = skillPathForServer(dirs, name);
+  if (found === undefined) {
+    return undefined;
+  }
+  const at = path.join(found.dir, found.entry);
+  for (const file of [path.join(at, "SKILL.md"), at]) {
+    try {
+      return fs.statSync(file).mtime.toISOString();
+    } catch {
+      // try the next
+    }
+  }
+  return undefined;
+}
+
+function skillPathForServer(dirs: string[], name: string): { dir: string; entry: string } | undefined {
   for (const dir of dirs) {
-    const skill = skillInDir(dir, name);
-    if (skill !== undefined) {
-      return skill;
+    const entry = skillInDir(dir, name);
+    if (entry !== undefined) {
+      return { dir, entry };
     }
   }
   return undefined;

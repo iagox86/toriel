@@ -24,7 +24,7 @@ import { legacySettingsFile, loadSettings, resolveChildConfig, settingsFile, yam
 import { addMcpServer, importMcpJson, readMcpYaml, redactEntry, renderMcpYaml, setMcpServerKey } from "./mcp-config.ts";
 import { type CacheReport, LONG_SESSION_CALLS, LONG_SESSION_CONTEXT, uncachedModels } from "./cache-reporting.ts";
 import { DIRECT_SHARE, exposureAdvice, type McpUsage, USAGE_WINDOW_DAYS } from "./mcp-usage.ts";
-import { piSkillsDirs, skillForServer } from "./mcp.ts";
+import { piSkillsDirs, skillForServer, skillWrittenAt } from "./mcp.ts";
 import { stalenessReason, stalenessVerdict, type StalenessInput } from "./mcp-staleness.ts";
 import { loadExploreRecords } from "../pi/extensions/lib/mcp-config.ts";
 import { MCP_EXPLORE_RECORDS_FILE } from "./config.ts";
@@ -507,7 +507,13 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
     if (skillForServer(skillDirs, name) === undefined) {
       continue;
     }
-    const input: StalenessInput = { hasSkill: true, record: skillsRecords.explored[name], latest: skillsRecords.latest[name], now: skillsNow };
+    const input: StalenessInput = {
+      hasSkill: true,
+      record: skillsRecords.explored[name],
+      latest: skillsRecords.latest[name],
+      skillWrittenAt: skillWrittenAt(skillDirs, name),
+      now: skillsNow,
+    };
     const verdict = stalenessVerdict(input);
     if (verdict.kind === "fresh") {
       continue;

@@ -279,6 +279,24 @@ describe("explore records (ticket 308)", () => {
   const recordsFile = (): string => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "toriel-mcprec-")), "state", "mcp-explore-records.json");
   const rtool = (name: string, server: string, parameters?: unknown) => ({ name, namespace: { aliases: [server] }, parameters });
 
+  it("says so when an explore's record cannot be written, and keeps quiet about an ordinary run's (ticket 381)", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-mcprec-"));
+    fs.writeFileSync(path.join(dir, "state"), "a file where the records directory should be");
+    const file = path.join(dir, "state", "mcp-explore-records.json");
+    const x = load(yamlFile("servers:\n  git: { command: g }\n"), undefined, [rtool("mcp__git__git_read", "git")], file);
+    const notices: string[] = [];
+    const ctx = { ui: { notify: (m: string) => void notices.push(m) } } as never;
+    await x.handlers[1]?.({ messageType: "user", prompt: "fix a bug" }, ctx);
+    await x.handlers[2]?.({ type: "agent_before_settle", outcome: "completed" }, ctx);
+    await x.handlers[3]?.({ type: "agent_settled" }, ctx);
+    assert.deepEqual(notices, [], "a run that explored nothing loses only a sighting");
+    await x.handlers[1]?.({ messageType: "user", prompt: mcpExplorePrompt("git") }, ctx);
+    await x.handlers[2]?.({ type: "agent_before_settle", outcome: "completed" }, ctx);
+    await x.handlers[3]?.({ type: "agent_settled" }, ctx);
+    assert.equal(notices.length, 1);
+    assert.match(notices[0] ?? "", /^could not record the explore of git in .*mcp-explore-records\.json: .* \(the doctor will still call the skill stale\)$/);
+  });
+
   it("listens for the settle boundary when the daemon named a records file, even without a summaries file", () => {
     assert.deepEqual(load(yamlFile("servers: {}\n"), undefined, [], recordsFile()).events, ["session_start", "before_agent_start", "agent_before_settle", "agent_settled"]);
   });

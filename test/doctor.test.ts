@@ -126,11 +126,15 @@ describe("doctor checks", () => {
     assert.ok(found[0]?.manual);
   });
 
-  it("mcp-skill-stale: a skill from an explore run the doctor has no record of", () => {
+  it("mcp-skill-stale: a skill with no explore record ages by its file's date, so one from before records were kept is not stale forever (ticket 381)", () => {
     const { opts } = staleSkill({ exploredHash: null, latest: "hash-new" });
+    assert.deepEqual(collectFindings(opts).filter((f) => f.id === "mcp-skill-stale"), [], "a skill file written today is fresh");
+    const skill = path.join(opts.agentDir as string, "skills", "git", "SKILL.md");
+    const old = new Date(Date.now() - 36 * 86_400_000);
+    fs.utimesSync(skill, old, old);
     const found = collectFindings(opts).filter((f) => f.id === "mcp-skill-stale");
     assert.equal(found.length, 1);
-    assert.equal(found[0]?.message, 'the "git" MCP skill is stale: no record of a previous explore - /mcp explore git');
+    assert.equal(found[0]?.message, 'the "git" MCP skill is stale: the skill file is 36 days old, with no record of an explore since toriel started keeping them - /mcp explore git');
     assert.ok(found[0]?.manual);
   });
 

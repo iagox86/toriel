@@ -16,6 +16,12 @@ export interface StalenessInput {
   hasSkill: boolean;
   record?: { at: string; hash: string };
   latest?: { hash: string; at: string };
+  /**
+   * When the skill file was last written (ticket 381): stands in for a missing record, for a skill explored before toriel kept
+   * explore records (or written by hand). It has no tool hash, so it can only age; a change of tools is not seen until an explore
+   * stamps a real record.
+   */
+  skillWrittenAt?: string;
   now: Date;
 }
 
@@ -32,7 +38,11 @@ export function stalenessVerdict(input: StalenessInput): StalenessVerdict {
     return { kind: "no-skill" };
   }
   if (input.record === undefined) {
-    return { kind: "no-record" };
+    const fileAt = input.skillWrittenAt === undefined ? NaN : Date.parse(input.skillWrittenAt);
+    if (!Number.isFinite(fileAt)) {
+      return { kind: "no-record" };
+    }
+    return input.now.getTime() - fileAt >= MCP_SKILL_STALE_DAYS * ONE_DAY_MS ? { kind: "old" } : { kind: "fresh" };
   }
   const written = Date.parse(input.record.at);
   if (input.latest !== undefined) {
@@ -55,6 +65,10 @@ function dateOnly(d: Date): string {
 
 /** The human one-liner behind a verdict, for the bare /mcp explore plan ("<name>: <reason>") and the doctor's finding alike. */
 export function stalenessReason(verdict: StalenessVerdict, input: StalenessInput): string {
+  if (input.record === undefined && verdict.kind === "old" && input.skillWrittenAt !== undefined) {
+    const fileAt = Date.parse(input.skillWrittenAt);
+    return `the skill file is ${Math.floor((input.now.getTime() - fileAt) / ONE_DAY_MS)} days old, with no record of an explore since toriel started keeping them`;
+  }
   const at = input.record === undefined ? NaN : Date.parse(input.record.at);
   switch (verdict.kind) {
     case "no-skill":
