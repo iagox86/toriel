@@ -47,7 +47,7 @@ export class ClipboardActions {
   private insertPaste(text: string, from: PasteStart): void {
     const now = this.route.secretTurn();
     if (from.secret !== undefined && now !== from.secret) {
-      this.h.notify("the prompt closed before the paste arrived, so it was left out");
+      this.h.notify(now === undefined ? "the prompt closed before the paste arrived, so it was left out" : "a different prompt is on screen now, so the paste was left out");
     } else if (now !== undefined) {
       this.route.pasteSecret(text);
     } else if (this.route.canPaste()) {

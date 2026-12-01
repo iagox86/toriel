@@ -345,9 +345,10 @@ Declared once in `src/commands.ts` with help and completion like the other famil
                                       re-enable, if any
 /permissions add <surface> <pattern> [--for 1h|--session] [--note ...]
                                       e.g.  /permissions add bash "git status *" --for 1h
-                                      surface completes from: bash mcp tool skill;
-                                      any other surface is refused (a tool id typed
-                                      first gets "/permissions add mcp ..."; ticket 387)
+                                      surface completes from: bash mcp tool skill; a surface shaped like
+                                      a tool id (`mcp__github__get_me`, or one with `__` or a colon) is
+                                      refused with the `/permissions add mcp ...` spelling (ticket 387);
+                                      bare words stay allowed, since pi asks about tools and skills by name
 /permissions revoke <id|#id|pattern>  remove one; no argument opens a pick list
 /permissions revoke --all
 /permissions --help

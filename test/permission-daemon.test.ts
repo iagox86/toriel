@@ -102,7 +102,7 @@ describe("daemon: permission grants", () => {
     await assert.rejects(c.request({ type: "permission_add", surface: "bash", pattern: "ls" }), /needs a session/);
     await assert.rejects(
       c.request({ type: "permission_add", uuid: UUID, surface: "mcp__github__get_me", pattern: "r1", source: "command" }),
-      /"mcp__github__get_me" is not a surface pi asks about.*nothing was granted.*\/permissions add mcp "mcp__github__get_me"/,
+      /"mcp__github__get_me" is not a surface on its own.*nothing was granted.*\/permissions add mcp "mcp__github__get_me"/,
       "the tool id typed where the surface goes (ticket 387)",
     );
     assert.equal((await c.request({ type: "permission_list", uuid: UUID })).grants.length, 0, "no grant was made");

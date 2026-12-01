@@ -95,19 +95,30 @@ export function cappedReason(surface: string): string | undefined {
 }
 
 /**
- * Why a typed grant's surface is one pi never asks about, or undefined when it is one (ticket 387). The usual slip is the tool id
- * first (`/permissions add mcp__github__get_me "*"`), which made a grant on a surface named after the tool that matched nothing and
- * looked right in the list. A file-path surface is not judged here: it has its own refusal (cappedReason).
+ * Why a typed grant's surface is one pi never asks about on its own, or undefined when it may be one (ticket 387). The usual slip
+ * is the tool id first (`/permissions add mcp__github__get_me "*"`), which made a grant on a surface named after the tool that
+ * matched nothing and looked right in the list: pi asks about MCP tools as surface "mcp" with the full tool id as the pattern, so
+ * a surface shaped like a tool id (it has `__` or a colon) can never be asked on its own and is refused with the spelling that
+ * would grant it. A bare word is NOT judged: pi also asks about tools and skills by their own names (a path-less ask collapses to
+ * the tool's name), so a bare word may be a real surface even when no known tool has it. A file-path surface is not judged here
+ * either: it has its own refusal (cappedReason).
  */
 export function surfaceProblem(surface: string): string | undefined {
   const s = surface.trim();
   if (GRANT_SURFACES.includes(s) || isCappedSurface(s)) {
     return undefined;
   }
-  const usage = `the surface comes first: /permissions add <surface> <pattern>, with a surface of ${GRANT_SURFACES.join(", ")}`;
-  const mcp = /^mcp__/.test(s) || /^[A-Za-z0-9_-]+__[A-Za-z0-9_*-]+$/.test(s);
-  const guess = mcp ? ` - for an MCP tool: /permissions add mcp "${s.startsWith("mcp__") ? s : `mcp__${s}`}"` : "";
-  return `"${s}" is not a surface pi asks about, so a grant on it would never match (nothing was granted); ${usage}${guess}`;
+  if (!s.startsWith("mcp__") && !s.includes("__") && !s.includes(":")) {
+    return undefined;
+  }
+  let id = s.replace(/:/g, "__");
+  if (!id.startsWith("mcp__")) {
+    id = `mcp__${id}`;
+  }
+  id = id.replace(/-/g, "_");
+  const parts = id.split("__").filter((p) => p !== "");
+  const hint = parts.length >= 3 ? parts.join("__") : `${parts[0] ?? "mcp"}__${parts[1] ?? "*"}__*`;
+  return `"${s}" is not a surface on its own - pi asks about MCP tools as surface "mcp" with the full tool id as the pattern - so nothing was granted; /permissions add mcp "${hint}" would grant it`;
 }
 
 /**

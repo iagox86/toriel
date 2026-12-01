@@ -545,13 +545,16 @@ describe("MCP grant patterns (ticket 356)", () => {
     assert.equal(coversPattern("github_*", asked), false);
   });
 
-  it("refuses a typed surface pi never asks about, and points a tool id at the mcp surface (ticket 387)", () => {
-    for (const ok of ["bash", "mcp", "tool", "skill", "path_write", "external_directory"]) {
+  it("refuses a surface shaped like a tool id, points at the mcp surface, and leaves bare words alone: pi asks tools by name (ticket 387)", () => {
+    for (const ok of ["bash", "mcp", "tool", "skill", "path_write", "external_directory", "read", "web_search", "bsh", "my-skill"]) {
       assert.equal(surfaceProblem(ok), undefined, ok);
     }
-    assert.match(surfaceProblem("mcp__github__get_me") ?? "", /never match.*surface of bash, mcp, tool, skill - for an MCP tool: \/permissions add mcp "mcp__github__get_me"$/);
-    assert.match(surfaceProblem("github__get_me") ?? "", /\/permissions add mcp "mcp__github__get_me"$/);
-    assert.match(surfaceProblem("bsh") ?? "", /"bsh" is not a surface.*skill$/, "no MCP guess for a plain word");
+    assert.match(surfaceProblem("mcp__github__get_me") ?? "", /not a surface on its own.*nothing was granted.*\/permissions add mcp "mcp__github__get_me" would grant it$/);
+    assert.match(surfaceProblem("github__get_me") ?? "", /\/permissions add mcp "mcp__github__get_me" would grant it$/);
+    assert.match(surfaceProblem("mcp__github") ?? "", /\/permissions add mcp "mcp__github__\*" would grant it$/);
+    assert.match(surfaceProblem("my-docs__search") ?? "", /\/permissions add mcp "mcp__my_docs__search" would grant it$/);
+    assert.match(surfaceProblem("github:*") ?? "", /\/permissions add mcp "mcp__github__\*" would grant it$/);
+    assert.match(surfaceProblem("mcp:github:*") ?? "", /\/permissions add mcp "mcp__github__\*" would grant it$/);
   });
 
   it("warns about a typed mcp pattern that can never match, and suggests the full-name spelling", () => {

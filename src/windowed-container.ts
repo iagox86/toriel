@@ -27,10 +27,12 @@ export class WindowedContainer extends Container {
   /** The viewer's window; without it (or with no height yet) everything is rendered, as a plain container does. */
   viewport?: () => Viewport | undefined;
   /**
-   * The terminal's rows: the window is drawn at least this tall, since it can grow to it. pi-tui's ScrollView learns its new height only after this render
+   * The terminal's rows: the window is drawn at least this tall, since it can grow to it (and the margin then makes it roughly two
+   * screens of real lines; when the chat is shorter than the terminal the margin overdaws a few chrome rows' worth - cheap, and
+   * the scrollbar does not move). pi-tui's ScrollView learns its new height only after this render
    * (updateLayout runs once the child's lines are in, and asks for no second frame), so the viewport read here is the last
    * frame's: when the window grows (a popup closing over it, a taller terminal) a window that small would leave the newly shown
-   * rows blank until the next render (ticket 386). Real lines are drawn for at least this many.
+   * rows blank until the next render (ticket 386).
    */
   screenRows?: () => number;
   /**

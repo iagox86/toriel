@@ -315,6 +315,8 @@ class Controller {
     this.editor.onKey = (data) => this.keys(data);
     // the page keys of an open info panel scroll it, not the transcript behind it (ticket 385)
     this.editor.capturesViewport = () => this.infoPanel.isOpen && !this.dialogOpen();
+    // the raw-input debug log would record the secret itself while the prompt is open
+    this.editor.redactLog = () => this.secretPrompt.isOpen;
     const layouts = buildLayouts(this);
     this.chatLayout = layouts.chat;
     this.switcherLayout = layouts.switcher;
@@ -1122,10 +1124,9 @@ class Controller {
   }
 
   /**
-   * Up-arrow history for what is on screen: the viewed session's own prompts
-   * (read from its file, so it survives restarts) merged with the shared
-   * command log; in the switcher, commands only. `force` re-reads even when
-   * the context has not changed (after a rewind).
+   * Ask for a secret in the masked prompt: while it is open it owns every key (pastes included, ticket 388), the chat box shows a
+   * dot per character and nothing but the final value leaves the prompt. Resolves undefined when one is already open or the user
+   * cancels.
    */
   askSecret(label: string): Promise<string | undefined> {
     if (this.secretPrompt.isOpen) {
@@ -1155,7 +1156,9 @@ class Controller {
   private secretKeys(data: string): boolean {
     const label = this.secretPrompt.label;
     const result = this.secretPrompt.key(data);
-    if (result.kind === "more") {
+    if (result.kind === "refused") {
+      this.notify(`${label}: that paste is not one line of plain text, so it was left out`);
+    } else if (result.kind === "more") {
       this.showSecret(label);
     } else {
       this.restoreSaved(this.secretDraft);

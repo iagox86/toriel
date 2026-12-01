@@ -208,11 +208,14 @@ function lifetimeOf(text: string | undefined): number | null {
 }
 
 export function handlePermissionAdd(ctx: DaemonContext, cmd: Cmd<"permission_add">, res: Responder): void {
+  // one trim up front: surfaceProblem, the grant and any preset save see the same value (a JSON sender can send quote-whitespace)
+  cmd.surface = cmd.surface.trim();
+  cmd.pattern = cmd.pattern.trim();
   const uuid = scopeOf(ctx, cmd);
   if (!uuid) {
     throw new Error("a grant needs a session");
   }
-  // a dialog's row carries the surface pi asked about; a typed one may name a surface pi never asks about (ticket 387)
+  // a dialog's row carries the surface pi asked about; a typed one that is shaped like a tool id names a surface pi never asks about (ticket 387)
   const badSurface = cmd.source === "dialog" ? undefined : surfaceProblem(cmd.surface);
   if (badSurface) {
     throw new Error(badSurface);

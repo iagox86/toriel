@@ -103,13 +103,23 @@ describe("ClipboardActions paste routing", () => {
     assert.match(t.notices.join("\n"), /prompt closed before the paste arrived/);
   });
 
-  it("a paste started in one secret prompt does not land in the next one", async () => {
+  it("a paste started in one secret prompt does not land in the next one, and says so", async () => {
     const t = setup({ primary: "sk-live-first", secret: true });
     t.clip.onMiddleClick();
     t.state.secret = 2;
     await settle();
     assert.deepEqual(t.secret, []);
     assert.deepEqual(t.editor, []);
+    assert.match(t.notices.join("\n"), /a different prompt is on screen now, so the paste was left out/);
+  });
+
+  it("a paste started at the chat box is dropped with a notice when a panel opens before it arrives", async () => {
+    const t = setup({ clipboard: "sk-live-panel" });
+    const pending = t.clip.paste();
+    t.state.canPaste = false; // a panel opened while the read was out
+    await pending;
+    assert.deepEqual(t.editor, []);
+    assert.match(t.notices.join("\n"), /a panel opened before the paste arrived/);
   });
 
   it("an image goes in as a marker when nothing holds the keys", async () => {

@@ -130,6 +130,31 @@ describe("SecretPrompt", () => {
     assert.deepEqual(p.key("\r"), { kind: "done", value: "sk-123" });
   });
 
+  it("whitespace at the ends of a paste is trimmed away, inner newlines are not (ticket 388)", () => {
+    const p = new SecretPrompt();
+    p.open("token");
+    assert.equal(p.paste("\n\t sk-abc \n"), true, "a copy that picked up surrounding whitespace is still taken");
+    assert.equal(p.length, 6);
+    assert.deepEqual(p.key("\r"), { kind: "done", value: "sk-abc" });
+  });
+
+  it("a bracketed paste that cannot be a secret comes back refused, so it can be named (ticket 388)", () => {
+    const p = new SecretPrompt();
+    p.open("token");
+    assert.equal(p.key("\x1b[200~sk-12\nsk-34\x1b[201~").kind, "refused");
+    assert.equal(p.length, 0, "nothing of the refused paste was kept");
+    assert.equal(p.isOpen, true, "the prompt stays open for a retyped value");
+    type(p, "sk-12");
+    assert.deepEqual(p.key("\r"), { kind: "done", value: "sk-12" });
+  });
+
+  it("a bracketed paste without its closing marker is not taken (and not refused), so a partial chunk cannot leak text in", () => {
+    const p = new SecretPrompt();
+    p.open("token");
+    assert.deepEqual(p.key("\x1b[200~sk-12"), { kind: "more" });
+    assert.equal(p.length, 0);
+  });
+
   it("tells one opening from the next, and has no turn while closed (ticket 388)", () => {
     const p = new SecretPrompt();
     assert.equal(p.turn, undefined);

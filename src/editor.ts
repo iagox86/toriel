@@ -48,6 +48,8 @@ export class InputEditor extends Editor {
    * scrolls the transcript on those keys before the focused component sees them, unless it says it captures them (ticket 385).
    */
   capturesViewport?: () => boolean;
+  /** Return true to keep a raw-input debug-log line from being written: a secret prompt's keys are the secret (ticket 388). */
+  redactLog?: () => boolean;
   debugLog?: string;
 
   /** The open autocomplete menu's claim (pi-tui's own), or toriel's. */
@@ -109,7 +111,8 @@ export class InputEditor extends Editor {
   handleInput(data: string): void {
     if (this.debugLog) {
       try {
-        appendFileSync(this.debugLog, `${JSON.stringify(data)}\n`);
+        const line = this.redactLog?.() === true ? "<redacted: a secret prompt is open>" : JSON.stringify(data);
+        appendFileSync(this.debugLog, `${line}\n`);
       } catch {
         // debug only
       }
