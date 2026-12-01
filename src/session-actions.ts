@@ -232,7 +232,8 @@ export class SessionActions {
       view.queue = [];
     }
     if (queued.length > 0) {
-      this.h.editor.setText([...queued, this.h.editor.getText()].filter((t) => t.trim()).join(separator));
+      // expanded: setText drops the editor's pastes, so a marker put back would point at nothing (ticket 288)
+      this.h.editor.setText([...queued, this.h.editor.getExpandedText()].filter((t) => t.trim()).join(separator));
       this.h.notify(`${verb} - ${queued.length} queued message${queued.length === 1 ? "" : "s"} back in the editor`);
     } else {
       this.h.notify(verb);
@@ -424,7 +425,8 @@ export class SessionActions {
       if (!skip && !matchesKey(data, Key.enter)) {
         return matchesKey(data, Key.tab); // typing goes to the input box, completion does not
       }
-      const text = skip ? "" : this.h.editor.getText().trim();
+      // expanded: a large paste sits in the box as a "[paste #1 +13 lines]" marker, and getText() would answer with the marker alone (ticket 288)
+      const text = skip ? "" : this.h.editor.getExpandedText().trim();
       this.h.editor.setText("");
       this.answerDialog(meta.id, view, dialog, text ? { value: text } : { cancelled: true });
       return true;

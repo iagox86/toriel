@@ -899,7 +899,7 @@ class Controller {
       return true;
     }
     if (matchesKey(data, Key.ctrl("r")) && !this.rewindPicker.isOpen && !this.switching.isOpen) {
-      this.searchDraft = this.editor.getText();
+      this.searchDraft = this.editor.getExpandedText();
       this.historySearch.open(this.currentHistory());
       this.editor.setText(this.historySearch.promptText());
       this.notify("ctrl-r older - ctrl-s newer - enter use - esc cancel");
@@ -1120,7 +1120,8 @@ class Controller {
     if (this.secretPrompt.isOpen) {
       return Promise.resolve(undefined);
     }
-    this.secretDraft = this.editor.getText();
+    // expanded, as every draft put back with setText (which drops the editor's pastes): a "[paste #N]" marker would come back empty (ticket 288)
+    this.secretDraft = this.editor.getExpandedText();
     this.secretPrompt.open(label);
     this.editor.setText("");
     this.notify(`${label}: type or paste it (enter saves, esc cancels; it is not shown or stored anywhere else)`);
@@ -1163,7 +1164,7 @@ class Controller {
 
   /** ctrl-f: the search line takes the input box (its text comes back when the search closes). */
   private openTranscriptSearch(): void {
-    this.searchDraft = this.editor.getText();
+    this.searchDraft = this.editor.getExpandedText();
     this.searchReturn = { top: this.scroll.scrollTop, following: this.scroll.isFollowingEnd };
     this.transcriptSearch.open();
     this.editor.setText(this.transcriptSearch.promptText());
