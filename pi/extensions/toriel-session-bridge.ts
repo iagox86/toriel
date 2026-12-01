@@ -34,7 +34,17 @@ export const COMMAND_PROMPT_TYPE = "toriel-command-prompt";
 export const IDLE_REMINDER_TYPE = "toriel-idle-reminder";
 /** A check report (ticket 314): the model reads the failures, the transcript and chat show `details.label`. */
 export const CHECK_TYPE = "toriel-check";
-export const REQUEST_TYPES: ReadonlySet<string> = new Set([CUSTOM_TYPE, LOCAL_COMMAND_TYPE, COMMAND_PROMPT_TYPE, IDLE_REMINDER_TYPE, CHECK_TYPE]);
+/** A subagent's "your budget is nearly spent, write your report" (ticket 382). */
+export const BUDGET_TYPE = "toriel-budget";
+export const REQUEST_TYPES: ReadonlySet<string> = new Set([CUSTOM_TYPE, LOCAL_COMMAND_TYPE, COMMAND_PROMPT_TYPE, IDLE_REMINDER_TYPE, CHECK_TYPE, BUDGET_TYPE]);
+/**
+ * Types that only ride along a run that goes on by itself: at a boundary where the run would end they are dropped, not
+ * appended with a continue, and an idle session never gets a turn started for one. A budget warning that arrived as the
+ * subagent was finishing must not buy it another turn, or its last message, the one the parent receives, would be a reply
+ * to the warning instead of its report.
+ */
+export const RIDE_ALONG_TYPES: ReadonlySet<string> = new Set([BUDGET_TYPE]);
+const ridesAlong = (p: { type?: string }): boolean => p.type !== undefined && RIDE_ALONG_TYPES.has(p.type);
 
 interface Pending {
   id: string;
@@ -121,6 +131,14 @@ export class InjectQueue {
   drop(id: string): void {
     this.inflight.delete(id);
   }
+
+  /** Take the pending ride-along messages out (the run they were for is ending); returns them. */
+  dropRideAlong(): Pending[] {
+    const gone = this.pending.filter(ridesAlong);
+    const kept = this.pending.filter((p) => !ridesAlong(p));
+    this.pending.splice(0, this.pending.length, ...kept);
+    return gone;
+  }
 }
 
 export default function (pi: Pi) {
@@ -167,6 +185,10 @@ export default function (pi: Pi) {
     }
     pumping = true;
     try {
+      // an idle session starts no turn for a ride-along message: the run it was for is over
+      for (const p of queue.dropRideAlong()) {
+        report({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
+      }
       while (!busy) {
         const p = queue.takeOne();
         if (!p) {
@@ -184,9 +206,18 @@ export default function (pi: Pi) {
     }
   };
 
-  const atBoundary = (state: { outcome?: string }) => {
+  const atBoundary = (state: { outcome?: string; continue?: boolean }) => {
     if (state.outcome === "aborted" || queue.pending.length === 0) {
       return undefined;
+    }
+    if (state.continue !== true) {
+      // the run would end here: a ride-along message must not keep it going
+      for (const p of queue.dropRideAlong()) {
+        report({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
+      }
+      if (queue.pending.length === 0) {
+        return undefined;
+      }
     }
     return { entries: queue.takeAll().map(entryFor), continue: true };
   };
@@ -211,8 +242,8 @@ export default function (pi: Pi) {
   pi.on("agent_start", () => {
     busy = true;
   });
-  pi.on("turn_end", (event) => atBoundary(event as { outcome?: string }));
-  pi.on("agent_before_settle", (event) => atBoundary(event as { outcome?: string }));
+  pi.on("turn_end", (event) => atBoundary(event as { outcome?: string; continue?: boolean }));
+  pi.on("agent_before_settle", (event) => atBoundary(event as { outcome?: string; continue?: boolean }));
   pi.on("turn_start", (_event, ctx) => {
     settle(ctx, false);
   });

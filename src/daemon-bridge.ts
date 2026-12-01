@@ -8,6 +8,7 @@
 // sessions have been warned about running without the extension.
 import { CHECK_TYPE } from "./checks.ts";
 import { IDLE_REMINDER_TYPE } from "./goal-idle.ts";
+import type { BUDGET_WARNING_TYPE } from "./subagent-budget.ts";
 export interface BridgePending {
   id: string;
   text: string;
@@ -123,7 +124,7 @@ export function promptCommandOf(m: { customType?: string; details?: unknown } | 
 
 /** What an inject is beyond text: its custom message type and the fields the extension puts in `details`. */
 export interface InjectKind {
-  type: typeof LOCAL_COMMAND_TYPE | typeof COMMAND_PROMPT_TYPE | typeof IDLE_REMINDER_TYPE | typeof CHECK_TYPE;
+  type: typeof LOCAL_COMMAND_TYPE | typeof COMMAND_PROMPT_TYPE | typeof IDLE_REMINDER_TYPE | typeof CHECK_TYPE | typeof BUDGET_WARNING_TYPE;
   data: Record<string, unknown>;
   label?: string;
 }
@@ -144,6 +145,8 @@ export function injectedId(event: Record<string, unknown>): string | undefined {
 export type BridgeReport =
   | { kind: "injected"; id: string }
   | { kind: "failed"; id: string; error: string }
+  /** Left out on purpose (a ride-along message whose run ended): settled, and not to be resent by steering. */
+  | { kind: "dropped"; id: string; why: string }
   | { kind: "requeued"; ids: string[] };
 
 export const BRIDGE_STATUS_KEY = "toriel-bridge";
@@ -163,6 +166,9 @@ export function parseBridgeReport(event: Record<string, unknown>): BridgeReport 
     }
     if (r.kind === "failed" && typeof r.id === "string") {
       return { kind: "failed", id: r.id, error: String(r.error ?? "unknown error") };
+    }
+    if (r.kind === "dropped" && typeof r.id === "string") {
+      return { kind: "dropped", id: r.id, why: String((r as { why?: unknown }).why ?? "") };
     }
     if (r.kind === "requeued" && Array.isArray(r.ids)) {
       return { kind: "requeued", ids: r.ids.map(String) };

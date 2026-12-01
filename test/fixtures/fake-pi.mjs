@@ -533,6 +533,13 @@ async function handle(cmd) {
         persist(step);
         out({ type: "message_end", message: step });
         await sleep(30);
+        if (process.env.FAKE_PI_BRIDGE === "1" && bridgePending.length > 0 && i + 1 < turns) {
+          // the boundary after a tool-call turn, which the run goes on from anyway: the bridge appends what it holds
+          for (const p of bridgePending.splice(0)) {
+            out({ type: "entry_appended", entry: persistCustom(p).entry });
+            bridgeStatus({ kind: "injected", id: p.id });
+          }
+        }
       }
       const failure = cmd.message.includes("[secret-error]")
         ? "provider exploded: ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789 rejected the request"
@@ -570,6 +577,11 @@ async function handle(cmd) {
       out({ type: "message_start", message: assistant });
       persist(assistant);
       out({ type: "message_end", message: assistant });
+      // the run ends here: like the real bridge, a ride-along message (a budget warning, ticket 382) is dropped, not given a turn
+      for (const p of bridgePending.filter((x) => x.type === "toriel-budget")) {
+        bridgePending.splice(bridgePending.indexOf(p), 1);
+        bridgeStatus({ kind: "dropped", id: p.id, why: "the run ended before it could be delivered" });
+      }
       streaming = false;
       out({ type: "agent_settled" });
       return;

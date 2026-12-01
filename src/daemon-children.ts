@@ -520,6 +520,12 @@ export class ChildManager {
         }
         break;
       }
+      case "dropped":
+        // settled without a steer fallback: delivering it now would start a turn it was never meant to
+        this.bridges.ack(s.id, report.id);
+        log(`session ${s.id}: bridge dropped ${report.id}: ${report.why}`);
+        this.announceQueue(s);
+        break;
       case "requeued":
         log(`session ${s.id}: bridge put ${report.ids.join(", ")} back in its queue (not in the transcript yet)`);
         break;

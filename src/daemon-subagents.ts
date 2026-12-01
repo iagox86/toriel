@@ -10,6 +10,7 @@ import { findAgent, type AgentProfile, projectProfileWidens, withResolvedModel }
 import { SEED_GRANTS } from "./seed-grants.ts";
 import { validateSubagentCwd } from "./subagent-cwd.ts";
 import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
+import { deliverToSession } from "./daemon-handlers-bridge.ts";
 import { removeSession } from "./daemon-handlers-lifecycle.ts";
 import { deliverToTarget } from "./daemon-handlers-messages.ts";
 import type { DaemonSession } from "./daemon-session.ts";
@@ -18,6 +19,7 @@ import { detachFromParent, loadLineage, parentMap, recordSubagent, subagentDepth
 import { log } from "./log.ts";
 import { loadSettings } from "./settings.ts";
 import { formatReceived } from "./received.ts";
+import { BUDGET_WARNING_TYPE, budgetWarning } from "./subagent-budget.ts";
 import { scrubSecrets, verbLine } from "./subagent-exit.ts";
 import {
   childBudget,
@@ -228,9 +230,19 @@ export class SubagentManager {
     rec.lastStop = message.stopReason;
     rec.lastError = message.errorMessage ? scrubSecrets(message.errorMessage) : undefined;
     this.ctx().hub.broadcastSessions(); // the budget figure in the UI moves with each message
-    const why = limitBreach({ turns: rec.turns, maxTurns: rec.maxTurns, tokens: rec.tokens, budget: rec.budget, continuing: message.stopReason === "toolUse" });
+    const continuing = message.stopReason === "toolUse";
+    const why = limitBreach({ turns: rec.turns, maxTurns: rec.maxTurns, tokens: rec.tokens, budget: rec.budget, continuing });
     if (why) {
       void this.stop(rec, why, "limit");
+      return;
+    }
+    // once per run, and only into a run that goes on (a tool call is pending): the bridge drops it if the run ends first (ticket 382)
+    const warning = continuing && !rec.budgetWarned ? budgetWarning({ turns: rec.turns, maxTurns: rec.maxTurns, tokens: rec.tokens, budget: rec.budget }) : undefined;
+    if (warning !== undefined) {
+      rec.budgetWarned = true;
+      deliverToSession(this.ctx(), s, warning, { type: BUDGET_WARNING_TYPE, data: {}, label: "budget warning" }).catch((err: unknown) => {
+        log(`subagent ${rec.handle}: the budget warning could not be delivered: ${errText(err)}`);
+      });
     }
   }
 

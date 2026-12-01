@@ -20,6 +20,7 @@ function writeAgents(h: Harness): void {
   agent("worker");
   agent("tiny", "budget: 25\n");
   agent("short", "maxTurns: 3\n");
+  agent("ten", "maxTurns: 10\n");
   agent("ghostmodel", "model: fake/ghost\n");
   agent("goodmodel", "model: fake/fake-big\n");
   agent("lister", "tools: read, grep\n");
@@ -278,6 +279,29 @@ describe("daemon: subagents", () => {
     const named = () => c.sessions().find((x) => x.sessionName?.startsWith("tiny: look"));
     await until(() => !!named()?.subagent?.note);
     assert.match(named()?.subagent?.note ?? "", /over its budget of 25/, "the record's note reaches the session meta");
+  });
+
+  it("warns a subagent once, in its transcript, when its turns are nearly spent, and lets it finish (ticket 382)", async () => {
+    harness = await startDaemon({ FAKE_PI_BRIDGE: "1" });
+    const { c, uuid } = await parentSession(harness);
+    const r = await spawn(c, uuid, { agent: "ten", task: "[turns 10] dig" });
+    assert.equal(r.state, "done", "nine tool turns and the answer fit in maxTurns 10");
+    const child = c.sessions().find((x) => x.sessionName?.startsWith("ten: "));
+    const entries = fs.readFileSync(child?.sessionFile as string, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    const warnings = entries.filter((e) => e.type === "custom_message" && e.customType === "toriel-budget");
+    assert.equal(warnings.length, 1, "exactly one warning");
+    assert.match(warnings[0].content, /^You have about .* tokens and 2 turns of your budget left; .*write your final report/);
+    const at = entries.indexOf(warnings[0]);
+    assert.ok(entries.slice(at + 1).some((e) => e.message?.role === "assistant" && e.message?.stopReason === "stop"), "the warning came before the final answer");
+  });
+
+  it("does not warn a subagent that finishes well inside its budget", async () => {
+    harness = await startDaemon({ FAKE_PI_BRIDGE: "1" });
+    const { c, uuid } = await parentSession(harness);
+    const r = await spawn(c, uuid, { agent: "ten", task: "[turns 3] dig" });
+    assert.equal(r.state, "done");
+    const child = c.sessions().find((x) => x.sessionName?.startsWith("ten: "));
+    assert.doesNotMatch(fs.readFileSync(child?.sessionFile as string, "utf8"), /toriel-budget/);
   });
 
   it("cuts a subagent off at its maxTurns", async () => {
