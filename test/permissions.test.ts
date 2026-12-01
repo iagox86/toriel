@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { answerablePrompt, exemptPaths, protectedPaths, touchesProtected } from "../src/daemon-permissions.ts";
 import { MCP_EXPLORE_RECORDS_FILE, MCP_SUMMARIES_FILE } from "../src/config.ts";
-import { cappedReason, coversPattern, GrantStore, isCappedSurface, mcpPatternHint } from "../src/permissions.ts";
+import { cappedReason, coversPattern, GrantStore, isCappedSurface, mcpPatternHint, surfaceProblem } from "../src/permissions.ts";
 
 const HOUR = 3_600_000;
 const T0 = Date.UTC(2026, 10, 1, 12, 0, 0);
@@ -543,6 +543,18 @@ describe("MCP grant patterns (ticket 356)", () => {
     assert.equal(coversPattern("mcp__github__get_*", asked), false);
     assert.equal(coversPattern("github:*", asked), false);
     assert.equal(coversPattern("github_*", asked), false);
+  });
+
+  it("refuses a surface shaped like a tool id, points at the mcp surface, and leaves bare words alone: pi asks tools by name (ticket 387)", () => {
+    for (const ok of ["bash", "mcp", "tool", "skill", "path_write", "external_directory", "read", "web_search", "bsh", "my-skill"]) {
+      assert.equal(surfaceProblem(ok), undefined, ok);
+    }
+    assert.match(surfaceProblem("mcp__github__get_me") ?? "", /not a surface on its own.*nothing was granted.*\/permissions add mcp "mcp__github__get_me" would grant it$/);
+    assert.match(surfaceProblem("github__get_me") ?? "", /\/permissions add mcp "mcp__github__get_me" would grant it$/);
+    assert.match(surfaceProblem("mcp__github") ?? "", /\/permissions add mcp "mcp__github__\*" would grant it$/);
+    assert.match(surfaceProblem("my-docs__search") ?? "", /\/permissions add mcp "mcp__my_docs__search" would grant it$/);
+    assert.match(surfaceProblem("github:*") ?? "", /\/permissions add mcp "mcp__github__\*" would grant it$/);
+    assert.match(surfaceProblem("mcp:github:*") ?? "", /\/permissions add mcp "mcp__github__\*" would grant it$/);
   });
 
   it("warns about a typed mcp pattern that can never match, and suggests the full-name spelling", () => {

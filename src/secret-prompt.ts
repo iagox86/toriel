@@ -8,12 +8,13 @@ export const MASK_CHAR = "•";
 const PASTE_START = "\x1b[200~";
 const PASTE_END = "\x1b[201~";
 
-/** What a key did: `more` (keep prompting), `done` (the secret is in `value`) or `cancel`. */
-export type SecretKeyResult = { kind: "more" } | { kind: "done"; value: string } | { kind: "cancel" };
+/** What a key did: `more` (keep prompting), `done` (the secret is in `value`), `cancel`, or `refused` (pasted text that cannot be part of a secret, dropped with a notice). */
+export type SecretKeyResult = { kind: "more" } | { kind: "done"; value: string } | { kind: "cancel" } | { kind: "refused" };
 
 export class SecretPrompt {
   private buffer = "";
   private active = false;
+  private opens = 0;
   /** What is being asked for, in words ("API key for litellm"). */
   label = "";
 
@@ -21,7 +22,13 @@ export class SecretPrompt {
     return this.active;
   }
 
+  /** Which opening this is, while open: a paste begun in one prompt must not land in a later one, or anywhere else (ticket 388). */
+  get turn(): number | undefined {
+    return this.active ? this.opens : undefined;
+  }
+
   open(label: string): void {
+    this.opens++;
     this.active = true;
     this.label = label;
     this.buffer = "";
@@ -62,11 +69,30 @@ export class SecretPrompt {
       this.buffer = "";
       return { kind: "more" };
     }
-    const text = data.startsWith(PASTE_START) ? data.slice(PASTE_START.length).replace(PASTE_END, "") : data;
-    // printable text only: control sequences (arrows, function keys) and newlines are not part of a secret
-    if (text !== "" && !/[\x00-\x1f\x7f]/.test(text.replace(/[\r\n]+$/, ""))) {
-      this.buffer += text.replace(/[\r\n]+$/, "");
+    if (data.startsWith(PASTE_START)) {
+      // pi hands a complete paste over as one chunk; a partial one (no closing marker yet) is not text to take
+      if (!data.includes(PASTE_END)) {
+        return { kind: "more" };
+      }
+      const body = data.slice(PASTE_START.length).replace(PASTE_END, "");
+      return this.paste(body) ? { kind: "more" } : { kind: "refused" };
     }
+    this.paste(data);
     return { kind: "more" };
+  }
+
+  /**
+   * Pasted text (ctrl-v, a middle click, a terminal bracketed paste): appended, never read as a key, so a pasted newline cannot
+   * finish the prompt. Returns false when it was refused, so the caller can say so: one line of printable text, with leading and
+   * trailing whitespace trimmed away (clipboard copies pick those up) - control sequences and inner newlines are not part of a
+   * secret.
+   */
+  paste(text: string): boolean {
+    const line = text.replace(/^\s+/, "").replace(/\s+$/, "");
+    if (line === "" || /[\x00-\x1f\x7f]/.test(line)) {
+      return false;
+    }
+    this.buffer += line;
+    return true;
   }
 }

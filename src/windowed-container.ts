@@ -27,6 +27,15 @@ export class WindowedContainer extends Container {
   /** The viewer's window; without it (or with no height yet) everything is rendered, as a plain container does. */
   viewport?: () => Viewport | undefined;
   /**
+   * The terminal's rows: the window is drawn at least this tall, since it can grow to it (and the margin then makes it roughly two
+   * screens of real lines; when the chat is shorter than the terminal the margin overdaws a few chrome rows' worth - cheap, and
+   * the scrollbar does not move). pi-tui's ScrollView learns its new height only after this render
+   * (updateLayout runs once the child's lines are in, and asks for no second frame), so the viewport read here is the last
+   * frame's: when the window grows (a popup closing over it, a taller terminal) a window that small would leave the newly shown
+   * rows blank until the next render (ticket 386).
+   */
+  screenRows?: () => number;
+  /**
    * Called when items above the window turned out taller or shorter than estimated while the viewer is not pinned to the end:
    * the viewer should scroll by this many lines to keep what it is looking at in place.
    */
@@ -45,10 +54,11 @@ export class WindowedContainer extends Container {
 
   override render(width: number): string[] {
     this.lastWidth = width;
-    const vp = this.viewport?.();
-    if (!vp || vp.height <= 0) {
+    const seen = this.viewport?.();
+    if (!seen || seen.height <= 0) {
       return this.renderAll(width);
     }
+    const vp = { ...seen, height: Math.max(seen.height, this.screenRows?.() ?? 0) };
     const children = this.children;
     const n = children.length;
     // An item never seen is given a height once (the average of those measured so far) and keeps it until it is drawn, so the

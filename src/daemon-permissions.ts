@@ -6,7 +6,7 @@ import * as os from "node:os";
 import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
 import { scopeOf } from "./daemon-schedule.ts";
 import { log } from "./log.ts";
-import { coversPattern, type Grant, type GrantStore, isCappedSurface, mcpPatternHint } from "./permissions.ts";
+import { coversPattern, type Grant, type GrantStore, isCappedSurface, mcpPatternHint, surfaceProblem } from "./permissions.ts";
 import { didYouMean, type PresetGrant, presetFromGrants, presetNameProblem, unsaveable } from "./permission-presets.ts";
 import { piAgentDir } from "./pi-dir.ts";
 import { chatTokenFile, sensitiveFiles } from "./sensitive-files.ts";
@@ -208,9 +208,17 @@ function lifetimeOf(text: string | undefined): number | null {
 }
 
 export function handlePermissionAdd(ctx: DaemonContext, cmd: Cmd<"permission_add">, res: Responder): void {
+  // one trim up front: surfaceProblem, the grant and any preset save see the same value (a JSON sender can send quote-whitespace)
+  cmd.surface = cmd.surface.trim();
+  cmd.pattern = cmd.pattern.trim();
   const uuid = scopeOf(ctx, cmd);
   if (!uuid) {
     throw new Error("a grant needs a session");
+  }
+  // a dialog's row carries the surface pi asked about; a typed one that is shaped like a tool id names a surface pi never asks about (ticket 387)
+  const badSurface = cmd.source === "dialog" ? undefined : surfaceProblem(cmd.surface);
+  if (badSurface) {
+    throw new Error(badSurface);
   }
   const expiresIn = lifetimeOf(cmd.for);
   if (cmd.preset !== undefined) {

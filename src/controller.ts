@@ -246,7 +246,11 @@ class Controller {
       notify: (text) => this.notify(text),
       daemonChecked: (verdict, hello) => this.onDaemonChecked(verdict, hello),
     }, this.build);
-    this.clip = new ClipboardActions(this, () => this.canPaste());
+    this.clip = new ClipboardActions(this, {
+      canPaste: () => this.canPaste(),
+      secretTurn: () => this.secretPrompt.turn,
+      pasteSecret: (text) => this.pasteSecret(text),
+    });
     this.completions = new CompletionSources(this);
     this.tui = guardClicks(
       new TuiAltScreen(new ClipboardTerminal(() => this.clip.onMiddleClick()), true, undefined, {
@@ -262,6 +266,7 @@ class Controller {
     // the transcript draws only what is in view (ticket 225); ScrollView knows where that is from the previous frame
     this.chatRoot.viewport = () => ({ top: this.scroll.scrollTop, height: this.scroll.viewportHeight, following: this.scroll.isFollowingEnd });
     this.chatRoot.onShift = (lines) => this.scroll.scrollBy(lines);
+    this.chatRoot.screenRows = () => this.tui.terminal.rows;
     // the transcript search's match, in reverse video while the search is open
     this.chatRoot.decorate = (child, lines) => {
       const m = this.transcriptSearch.isOpen ? this.transcriptSearch.shown() : undefined;
@@ -308,6 +313,10 @@ class Controller {
       this.wakeOnType.onText(text);
     };
     this.editor.onKey = (data) => this.keys(data);
+    // the page keys of an open info panel scroll it, not the transcript behind it (ticket 385)
+    this.editor.capturesViewport = () => this.infoPanel.isOpen && !this.dialogOpen();
+    // the raw-input debug log would record the secret itself while the prompt is open
+    this.editor.redactLog = () => this.secretPrompt.isOpen;
     const layouts = buildLayouts(this);
     this.chatLayout = layouts.chat;
     this.switcherLayout = layouts.switcher;
@@ -853,6 +862,10 @@ class Controller {
       return true;
     }
     if (this.secretPrompt.isOpen) {
+      if (matchesKey(data, Key.ctrl("v"))) {
+        void this.clip.paste();
+        return true;
+      }
       return this.secretKeys(data);
     }
     // a dialog owns the keys (and the screen): panels opened before it, e.g. a /btw answer, wait behind it
@@ -1111,10 +1124,9 @@ class Controller {
   }
 
   /**
-   * Up-arrow history for what is on screen: the viewed session's own prompts
-   * (read from its file, so it survives restarts) merged with the shared
-   * command log; in the switcher, commands only. `force` re-reads even when
-   * the context has not changed (after a rewind).
+   * Ask for a secret in the masked prompt: while it is open it owns every key (pastes included, ticket 388), the chat box shows a
+   * dot per character and nothing but the final value leaves the prompt. Resolves undefined when one is already open or the user
+   * cancels.
    */
   askSecret(label: string): Promise<string | undefined> {
     if (this.secretPrompt.isOpen) {
@@ -1144,9 +1156,10 @@ class Controller {
   private secretKeys(data: string): boolean {
     const label = this.secretPrompt.label;
     const result = this.secretPrompt.key(data);
-    if (result.kind === "more") {
-      this.editor.setText(this.secretPrompt.masked());
-      this.notify(`${label}: ${this.secretPrompt.length} characters (enter saves, esc cancels)`);
+    if (result.kind === "refused") {
+      this.notify(`${label}: that paste is not one line of plain text, so it was left out`);
+    } else if (result.kind === "more") {
+      this.showSecret(label);
     } else {
       this.restoreSaved(this.secretDraft);
       this.secretDraft = undefined;
@@ -1156,6 +1169,21 @@ class Controller {
     }
     this.tui.requestRender();
     return true;
+  }
+
+  /** The chat box while a secret is typed: a dot per character, never the text. */
+  private showSecret(label: string): void {
+    this.editor.setText(this.secretPrompt.masked());
+    this.notify(`${label}: ${this.secretPrompt.length} characters (enter saves, esc cancels)`);
+  }
+
+  /** A ctrl-v or middle-click paste while the secret prompt is open goes into it, never into the chat box (ticket 388). */
+  private pasteSecret(text: string): void {
+    if (this.secretPrompt.paste(text)) {
+      this.showSecret(this.secretPrompt.label);
+    } else {
+      this.notify(`${this.secretPrompt.label}: that paste is not one line of plain text, so it was left out`);
+    }
   }
 
   /** Keys while the ctrl-r search line is open; it swallows everything. */
