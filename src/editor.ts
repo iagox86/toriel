@@ -43,7 +43,17 @@ type PasteState = { pastes: Map<number, string>; pasteCounter: number };
 export class InputEditor extends Editor {
   /** Return true to consume the key before the editor sees it. */
   onKey?: (data: string) => boolean;
+  /**
+   * True while something toriel draws over the transcript wants pgup/pgdn (an open info panel). pi-tui's fullscreen layer
+   * scrolls the transcript on those keys before the focused component sees them, unless it says it captures them (ticket 385).
+   */
+  capturesViewport?: () => boolean;
   debugLog?: string;
+
+  /** The open autocomplete menu's claim (pi-tui's own), or toriel's. */
+  override get capturesViewportInput(): boolean {
+    return super.capturesViewportInput || (this.capturesViewport?.() ?? false);
+  }
 
   /**
    * The box as it is, pastes included. getText() alone would keep only the markers, and the setText a restore needs empties

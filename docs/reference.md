@@ -205,7 +205,9 @@ thinking off can be long (`floorActivity` in `activity.ts`):
 - the info panel (`--help`, `/doctor`, `/btw`, ...) scrolls when its text is taller than the screen:
   up/down, pgup/pgdn, home/end, or the mouse wheel with the pointer over the panel (pi-tui offers a wheel
   event to the scroll views under the pointer first, and passes what is left over, such as a panel already at
-  its end, on to the chat); the footer says what is above or below, and any other
+  its end, on to the chat; pgup/pgdn reach the panel only because the input box claims them while it is open,
+  `capturesViewport` in `editor.ts`, since pi-tui's fullscreen layer otherwise scrolls the chat with them before
+  any component sees the key: ticket 385); the footer says what is above or below, and any other
   key closes it as before. It is a small stack of its own (padding, a `ScrollView`, footer) in
   `info-panel.ts`, which `layout.ts` lets the layout engine shrink; the pick-list panel already shows
   ten choices at a time

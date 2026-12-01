@@ -312,6 +312,8 @@ class Controller {
       this.wakeOnType.onText(text);
     };
     this.editor.onKey = (data) => this.keys(data);
+    // the page keys of an open info panel scroll it, not the transcript behind it (ticket 385)
+    this.editor.capturesViewport = () => this.infoPanel.isOpen && !this.dialogOpen();
     const layouts = buildLayouts(this);
     this.chatLayout = layouts.chat;
     this.switcherLayout = layouts.switcher;
