@@ -9,10 +9,14 @@ import { osc52Output, osc52Result } from "./osc52.ts";
 export interface PasteRoute {
   /** Whether the chat box takes a paste: not while a panel or dialog is waiting for its own keys. */
   canPaste(): boolean;
-  secretOpen(): boolean;
+  /** Which opening of the secret prompt is on screen (each open() is a new one), or undefined when none is. */
+  secretTurn(): number | undefined;
   /** Text into the open secret prompt. */
   pasteSecret(text: string): void;
 }
+
+/** Where a paste was going when it started: the read is async, and by the time it returns the screen may have changed. */
+type PasteStart = { secret: number | undefined };
 
 export class ClipboardActions {
   readonly clipboard: Clipboard;
@@ -27,18 +31,29 @@ export class ClipboardActions {
   }
 
   private hasTarget(): boolean {
-    return this.route.secretOpen() || this.route.canPaste();
+    return this.route.secretTurn() !== undefined || this.route.canPaste();
+  }
+
+  private start(): PasteStart {
+    return { secret: this.route.secretTurn() };
   }
 
   /**
-   * Text where it belongs, decided now rather than before the clipboard read: a secret prompt that opened meanwhile gets it,
-   * and the chat box gets it the way a terminal paste would put it.
+   * Text where it belongs once the clipboard read is back. A paste started in a secret prompt goes into that same prompt or
+   * nowhere: closed meanwhile (enter on an empty prompt, esc), the text is likely a key, and the chat box would show it and the
+   * next enter send it. A paste started at the chat box goes into a secret prompt that opened meanwhile (harmless), else into
+   * the chat box the way a terminal paste would put it, if it still takes one.
    */
-  private insertPaste(text: string): void {
-    if (this.route.secretOpen()) {
+  private insertPaste(text: string, from: PasteStart): void {
+    const now = this.route.secretTurn();
+    if (from.secret !== undefined && now !== from.secret) {
+      this.h.notify("the prompt closed before the paste arrived, so it was left out");
+    } else if (now !== undefined) {
       this.route.pasteSecret(text);
     } else if (this.route.canPaste()) {
       this.h.editor.pasteText(text);
+    } else {
+      this.h.notify("a panel opened before the paste arrived, so it was left out");
     }
     this.h.tui.requestRender();
   }
@@ -52,16 +67,17 @@ export class ClipboardActions {
       this.h.notify(`paste is off: ${this.clipboard.problem}`);
       return;
     }
+    const from = this.start();
     const types = await this.clipboard.types("clipboard");
     if (types.some(isTextType)) {
       const text = await this.clipboard.readText("clipboard");
       if (text) {
-        this.insertPaste(text);
+        this.insertPaste(text, from);
         return;
       }
     }
-    if (this.route.secretOpen()) {
-      this.h.notify("only text can be pasted into this prompt");
+    if (from.secret !== undefined || this.route.secretTurn() !== undefined) {
+      this.h.notify(types.some(isTextType) ? "the clipboard is empty (nothing to paste)" : "only text can be pasted into this prompt");
       return;
     }
     await this.pasteImage();
@@ -87,8 +103,9 @@ export class ClipboardActions {
       this.h.notify(`that image is ${fmtBytes(image.data.length)}; the limit is ${fmtBytes(MAX_IMAGE_BYTES)}`);
       return;
     }
-    if (this.route.secretOpen() || !this.route.canPaste()) {
+    if (this.route.secretTurn() !== undefined || !this.route.canPaste()) {
       // a prompt or panel opened while the image was read: the marker is not text for it
+      this.h.notify("a prompt or panel opened before the image arrived, so it was left out");
       return;
     }
     this.h.editor.pasteText(this.h.attachments.add(image.mimeType, image.data));
@@ -116,9 +133,10 @@ export class ClipboardActions {
   }
 
   private async pastePrimary(): Promise<void> {
+    const from = this.start();
     const text = await this.clipboard.readText("primary");
     if (text) {
-      this.insertPaste(text);
+      this.insertPaste(text, from);
     }
   }
 

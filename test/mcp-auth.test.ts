@@ -130,6 +130,17 @@ describe("SecretPrompt", () => {
     assert.deepEqual(p.key("\r"), { kind: "done", value: "sk-123" });
   });
 
+  it("tells one opening from the next, and has no turn while closed (ticket 388)", () => {
+    const p = new SecretPrompt();
+    assert.equal(p.turn, undefined);
+    p.open("token");
+    const first = p.turn;
+    p.key("\x1b");
+    assert.equal(p.turn, undefined);
+    p.open("token");
+    assert.notEqual(p.turn, first);
+  });
+
   it("control sequences (arrows) are not part of the secret", () => {
     const p = new SecretPrompt();
     p.open("token");

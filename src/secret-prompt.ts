@@ -14,6 +14,7 @@ export type SecretKeyResult = { kind: "more" } | { kind: "done"; value: string }
 export class SecretPrompt {
   private buffer = "";
   private active = false;
+  private opens = 0;
   /** What is being asked for, in words ("API key for litellm"). */
   label = "";
 
@@ -21,7 +22,13 @@ export class SecretPrompt {
     return this.active;
   }
 
+  /** Which opening this is, while open: a paste begun in one prompt must not land in a later one, or anywhere else (ticket 388). */
+  get turn(): number | undefined {
+    return this.active ? this.opens : undefined;
+  }
+
   open(label: string): void {
+    this.opens++;
     this.active = true;
     this.label = label;
     this.buffer = "";

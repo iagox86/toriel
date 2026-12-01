@@ -248,7 +248,7 @@ class Controller {
     }, this.build);
     this.clip = new ClipboardActions(this, {
       canPaste: () => this.canPaste(),
-      secretOpen: () => this.secretPrompt.isOpen,
+      secretTurn: () => this.secretPrompt.turn,
       pasteSecret: (text) => this.pasteSecret(text),
     });
     this.completions = new CompletionSources(this);
@@ -266,7 +266,7 @@ class Controller {
     // the transcript draws only what is in view (ticket 225); ScrollView knows where that is from the previous frame
     this.chatRoot.viewport = () => ({ top: this.scroll.scrollTop, height: this.scroll.viewportHeight, following: this.scroll.isFollowingEnd });
     this.chatRoot.onShift = (lines) => this.scroll.scrollBy(lines);
-    this.chatRoot.maxHeight = () => this.tui.terminal.rows;
+    this.chatRoot.screenRows = () => this.tui.terminal.rows;
     // the transcript search's match, in reverse video while the search is open
     this.chatRoot.decorate = (child, lines) => {
       const m = this.transcriptSearch.isOpen ? this.transcriptSearch.shown() : undefined;

@@ -9,7 +9,7 @@ import type { Host } from "../src/host.ts";
 const WAYLAND = { WAYLAND_DISPLAY: "wayland-0" } as NodeJS.ProcessEnv;
 
 function setup(opts: { primary?: string; clipboard?: string; image?: boolean; secret?: boolean; canPaste?: boolean } = {}) {
-  const state = { secret: opts.secret ?? false, canPaste: opts.canPaste ?? true };
+  const state = { secret: (opts.secret ? 1 : undefined) as number | undefined, canPaste: opts.canPaste ?? true };
   const editor: string[] = [];
   const secret: string[] = [];
   const notices: string[] = [];
@@ -37,7 +37,7 @@ function setup(opts: { primary?: string; clipboard?: string; image?: boolean; se
   } as unknown as Host;
   const route: PasteRoute = {
     canPaste: () => state.canPaste,
-    secretOpen: () => state.secret,
+    secretTurn: () => state.secret,
     pasteSecret: (t) => secret.push(t),
   };
   const clip = new ClipboardActions(host, route, new Clipboard(WAYLAND, run, () => true));
@@ -73,7 +73,7 @@ describe("ClipboardActions paste routing", () => {
   it("a secret prompt that opens while the selection is read still gets the text, not the chat box", async () => {
     const t = setup({ primary: "sk-live-789" });
     t.clip.onMiddleClick();
-    t.state.secret = true;
+    t.state.secret = 1;
     await settle();
     assert.deepEqual(t.secret, ["sk-live-789"]);
     assert.deepEqual(t.editor, []);
@@ -91,6 +91,25 @@ describe("ClipboardActions paste routing", () => {
     await t.clip.paste();
     assert.deepEqual(t.editor, ["hello", "copied"]);
     assert.deepEqual(t.secret, []);
+  });
+
+  it("a paste started in the secret prompt is dropped, not put in the chat box, when the prompt closes before it arrives", async () => {
+    const t = setup({ clipboard: "sk-live-closed", secret: true });
+    const pending = t.clip.paste();
+    t.state.secret = undefined; // enter on an empty prompt, or esc
+    await pending;
+    assert.deepEqual(t.editor, [], "the key never reaches the chat box");
+    assert.deepEqual(t.secret, []);
+    assert.match(t.notices.join("\n"), /prompt closed before the paste arrived/);
+  });
+
+  it("a paste started in one secret prompt does not land in the next one", async () => {
+    const t = setup({ primary: "sk-live-first", secret: true });
+    t.clip.onMiddleClick();
+    t.state.secret = 2;
+    await settle();
+    assert.deepEqual(t.secret, []);
+    assert.deepEqual(t.editor, []);
   });
 
   it("an image goes in as a marker when nothing holds the keys", async () => {
