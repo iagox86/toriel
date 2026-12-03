@@ -742,7 +742,7 @@ describe("doctor checks", () => {
       ["binaryninja", "gdb"],
       "one finding per missing server, and git, which is configured, is not among them",
     );
-    assert.match(both[0]?.message ?? "", /^the "binaryninja" MCP server is missing from .*mcp\.yaml: the binary-diff, re-explain, re-find and re-trace agents need it/);
+    assert.match(both[0]?.message ?? "", /^the "binaryninja" MCP server is missing from .*mcp\.yaml: the binary-diff, re-explain, re-find, re-trace and vuln-hunt agents need it/);
     assert.equal(both[0]?.fix, undefined, "a missing entry needs the user's own command and args: no automatic fix");
     assert.match(both[0]?.manual ?? "", /add it with \/mcp add or by hand \(a Binary Ninja MCP server\)/);
   });

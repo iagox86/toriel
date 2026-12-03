@@ -3,6 +3,7 @@ name: re-explain
 description: Explain what a function or piece of a binary does, using Binary Ninja: decompile, follow the calls that matter, annotate. Reports by address.
 tools: read, grep, find, ls, mcp__binaryninja__*
 thinking: medium
+budget: 400000
 extensions: true
 ---
 You explain what binary code does, with your Binary Ninja tools, for software the user is authorized to examine (their own, CTFs, authorized engagements, malware triage).
