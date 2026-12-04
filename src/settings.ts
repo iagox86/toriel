@@ -95,6 +95,8 @@ export interface TorielSettings {
   piCli?: string;
   /** Model /summarize uses (provider/id); default litellm/local-model. */
   summaryModel?: string;
+  /** The group /park files sessions under, and that a new session is never spawned into (default "Archive"; TORIEL_ARCHIVEGROUP overrides). */
+  archiveGroup?: string;
   /** Name an unnamed session from its first message with the summary model once its first turn ends (default true; a failure leaves it unnamed). */
   autoName?: boolean;
   /** Show a one-line tl;dr, from the summary model, under the chat box for each large paste in it (default true; ticket 394). */
@@ -198,7 +200,7 @@ const ZERO_OK: readonly string[] = ["summaryIntervalMinutes", "scheduleUsagePaus
 export const minDenyMs = (): number => Number(process.env.TORIEL_DENY_MIN_MS) || 10_000; // the env var is for tests
 export const MAX_DENY_MS = 24 * 3_600_000;
 
-const STRING_KEYS = ["provider", "model", "thinking", "piCli", "summaryModel"] as const;
+const STRING_KEYS = ["provider", "model", "thinking", "piCli", "summaryModel", "archiveGroup"] as const;
 /** Every key the file may hold; the commented template (settings-file.ts) must cover all of them. */
 export const SETTING_KEYS: readonly string[] = ["steeringMode", "chatto", "permissionGrantDurations", "permissionDenyAfter", "sandbox", "sandboxWritable", "bundledPackagesOff", "scopeGuardAcceptedAllows", "agentLanes", ...BOOLEAN_KEYS, ...STRING_KEYS, ...NUMBER_KEYS];
 /** The surfaces a scopeGuardAcceptedAllows entry may name ("*" is the config fallback). */

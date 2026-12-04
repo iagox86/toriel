@@ -82,6 +82,12 @@ export function saveGroups(data: GroupsFile): void {
 /** The group /park files top-level sessions under, at the bottom of it. */
 export const ARCHIVE_GROUP = "Archive";
 
+/** The park group's name: the `archiveGroup` setting, or TORIEL_ARCHIVEGROUP, or "Archive" (ticket 397). Matched case-insensitively wherever it is compared. */
+export function archiveGroupName(archiveGroup: string | undefined, env: NodeJS.ProcessEnv = process.env): string {
+  const named = (env.TORIEL_ARCHIVEGROUP ?? archiveGroup ?? "").trim();
+  return named || ARCHIVE_GROUP;
+}
+
 /** Resolve a group name to an existing group (case-insensitive) or append it. */
 export function resolveGroup(data: GroupsFile, name: string): string {
   const trimmed = name.trim();
