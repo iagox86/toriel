@@ -24,10 +24,16 @@ export function isPlainLeft(data: string): boolean {
 
 /**
  * Key setup for the editor. Up/down are handled in InputEditor.handleInput, so
- * pi-tui's always-browse historyPrevious/Next actions stay unbound.
+ * pi-tui's always-browse historyPrevious/Next actions stay unbound. Undo answers
+ * to ctrl+z as well as pi-tui's own ctrl+- (ticket 393): the terminal is in raw
+ * mode, so ctrl+z reaches the editor as a key instead of suspending toriel.
  */
+export function editorKeybindings(): KeybindingsManager {
+  return new KeybindingsManager(TUI_KEYBINDINGS, { "tui.editor.undo": ["ctrl+-", "ctrl+z"] });
+}
+
 export function configureEditorKeys(): void {
-  setKeybindings(new KeybindingsManager(TUI_KEYBINDINGS, {}));
+  setKeybindings(editorKeybindings());
 }
 
 /** The input box's text with its large pastes, to put back later (ticket 288). */

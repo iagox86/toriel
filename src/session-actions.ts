@@ -102,8 +102,15 @@ export class SessionActions {
         }
         return true;
       }
+      // esc on an idle session with text in the box clears it (ticket 392). setText leaves an undo snapshot, so ctrl+z (ticket 393)
+      // brings the text back. It resets the double-tap: rewind needs its own esc pair, not the second half of this one.
+      if (this.h.editor.getText().length > 0) {
+        this.lastEsc = 0;
+        this.h.editor.setText("");
+        return true;
+      }
       // esc esc on an idle session with an empty editor = rewind
-      if (now - this.lastEsc < DOUBLE_ESC_MS && this.h.editor.getText().length === 0) {
+      if (now - this.lastEsc < DOUBLE_ESC_MS) {
         this.lastEsc = 0;
         this.openRewind();
         return true;
