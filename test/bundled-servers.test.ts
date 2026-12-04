@@ -82,6 +82,15 @@ describe("an entry for a bundled server", () => {
     assert.equal(entryScript({ command: "node", args: ["--print", "1"] }), undefined);
   });
 
+  it("stays silent about a token it cannot honestly call a script, and about a short option cluster that evaluates code", () => {
+    assert.equal(entryScript({ command: "node", args: ["-r", "pre.mjs", "/a/index.js"] }), "/a/index.js", "a value that looks like a script is still the value");
+    assert.equal(entryScript({ command: "node", args: ["--disable-warning", "ExperimentalWarning", "src/index.ts"], cwd: "/work/clone" }), undefined, "an option's value is not the script, whatever it spells");
+    assert.equal(entryScript({ command: "node", args: ["--max-old-space-size", "4096", "src/index.ts"], cwd: "/work/clone" }), undefined);
+    assert.equal(entryScript({ command: "node", args: ["dist/cli"], cwd: "/work/clone" }), undefined, "node runs an extension-less script too, so it is not judged");
+    assert.equal(entryScript({ command: "node", args: ["-pe", "'1+1'"] }), undefined, "a short cluster with e or p evaluates code");
+    assert.deepEqual(entryProblems(git, { command: "node", args: ["--disable-warning", "ExperimentalWarning", "src/index.ts"], cwd: "/work/clone" }), [], "and so no false alarm about a working entry");
+  });
+
   it("looks for a relative script in the entry's cwd, and says nothing when it has none (the server's own cwd is not doctor's to know)", () => {
     assert.equal(entryScript({ command: "node", args: ["src/index.ts"] }), undefined);
     assert.equal(entryScript({ command: "node", args: ["./src/index.ts"], cwd: "/work/clone" }), "/work/clone/src/index.ts");
@@ -109,5 +118,20 @@ describe("an entry for a bundled server", () => {
     assert.match(pinned[0] ?? "", /started with --repository/);
     assert.equal(entryProblems(git, { command: "node", args: [path.join(dir, "moved", "index.ts"), "--repository", "/r"] }).length, 2, "both are said");
     assert.deepEqual(entryProblems(claude, { command: "node", args: [here, "--repository", "/r"] }), [], "the claude server takes no repository argument, so nothing to say");
+  });
+
+  it("does not repeat the package-missing finding about the entry that runs toriel's own copy", () => {
+    const root = path.join(dir, "nm");
+    const bundledScript = path.join(root, "toriel-git-mcp", "dist", "index.js");
+    fs.mkdirSync(path.dirname(bundledScript), { recursive: true });
+    assert.deepEqual(entryProblems(git, { command: "node", args: [bundledScript] }, root), [], "the package finding says this; not twice");
+    fs.writeFileSync(bundledScript, "");
+    assert.deepEqual(entryProblems(git, { command: "node", args: [bundledScript] }, root), []);
+    const clone = path.join(dir, "clone", "src", "index.ts");
+    fs.mkdirSync(path.dirname(clone), { recursive: true });
+    fs.writeFileSync(clone, "");
+    assert.deepEqual(entryProblems(git, { command: "node", args: [clone] }, root), [], "a clone the user keeps is still fine");
+    fs.rmSync(clone);
+    assert.equal(entryProblems(git, { command: "node", args: [clone] }, root).length, 1, "a dead clone is still the entry's to own");
   });
 });

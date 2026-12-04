@@ -35,7 +35,7 @@ import { chatClientInstalled, readToken } from "./bridge/token.ts";
 import { onPathDirs as onPath, readJsonOr, writeFileAtomic } from "./util.ts";
 
 import { type BundledPackage, BUNDLED_PACKAGES, NODE_MODULES_DIR, packageState } from "./bundled-packages.ts";
-import { BUNDLED_SERVERS, bundledServerEntry, bundledServerInstalled, entryProblems } from "./bundled-servers.ts";
+import { BUNDLED_SERVERS, bundledServerEntry, bundledServerFile, bundledServerInstalled, entryProblems } from "./bundled-servers.ts";
 import { normalizeTipsState, TIP_FAILURE_ALERT } from "./tips.ts";
 
 const WEB_PACKAGE = "pi-web-access";
@@ -444,12 +444,14 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
     if (name === undefined || entry === undefined || entry.enabled === false) {
       continue; // not configured is the agent-servers check's to say; an entry switched off is the owner's choice
     }
-    for (const problem of entryProblems(carried, entry)) {
+    for (const problem of entryProblems(carried, entry, opts.bundledRoot)) {
       out.push({
         id: "bundled-servers",
         level: "feature",
         message: `the "${name}" MCP server in ${mcpFile}: ${problem}`,
-        manual: `the entry's command and arguments are yours (it may be a clone of ${carried.pkg} you keep on purpose); edit it, or /mcp remove ${name} and run doctor --fix to get toriel's own copy${carried.name === "git" ? "" : " (/mcp add)"}`,
+        manual: carried.name === "git"
+          ? `the entry's command and arguments are yours (it may be a clone of ${carried.pkg} you keep on purpose); edit it, or /mcp remove ${name} and run doctor --fix to get toriel's own copy`
+          : `the entry's command and arguments are yours (it may be a clone of ${carried.pkg} you keep on purpose); edit it, or /mcp remove ${name} and add toriel's own copy back with /mcp add ${carried.name} node ${bundledServerFile(carried, opts.bundledRoot)}`,
       });
     }
   }
@@ -628,8 +630,13 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
           // env and header values can be secrets: the preview shows the names only, like /mcp status does
           preview: () => `${mcpFile} would gain:\n${moving.length > 0 ? asAddition(renderMcpYaml(Object.fromEntries(moving.map(([name, entry]) => [name, redactEntry(entry)]))).split("\n").filter((l) => !l.startsWith("#")).join("\n")) : "+ (nothing: every server is already there)"}\n${piJson} would be renamed (kept as a backup).`,
           apply: (now) => {
+            // a fix earlier in this run - the agent-servers one for a server toriel carries, say - may have added one of these already:
+            // moving is "the ones still missing here", whatever the order, and addMcpServer refuses to sit over an existing entry
+            const present = readMcpYaml(mcpFile).servers;
             for (const [name, entry] of moving) {
-              addMcpServer(mcpFile, name, entry);
+              if (!(name in present)) {
+                addMcpServer(mcpFile, name, entry);
+              }
             }
             const backup = backupPath(piJson, now);
             renameSync(piJson, backup);

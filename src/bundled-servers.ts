@@ -30,7 +30,8 @@ export const BUNDLED_SERVERS: readonly BundledServer[] = [
 /** Where a server's entry point is inside its package: the built JavaScript, since node will not run the TypeScript under node_modules. */
 const ENTRY_POINT = join("dist", "index.js");
 
-/** `~` and `~/x` as the shell would have them, so an entry written with a tilde (as `/mcp add` users do) can be looked at. */
+/** `~` and `~/x` as the shell would have them, for judging an entry written with a tilde: nothing in the launch expands one (args are
+ * passed verbatim), so the expanded path is only ever more than what would run, and the check errs toward "it is there", never the reverse. */
 function expandHome(path: string): string {
   return path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
 }
@@ -44,6 +45,7 @@ export function bundledServerFile(server: BundledServer, root: string = NODE_MOD
   try {
     return realpathSync(file);
   } catch {
+    // not installed (or no real path yet): say where it would be rather than fail
     return file;
   }
 }
@@ -62,10 +64,15 @@ export function bundledServerEntry(server: BundledServer, root: string = NODE_MO
 const VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--input-type", "--title"]);
 /** node options whose value is the program itself: there is no script file to look at. */
 const CODE_OPTIONS: ReadonlySet<string> = new Set(["-e", "--eval", "-p", "--print"]);
+/** A short option cluster with e or p in it (`node -pe '1+1'`) evaluates code: no script to look at. */
+const CODE_CLUSTER = /^-[a-zA-Z]*[ep]/;
+/** What a script path looks like: node also runs extension-less paths (it adds one), so a bare word cannot be told apart from an option's value and is left alone. */
+const SCRIPT_NAME = /(?:[cm]?[jt]s)$/;
 
 /**
  * The script file a `node <script>` entry runs, or undefined when there is nothing to judge: an entry that is not that shape (a URL,
- * another runner), code given with -e, or a relative path whose directory is unknowable. A relative script is the server's cwd's, so
+ * another runner), code given with -e or a short cluster like -pe, a token that does not name a script file (node runs those fine, so
+ * it could as well be an option's value), or a relative path whose directory is unknowable. A relative script is the server's cwd's, so
  * it is looked for there when the entry sets `cwd`; without one the server's own cwd is not something doctor can know. Silence beats
  * a false alarm about an entry that works.
  */
@@ -77,7 +84,7 @@ export function entryScript(entry: McpServerConfig): string | undefined {
   let script: string | undefined;
   for (let i = 0; i < entry.args.length; i++) {
     const arg = entry.args[i] as string;
-    if (CODE_OPTIONS.has(arg)) {
+    if (CODE_OPTIONS.has(arg) || CODE_CLUSTER.test(arg)) {
       return undefined;
     }
     if (VALUE_OPTIONS.has(arg)) {
@@ -91,6 +98,10 @@ export function entryScript(entry: McpServerConfig): string | undefined {
     return undefined;
   }
   const path = expandHome(script);
+  // judging is answering "is it there?" about a working entry - the one bad failure - so anything that does not name a script file stays silent
+  if (!SCRIPT_NAME.test(path)) {
+    return undefined;
+  }
   if (isAbsolute(path)) {
     return path;
   }
@@ -102,12 +113,16 @@ export function entryPinsRepository(entry: McpServerConfig): boolean {
   return (entry.args ?? []).some((a) => a === "--repository" || a.startsWith("--repository="));
 }
 
-/** What is wrong with an entry for a bundled server, in words, or nothing. A copy the user chose elsewhere is fine so long as it is there. */
-export function entryProblems(server: BundledServer, entry: McpServerConfig): string[] {
+/** What is wrong with an entry for a bundled server, in words, or nothing. A copy the user chose elsewhere is fine so long as it is there.
+ * `root` (toriel's node_modules; the doctor passes its own) is where the bundled copy should be: when the package is missing entirely,
+ * "the entry runs toriel's own not-yet-installed copy" is one cause with the package finding, so it adds nothing. */
+export function entryProblems(server: BundledServer, entry: McpServerConfig, root: string = NODE_MODULES_DIR): string[] {
   const out: string[] = [];
   const script = entryScript(entry);
   if (script !== undefined && !existsSync(script)) {
-    out.push(`it runs ${script}, which is not there (a moved or deleted clone; the bundled copy is under toriel's node_modules once npm install has run)`);
+    if (script !== bundledServerFile(server, root) || bundledServerInstalled(server, root)) {
+      out.push(`it runs ${script}, which is not there (a moved or deleted clone; the bundled copy is under toriel's node_modules once npm install has run)`);
+    }
   }
   if (server.unpinned && entryPinsRepository(entry)) {
     out.push("it is started with --repository, which pins every call to one repository, while toriel's agents work in whichever one they are started in (each call names its own with repo)");

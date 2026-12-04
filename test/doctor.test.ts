@@ -741,12 +741,11 @@ describe("doctor checks", () => {
       assert.equal(f?.fix, undefined);
       assert.match(f?.message ?? "", /toriel carries it, but toriel-git-mcp is not installed \(run npm install in the toriel directory\)/);
       assert.match(f?.manual ?? "", /run npm install in the toriel directory.*then doctor --fix adds the entry/);
-      // the fixture's git entry runs the bundled copy, which is now not there either: said once more, about the entry
+      // the fixture's git entry runs the bundled copy, which is now not there either: one cause, one report, the package's
       const found = bundled(setup({ noBundledServers: true }));
-      assert.equal(found.length, 3);
+      assert.equal(found.length, 2);
       assert.match(found[0]?.message ?? "", /toriel-git-mcp is bundled with toriel but not installed in .*\(run npm install in the toriel directory\); .*"git" MCP server/);
-      assert.match(found[1]?.message ?? "", /the "git" MCP server in .*: it runs .*toriel-git-mcp.*index\.js, which is not there/);
-      assert.match(found[2]?.message ?? "", /toriel-claude-mcp is bundled with toriel but not installed/);
+      assert.match(found[1]?.message ?? "", /toriel-claude-mcp is bundled with toriel but not installed/);
       assert.equal(found.every((x) => x.level === "feature" && x.manual !== undefined && x.fix === undefined), true);
     });
 
@@ -791,6 +790,17 @@ describe("doctor checks", () => {
       assert.equal(now.git.command, "node");
     });
 
+    it("the git fix in one run with pi's mcp.json move: git is added once and the rest of the move still moves", () => {
+      const s = setup({ gitMcp: "none", piMcpJson: { mcpServers: { git: { command: "node", args: ["old/git.ts"] }, freecad: { url: "http://127.0.0.1:5/mcp" } } } });
+      const group = plannedFixes(runDoctor({ ...s.opts, startup: [] })).filter((g) => g.file === s.mcpFile);
+      assert.equal(group[0]?.fixes.length, 2, "the git entry and the move");
+      applyFixes(s.mcpFile, group[0]?.fixes ?? [], new Date(2026, 11, 3, 9, 0, 0));
+      const now = readMcpYaml(s.mcpFile).servers;
+      assert.deepEqual(now.git.args, [fs.realpathSync(path.join(s.opts.bundledRoot as string, "toriel-git-mcp", "dist", "index.js"))], "toriel's own copy, not the move's");
+      assert.ok(now.freecad.url, "and the rest of the move still moves");
+      assert.equal(fs.readdirSync(path.dirname(path.join(s.agentDir, "mcp.json"))).filter((n) => n.startsWith("mcp.json.bak-")).length, 1, "pi's own file is set aside exactly once");
+    });
+
     it("an mcp.yaml that is not valid YAML is not changed by the fix, and no backup is left behind", () => {
       const s = setup({ gitMcp: "none" });
       fs.writeFileSync(s.mcpFile, "servers: [unclosed\n");
@@ -816,6 +826,7 @@ describe("doctor checks", () => {
       const dead = bundled(setup({ mcpExtra: { "claude-code": { command: "node", args: ["/nowhere/claude/src/index.ts"] } } }));
       assert.equal(dead.length, 1);
       assert.match(dead[0]?.message ?? "", /the "claude-code" MCP server in .*: it runs \/nowhere\/claude\/src\/index\.ts, which is not there/);
+      assert.match(dead[0]?.manual ?? "", /\/mcp add claude-code node .*toriel-claude-mcp[^ ]*dist.*index\.js/, "the manual says how to get toriel's own copy, which --fix does not write for this server");
       const fine = bundled(setup({ mcpExtra: { "claude-code": { command: "node", args: [path.join(env.home, "x.ts"), "--repository", "/x"] } } }));
       assert.equal(fine.filter((x) => /--repository/.test(x.message)).length, 0);
     });
