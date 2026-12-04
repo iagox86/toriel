@@ -10,7 +10,7 @@
 // carries an id the catalog does not list.
 import { bundlesBytes, fmtBytes } from "./feedback-admin.ts";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, renameSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { parseChecks } from "./checks.ts";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -51,7 +51,7 @@ function nameList(names: readonly string[]): string {
  * profiles themselves (ticket 384), so a profile naming a server missing here is still checked, with the generic hint.
  */
 const MCP_SERVER_HINTS: Readonly<Record<string, string>> = {
-  git: "toriel-git-mcp, started without --repository (toriel carries it: ticket 294)",
+  git: "toriel-git-mcp, started without --repository",
   gdb: "gdb-mcp, e.g. uv run gdb-mcp",
   binaryninja: "a Binary Ninja MCP server",
 };
@@ -369,6 +369,18 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
     // a server toriel carries has a known path (its own node_modules), so the entry can be written (ticket 294); any other server's
     // command/args are machine-specific (where it is installed, which runner), so doctor does not invent them and says so
     const carried = BUNDLED_SERVERS.find((b) => toolServerName(b.name) === server);
+    // an entry mcp.yaml has but cannot use is left out of `servers`, so it reads as missing; adding one would only fail ("already exists"),
+    // and it is not doctor's to overwrite: the mcp-yaml finding names what is wrong with it
+    const unusable = carried !== undefined && readMcpYaml(mcpFile).problems.some((p) => p.startsWith(`"${carried.name}":`));
+    if (carried !== undefined && unusable) {
+      out.push({
+        id: "agent-servers",
+        level: "feature",
+        message: `${message}; the entry there is not usable (see the mcp.yaml finding)`,
+        manual: `the "${carried.name}" entry in ${mcpFile} is yours and doctor will not overwrite it: fix it (or /mcp remove ${carried.name}), then doctor --fix adds toriel's own copy`,
+      });
+      continue;
+    }
     if (carried !== undefined && bundledServerInstalled(carried, opts.bundledRoot)) {
       const entry = bundledServerEntry(carried, opts.bundledRoot);
       out.push({
@@ -383,14 +395,24 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
             preview: () => `${mcpFile} would gain:\n${asAddition(renderMcpYaml({ [carried.name]: entry }).split("\n").filter((l) => !l.startsWith("#")).join("\n"))}\n(the original, if there is one, is kept as a backup).`,
             apply: (now) => {
               let backup: string | undefined;
+              let made = false;
               if (existsSync(mcpFile)) {
                 backup = backupPath(mcpFile, now);
                 // a run that also advises an exposure change shares the file and its backup: keep the first copy (the original)
                 if (!existsSync(backup)) {
                   copyFileSync(mcpFile, backup);
+                  made = true;
                 }
               }
-              addMcpServer(mcpFile, carried.name, entry);
+              try {
+                addMcpServer(mcpFile, carried.name, entry);
+              } catch (err) {
+                // a file that is not valid YAML: nothing changed, so no stray backup either
+                if (made && backup !== undefined) {
+                  rmSync(backup, { force: true });
+                }
+                throw err;
+              }
               return backup;
             },
           },

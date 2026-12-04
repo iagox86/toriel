@@ -73,6 +73,24 @@ describe("an entry for a bundled server", () => {
     assert.equal(entryScript({ command: "node" }), undefined);
   });
 
+  it("does not take an option's value for the script, and has no script to judge for code given with -e", () => {
+    assert.equal(entryScript({ command: "node", args: ["-r", "ts-node/register", "/a/index.js"] }), "/a/index.js");
+    assert.equal(entryScript({ command: "node", args: ["--import", "tsx", "--no-warnings", "/a/index.ts"] }), "/a/index.ts");
+    assert.equal(entryScript({ command: "node", args: ["--require=pre", "/a/index.js"] }), "/a/index.js", "an attached value is one argument");
+    assert.equal(entryScript({ command: "node", args: ["--loader", "x"] }), undefined, "only an option and its value");
+    assert.equal(entryScript({ command: "node", args: ["-e", "require('/a/index.js')"] }), undefined);
+    assert.equal(entryScript({ command: "node", args: ["--print", "1"] }), undefined);
+  });
+
+  it("looks for a relative script in the entry's cwd, and says nothing when it has none (the server's own cwd is not doctor's to know)", () => {
+    assert.equal(entryScript({ command: "node", args: ["src/index.ts"] }), undefined);
+    assert.equal(entryScript({ command: "node", args: ["./src/index.ts"], cwd: "/work/clone" }), "/work/clone/src/index.ts");
+    assert.equal(entryScript({ command: "node", args: ["src/index.ts"], cwd: "~/clone" }), path.join(os.homedir(), "clone", "src", "index.ts"));
+    assert.equal(entryScript({ command: "node", args: ["/abs/index.ts"], cwd: "/elsewhere" }), "/abs/index.ts", "an absolute script ignores cwd");
+    assert.deepEqual(entryProblems(git, { command: "node", args: ["src/index.ts"] }), [], "no verdict on a path doctor cannot place");
+    assert.equal(entryProblems(git, { command: "node", args: ["src/index.ts"], cwd: path.join(dir, "nowhere") }).length, 1, "with a cwd it can, and the script is not there");
+  });
+
   it("is pinned to a repository by --repository in either spelling", () => {
     assert.equal(entryPinsRepository({ command: "node", args: ["x", "--repository", "/r"] }), true);
     assert.equal(entryPinsRepository({ command: "node", args: ["x", "--repository=/r"] }), true);

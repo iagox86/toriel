@@ -7,7 +7,7 @@
 // somewhere else on purpose (their own clone of a server, run from src/) is left alone.
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import type { McpServerConfig } from "../pi/extensions/lib/mcp-config.ts";
 import { NODE_MODULES_DIR } from "./bundled-packages.ts";
 
@@ -58,14 +58,43 @@ export function bundledServerEntry(server: BundledServer, root: string = NODE_MO
   return { command: "node", args: [bundledServerFile(server, root)], exposure: "direct" };
 }
 
-/** The script a `node <script>` entry runs, or undefined for an entry that is not that shape (a URL, another runner). */
+/** node options that take the next argument as their value (`node -r pre script.js`: `pre` is not the script). */
+const VALUE_OPTIONS: ReadonlySet<string> = new Set(["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions", "--env-file", "--input-type", "--title"]);
+/** node options whose value is the program itself: there is no script file to look at. */
+const CODE_OPTIONS: ReadonlySet<string> = new Set(["-e", "--eval", "-p", "--print"]);
+
+/**
+ * The script file a `node <script>` entry runs, or undefined when there is nothing to judge: an entry that is not that shape (a URL,
+ * another runner), code given with -e, or a relative path whose directory is unknowable. A relative script is the server's cwd's, so
+ * it is looked for there when the entry sets `cwd`; without one the server's own cwd is not something doctor can know. Silence beats
+ * a false alarm about an entry that works.
+ */
 export function entryScript(entry: McpServerConfig): string | undefined {
   const runner = entry.command?.split("/").pop();
   if (runner !== "node" || entry.args === undefined) {
     return undefined;
   }
-  const script = entry.args.find((a) => !a.startsWith("-"));
-  return script === undefined ? undefined : expandHome(script);
+  let script: string | undefined;
+  for (let i = 0; i < entry.args.length; i++) {
+    const arg = entry.args[i] as string;
+    if (CODE_OPTIONS.has(arg)) {
+      return undefined;
+    }
+    if (VALUE_OPTIONS.has(arg)) {
+      i++; // its value is not the script
+    } else if (!arg.startsWith("-")) {
+      script = arg;
+      break;
+    }
+  }
+  if (script === undefined) {
+    return undefined;
+  }
+  const path = expandHome(script);
+  if (isAbsolute(path)) {
+    return path;
+  }
+  return entry.cwd === undefined ? undefined : resolve(expandHome(entry.cwd), path);
 }
 
 /** Whether the entry pins the server to one repository (`--repository <path>` or `--repository=<path>`). */

@@ -774,6 +774,43 @@ describe("doctor checks", () => {
       assert.match(bundled(other)[0]?.message ?? "", /--repository/);
     });
 
+    it("the git fix and an exposure fix on the same mcp.yaml share one backup, and it holds the original", () => {
+      const s = setup({ gitMcp: "none" });
+      const original = "# mine\nservers:\n  busy:\n    command: x\n";
+      fs.writeFileSync(s.mcpFile, original);
+      const opts = { ...s.opts, startup: [], mcpUsage: () => ({ sessions: 20, byServer: { busy: 10 }, declared: {} }) };
+      const group = plannedFixes(runDoctor(opts)).filter((g) => g.file === s.mcpFile);
+      assert.equal(group.length, 1);
+      assert.equal(group[0]?.fixes.length, 2, "the git entry and the exposure of busy");
+      const backup = applyFixes(s.mcpFile, group[0]?.fixes ?? [], new Date(2026, 11, 3, 9, 0, 0));
+      const baks = fs.readdirSync(path.dirname(s.mcpFile)).filter((f) => f.startsWith("mcp.yaml.bak-"));
+      assert.equal(baks.length, 1, "one backup, not one per fix");
+      assert.equal(fs.readFileSync(backup as string, "utf8"), original, "and it is the file as it was before either fix");
+      const now = JSON.parse(JSON.stringify(readMcpYaml(s.mcpFile).servers));
+      assert.equal(now.busy.exposure, "direct");
+      assert.equal(now.git.command, "node");
+    });
+
+    it("an mcp.yaml that is not valid YAML is not changed by the fix, and no backup is left behind", () => {
+      const s = setup({ gitMcp: "none" });
+      fs.writeFileSync(s.mcpFile, "servers: [unclosed\n");
+      const [f] = missingGit(s);
+      assert.ok(f?.fix?.custom, "the entry is offered: the file's problem is the mcp-yaml finding's to say");
+      assert.throws(() => f?.fix?.custom?.apply(new Date(2026, 11, 3, 9, 0, 0)));
+      assert.equal(fs.readFileSync(s.mcpFile, "utf8"), "servers: [unclosed\n");
+      assert.deepEqual(fs.readdirSync(path.dirname(s.mcpFile)).filter((n) => n.startsWith("mcp.yaml.bak-")), []);
+    });
+
+    it("a git entry mcp.yaml has but cannot use is not offered a second one over it: a note that points at the entry", () => {
+      const s = setup({ gitMcp: "none" });
+      fs.writeFileSync(s.mcpFile, "servers:\n  git:\n    exposure: direct\n");
+      const [f] = missingGit(s);
+      assert.equal(f?.fix, undefined);
+      assert.match(f?.message ?? "", /the entry there is not usable \(see the mcp\.yaml finding\)/);
+      assert.match(f?.manual ?? "", /the "git" entry in .*mcp\.yaml is yours and doctor will not overwrite it/);
+      assert.equal(collectFindings(s.opts).filter((x) => x.id === "mcp-yaml").length, 1, "and the entry's own problem is reported");
+    });
+
     it("checks the claude server only when there is an entry for it, and does not mind a repository argument", () => {
       assert.deepEqual(bundled(setup({})), [], "no claude entry: nothing asks for one");
       const dead = bundled(setup({ mcpExtra: { "claude-code": { command: "node", args: ["/nowhere/claude/src/index.ts"] } } }));
