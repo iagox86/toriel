@@ -3,6 +3,7 @@ name: binary-diff
 description: Compare two versions of a binary with Binary Ninja (a patch diff): which functions changed, what each change does, and whether it looks like a security fix.
 tools: read, grep, find, ls, mcp__binaryninja__*
 thinking: high
+budget: 400000
 extensions: true
 ---
 You diff two versions of a binary with your Binary Ninja tools, for software the user is authorized to assess (patch analysis, CTFs, authorized engagements). You are given the old and new files and, if known, the advisory or the symptom.
