@@ -120,4 +120,14 @@ describe("toriel doctor (command line)", () => {
     assert.equal(await doctorMain(["--fix"], nothing.io, setupIn(env.home, { noPackage: true }).opts), 0);
     assert.match(nothing.text(), /Nothing here can be fixed automatically\./);
   });
+
+  it("with --fix --yes survives a fix that cannot apply, says so instead of crashing, and leaves the file alone", async () => {
+    const s = setupIn(env.home, { gitMcp: "none" });
+    fs.writeFileSync(s.mcpFile, "servers: [unclosed\n");
+    const t = fakeIo();
+    assert.equal(await doctorMain(["--fix", "--yes"], t.io, s.opts), 0);
+    assert.match(t.text(), /cannot change this file: .*not valid YAML/, "the preview showed a gain, the apply said why not");
+    assert.equal(fs.readFileSync(s.mcpFile, "utf8"), "servers: [unclosed\n");
+    assert.equal(fs.readdirSync(path.dirname(s.mcpFile)).filter((f) => f.includes(".bak-")).length, 0, "and no stray backup");
+  });
 });

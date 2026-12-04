@@ -119,7 +119,15 @@ export async function doctorMain(args: readonly string[], io: DoctorIo, opts: Do
       io.write("Not applied.\n");
       continue;
     }
-    const backup = doctor.applyFixes(file, fixes);
+    let backup: string | undefined;
+    try {
+      backup = doctor.applyFixes(file, fixes);
+    } catch (err) {
+      // a fix the preview could not foresee (a file that turned out invalid, an entry added by a fix just before): not a crash, the next file goes on
+      // not errText from util.ts: this file may import nothing but node modules and preflight (see the header)
+      io.write(`  cannot change this file: ${err instanceof Error ? err.message : err}\n`);
+      continue;
+    }
     io.write(`Applied.${backup ? ` The original is at ${backup}` : ""}\n`);
   }
   const after = doctor.runDoctor(options);

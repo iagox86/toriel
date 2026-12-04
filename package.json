@@ -14,6 +14,8 @@
     "cron-parser": "^5.10.3",
     "pi-hermes-memory": "0.11.0",
     "pi-web-access": "0.48.0",
+    "toriel-claude-mcp": "github:iagox86/toriel-claude-mcp",
+    "toriel-git-mcp": "github:iagox86/toriel-git-mcp",
     "yaml": "^2.9.0"
   },
   "devDependencies": {

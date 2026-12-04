@@ -49,6 +49,12 @@ export interface Over {
   noWeb?: boolean;
   /** Leave every bundled package out of toriel's node_modules (an install that did not run). */
   noBundled?: boolean;
+  /** Leave the bundled MCP servers (toriel-git-mcp, toriel-claude-mcp) out of toriel's node_modules, as an install from before ticket 294 would. */
+  noBundledServers?: boolean;
+  /** What the git entry runs: the bundled copy (default), or this script path (a clone the user keeps). */
+  gitScript?: string;
+  /** Extra arguments after the git entry's script (`--repository x`). */
+  gitArgs?: string[];
   /** Add the web package to pi's own packages, as a user who installed it themselves has. */
   userWeb?: boolean;
   /** Same for the gdb and binaryninja servers (the debug and re-* agents). */
@@ -75,10 +81,20 @@ export function setup(home: string, over: Over = {}) {
     mk(path.join(agentDir, "extensions"));
     fs.symlinkSync("/nowhere", path.join(agentDir, "extensions", "toriel-agents.ts"));
   }
+  // the packages toriel carries: a directory each in a stand-in node_modules; the MCP servers have their entry point too
+  const bundledRoot = path.join(base, "bundled");
+  mk(bundledRoot);
+  const serverScript = (pkg: string) => path.join(bundledRoot, pkg, "dist", "index.js");
+  if (!over.noBundledServers) {
+    for (const pkg of ["toriel-git-mcp", "toriel-claude-mcp"]) {
+      mk(path.dirname(serverScript(pkg)));
+      fs.writeFileSync(serverScript(pkg), "");
+    }
+  }
   if (over.gitMcp !== "none" && !over.noPiDir) {
     mk(agentDir);
-    const server = (exposure: string | undefined) => ({ command: "node", args: ["x"], ...(exposure === "default" ? {} : { exposure: exposure ?? "direct" }) });
-    const mcpServers: Record<string, unknown> = { git: server(over.gitMcp) };
+    const server = (exposure: string | undefined, args: string[] = ["x"]) => ({ command: "node", args, ...(exposure === "default" ? {} : { exposure: exposure ?? "direct" }) });
+    const mcpServers: Record<string, unknown> = { git: server(over.gitMcp, [over.gitScript ?? serverScript("toriel-git-mcp"), ...(over.gitArgs ?? [])]) };
     for (const [name, exposure] of [["gdb", over.gdbMcp], ["binaryninja", over.bnMcp]] as const) {
       if (exposure !== "none") {
         mcpServers[name] = server(exposure);
@@ -91,9 +107,6 @@ export function setup(home: string, over: Over = {}) {
     mk(agentDir);
     fs.writeFileSync(path.join(agentDir, "mcp.json"), JSON.stringify(over.piMcpJson));
   }
-  // the packages toriel carries: a directory each in a stand-in node_modules
-  const bundledRoot = path.join(base, "bundled");
-  mk(bundledRoot);
   for (const pkg of BUNDLED_PACKAGES) {
     if (!over.noBundled && !(over.noWeb && pkg.name === "pi-web-access")) {
       mk(path.join(bundledRoot, pkg.name));

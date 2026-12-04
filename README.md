@@ -152,7 +152,9 @@ server's tools are deferred by default: the agent finds them with `tool_search` 
 them and calls them directly, so the system prompt stays the same size whatever you connect.
 `exposure: direct` declares a server's tools up front (agent profiles' servers always are),
 and pi's codemode tool is off unless the `codemode` setting turns it on. `/mcp explore`
-writes a skill per server (above) and the doctor says when one has gone stale. Details:
+writes a skill per server (above) and the doctor says when one has gone stale.
+`toriel-git-mcp` and `toriel-claude-mcp` come with toriel (`npm install`), and
+`toriel doctor --fix` adds the `git` entry for you. Details:
 "MCP servers" in [docs/reference.md](docs/reference.md).
 
 ### Checks after edits
