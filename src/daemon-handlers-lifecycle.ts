@@ -102,6 +102,7 @@ export async function handlePrompt(
     // a name for a session that has none: decided here (unique), checked in the background once it is up
     const wanted = cmd.name && !s.sessionName ? ctx.naming.claim(s, cmd.name, { source: "spawn" }) : undefined;
     const target = s;
+    const resumed = Boolean(cmd.sessionFile ?? target.sessionFile);
     await startOnce(target, async () => {
       try {
         await ctx.children.start(target, { sessionFile: cmd.sessionFile, name: wanted ?? cmd.name });
@@ -114,6 +115,10 @@ export async function handlePrompt(
       }
       ctx.hub.broadcastSessions();
       await sendHistory(ctx, socket, target);
+      if (resumed) {
+        // ticket 390: a prompt that beats the MCP connect makes pi drop the tools the transcript had loaded
+        await ctx.children.awaitMcpReady(target);
+      }
     });
   }
   if (cmd.command && !cmd.images?.length) {

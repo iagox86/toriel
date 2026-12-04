@@ -42,6 +42,8 @@ import { MCP_PENDING_COMMAND, MCP_PENDING_MARK } from "../pi/extensions/lib/mcp-
 export const MCP_STATUS_GRACE_MS = 3_000;
 /** How long an /mcp question waits at all: past pi's 60s connect timeout, so a stuck connect has failed by then. */
 export const MCP_STATUS_CAP_MS = 75_000;
+/** How long the first prompt to a resumed session waits for its MCP servers to connect (ticket 390). */
+export const MCP_READY_CAP_MS = 45_000;
 
 export interface SlashCommand {
   name: string;
@@ -555,6 +557,31 @@ export class ChildManager {
       throw new Error("session is not active");
     }
     return this.mcp.ask(s.id, child, graceMs, capMs);
+  }
+
+  /**
+   * Wait (bounded) until a freshly started child has finished connecting its MCP servers (ticket 390). pi restores the tools a
+   * resumed transcript had loaded with `tool_search` only for servers that have registered; a prompt that starts a run before
+   * that drops the rest for good (a toolsRemoved entry), and the model then calls tools that no longer exist and gets empty turns.
+   * Asking pi's own /mcp holds until every server has connected or failed, and skips toriel's early "still connecting" answer
+   * (the grace is set past the cap). Never throws: a child without /mcp, a stuck server or a timeout just lets the prompt go.
+   */
+  async awaitMcpReady(s: DaemonSession, capMs = MCP_READY_CAP_MS): Promise<void> {
+    const child = s.child;
+    if (!child) {
+      return;
+    }
+    const began = Date.now();
+    try {
+      const commands = await child.getCommands();
+      if (!commands.some((c) => c.name === "mcp")) {
+        return;
+      }
+      await this.mcp.ask(s.id, child, capMs + 1, capMs);
+      log(`session ${s.id}: MCP servers ready ${Date.now() - began}ms after start`);
+    } catch (err) {
+      log(`session ${s.id}: not waiting on MCP servers any longer (${Date.now() - began}ms): ${errText(err)}`);
+    }
   }
 
   /** The /mcp question and its swallow tap of a stopped or dead child are gone with it: a new ask meets the new child (and keeps its notices), an asker in flight reads why. */
