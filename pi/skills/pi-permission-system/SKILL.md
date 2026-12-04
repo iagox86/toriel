@@ -17,7 +17,7 @@ Every toriel session runs under `@gotgenes/pi-permission-system`. What it asks, 
 
 - Global: `~/.pi/agent/extensions/pi-permission-system/config.json` (the directory `PI_CODING_AGENT_DIR` names, when that is set, replaces `~/.pi/agent`).
 - Project: `<cwd>/.pi/extensions/pi-permission-system/config.json`, loaded only in a project pi reports as trusted. Later scopes win: global, then project, then an agent profile's own frontmatter.
-- Rules live under the `permission` key. The file is JSON (no comments), and the package fails closed on an invalid project file (every allow turns into ask), so keep the edit small and valid.
+- Rules live under the `permission` key. The file is JSON, and any `//` or `/* */` comments it has are stripped when it is read, so keep them. The package fails closed on an invalid project file (every allow turns into ask), so keep the edit small and valid.
 - The file is a protected path: editing it makes the permission system ask the user, by design. You propose the exact edit and the user approves it; do not look for a way around the prompt.
 
 ## MCP rules
@@ -32,7 +32,7 @@ An MCP tool is called `mcp__<server>__<tool>` (every character outside letters, 
 | `"myserver:*"`, `"myserver_*"` | every tool of that server |
 | `"*"` | every MCP call |
 
-The last matching rule wins, so write the broad rule first and the exception after it. A call no rule matches falls back to the config's top-level `"*"` entry, so check what that is before assuming "no rule" means allowed.
+The last matching rule wins, so write the broad rule first and the exception after it. A call no rule matches falls back to the universal fallback, the `"*"` key of the `permission` object (an omitted one means ask), so check what it says before assuming "no rule" means allowed.
 
 Gate one server behind a prompt:
 

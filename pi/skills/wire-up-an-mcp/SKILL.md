@@ -27,7 +27,7 @@ The user types `/mcp list` (state and skill per server) or `/mcp status <name>` 
 
 ## 4. Choose how its tools are exposed
 
-An entry with no `exposure` is `deferred`: its tools reach you only after you load them with `tool_search`, and cost nothing until used. A server most sessions use is cheaper `direct` (declared at once; the schemas are resent from the prompt cache). The user sets `exposure:` in `mcp.yaml`; `toriel doctor` recommends one from real usage later. Optional entry keys worth knowing: `readOnly: true` (the tools change nothing, so plan mode lets them run), `whenUp` (do not fail the session when an app is down).
+An entry with no `exposure` is `deferred`: its tools reach you only after you load them with `tool_search`, and cost nothing until used. A server most sessions use is cheaper `direct` (declared at once; the schemas are resent from the prompt cache). The user sets `exposure:` in `mcp.yaml`; `toriel doctor` recommends one from real usage later. Optional entry keys worth knowing: `readOnly: true` (the tools change nothing, so plan mode lets them run), `whenUp` (registered only while it answers at its URL, so a down app is a server that is missing, not a failed session).
 
 ## 5. Write the server's skill
 
