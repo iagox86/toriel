@@ -78,9 +78,17 @@ export function transcriptOf(file: string, maxChars = DEFAULT_TRANSCRIPT_CHARS):
   return { text: clipMiddle(parts.join("\n"), maxChars), messages: parts.length };
 }
 
+/**
+ * Model output is drawn to the terminal as it is, and text the model read (a paste, a transcript) can make it emit escape
+ * sequences: every control character becomes a space, except the newline (and tab) a multi-line reply keeps.
+ */
+export function stripControls(text: string): string {
+  return text.replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, " ");
+}
+
 /** First non-empty line of the model's reply, unquoted and capped. */
 export function cleanSummary(raw: string): string {
-  const line = raw.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
+  const line = stripControls(raw).split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
   const unquoted = line.replace(/^["'`]+|["'`]+$/g, "").trim();
   return unquoted.length > MAX_LINE ? `${unquoted.slice(0, MAX_LINE - 3)}...` : unquoted;
 }
@@ -130,6 +138,10 @@ export interface SummarizerOptions {
 /** Run pi once in print mode over `transcript`; rejects with pi's stderr on failure. */
 export function runSummarizer(opts: SummarizerOptions): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (opts.signal?.aborted) {
+      reject(new Error("cancelled")); // before anything is spawned
+      return;
+    }
     const childEnvVars: NodeJS.ProcessEnv = { ...process.env, TORIEL_CHILD: "1" };
     // a daemon started inside a scoped session must not leak its scope into these side children
     delete childEnvVars.TORIEL_SCOPE_ROOT;
@@ -159,19 +171,21 @@ export function runSummarizer(opts: SummarizerOptions): Promise<string> {
     );
     let out = "";
     let err = "";
+    // every way out (timeout, abort, error, close) ends the timer and the abort listener
+    const cleanup = () => {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
+    };
     const timer = setTimeout(() => {
+      cleanup();
       child.kill("SIGKILL");
       reject(new Error(`${opts.model} timed out after ${Math.round((opts.timeoutMs ?? SUMMARY_TIMEOUT_MS) / 1000)}s`));
     }, opts.timeoutMs ?? SUMMARY_TIMEOUT_MS);
     const onAbort = () => {
-      clearTimeout(timer);
+      cleanup();
       child.kill("SIGKILL");
       reject(new Error("cancelled"));
     };
-    if (opts.signal?.aborted) {
-      onAbort();
-      return;
-    }
     opts.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
@@ -182,13 +196,12 @@ export function runSummarizer(opts: SummarizerOptions): Promise<string> {
       err += d;
     });
     child.on("error", (e) => {
-      clearTimeout(timer);
+      cleanup();
       reject(e);
     });
     child.on("close", (code) => {
-      clearTimeout(timer);
-      opts.signal?.removeEventListener("abort", onAbort);
-      const summary = opts.multiline ? out.trim() : cleanSummary(out);
+      cleanup();
+      const summary = opts.multiline ? stripControls(out).trim() : cleanSummary(out);
       if (code === 0 && summary) {
         resolve(summary);
       } else if (code === 0) {

@@ -109,6 +109,24 @@ describe("a paste's tl;dr (ticket 394)", () => {
     assert.deepEqual(t.rows([marker(1, "text")]), []);
   });
 
+  it("remembers a paste by the text the model saw, and forgets old failures too", async () => {
+    const f = fake();
+    const t = new PasteTldr(f.summarize, () => {});
+    const huge = "y".repeat(200_000);
+    t.sync([marker(1, huge)]);
+    assert.ok((f.calls[0]?.text.length ?? 0) < 5000);
+    f.calls[0]?.resolve("a note");
+    await tick();
+    assert.equal(t.rows([marker(1, huge)]).length, 1);
+    for (let i = 0; i < 35; i++) {
+      t.sync([marker(1, `fail ${i}`)]);
+      f.calls.at(-1)?.reject(new Error("no"));
+      await tick();
+    }
+    t.sync([marker(1, "fail 0")]);
+    assert.equal(f.calls.length, 37, "the oldest failure fell out of the cap, so that text is asked about again");
+  });
+
   it("remembers an answer, so a paste that comes back (undo) is not asked about again", async () => {
     const f = fake();
     const t = new PasteTldr(f.summarize, () => {});
@@ -209,9 +227,24 @@ describe("runSummarizer with a signal", () => {
     assert.ok(Date.now() - started < 5000);
   });
 
-  it("does not start work for a signal that is already aborted", async () => {
+  it("does not start work for a signal that is already aborted: nothing is spawned", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-tldr-"));
+    const marker = path.join(dir, "ran");
+    const file = path.join(dir, "cli.js");
+    fs.writeFileSync(file, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x");\n`);
     const ctl = new AbortController();
     ctl.abort();
-    await assert.rejects(runSummarizer({ piCli: slowPi(), model: "x/y", transcript: "text", timeoutMs: 30_000, signal: ctl.signal }), /cancelled/);
+    await assert.rejects(runSummarizer({ piCli: file, model: "x/y", transcript: "text", timeoutMs: 30_000, signal: ctl.signal }), /cancelled/);
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(fs.existsSync(marker), false);
+  });
+
+  it("replaces control characters in the model's answer, so an escape sequence never reaches the terminal", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-tldr-"));
+    const file = path.join(dir, "cli.js");
+    fs.writeFileSync(file, `process.stdout.write("a log \\x1b]0;pwned\\x07 of errors\\x1b[2J");\n`);
+    const out = await runSummarizer({ piCli: file, model: "x/y", transcript: "text", timeoutMs: 30_000 });
+    assert.doesNotMatch(out, /[\x00-\x1f\x7f-\x9f]/);
+    assert.match(out, /^a log/);
   });
 });

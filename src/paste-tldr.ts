@@ -34,6 +34,9 @@ export function pasteMarkers(text: string, pastes: ReadonlyMap<number, string>):
   return out;
 }
 
+/** The text the model is given for a paste, and the key its answer is remembered under. */
+const keyOf = (content: string): string => clipMiddle(content, TLDR_INPUT_CHARS);
+
 /**
  * Asks for a tl;dr of each distinct paste that is in the box, in the background, once. Nothing here blocks typing or sending: an
  * answer that never comes (no model, a timeout, a paste removed first) leaves today's marker exactly as it is.
@@ -53,7 +56,7 @@ export class PasteTldr {
 
   /** The box changed: start a call for each paste in it that has no answer yet, and drop the calls for pastes that left it. */
   sync(markers: readonly PasteMarker[]): void {
-    const present = new Set(markers.map((m) => m.content));
+    const present = new Set(markers.map((m) => keyOf(m.content)));
     for (const [content, ctl] of this.pending) {
       if (!present.has(content)) {
         ctl.abort();
@@ -72,9 +75,10 @@ export class PasteTldr {
     const rows: string[] = [];
     const seen = new Set<string>();
     for (const m of markers) {
-      const tldr = this.done.get(m.content);
-      if (tldr !== undefined && !seen.has(m.content)) {
-        seen.add(m.content);
+      const key = keyOf(m.content);
+      const tldr = this.done.get(key);
+      if (tldr !== undefined && !seen.has(key)) {
+        seen.add(key);
         rows.push(`paste #${m.id}${m.size ? ` (${m.size})` : ""}: ${tldr}`);
       }
     }
@@ -89,10 +93,11 @@ export class PasteTldr {
     this.pending.clear();
   }
 
+  /** `content` is already the capped copy (keyOf): what is asked about is what is remembered, so no multi-MB paste is held here. */
   private start(content: string): void {
     const ctl = new AbortController();
     this.pending.set(content, ctl);
-    this.summarize(clipMiddle(content, TLDR_INPUT_CHARS), ctl.signal).then(
+    this.summarize(content, ctl.signal).then(
       (tldr) => {
         if (this.pending.get(content) !== ctl) {
           return; // the paste left the box while the model was thinking
@@ -108,6 +113,9 @@ export class PasteTldr {
         if (this.pending.get(content) === ctl) {
           this.pending.delete(content);
           this.failed.add(content); // silent, and not asked again for the same text
+          if (this.failed.size > MAX_REMEMBERED) {
+            this.failed.delete(this.failed.values().next().value as string);
+          }
         }
       },
     );

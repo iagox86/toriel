@@ -136,9 +136,6 @@ class Controller {
   private readonly pasteTldr = new PasteTldr(
     async (text, signal) => {
       const settings = loadSettings().settings;
-      if (process.env.TORIEL_PASTE_TLDR === "0" || settings.pasteTldr === false) {
-        throw new Error("paste tl;dr is off");
-      }
       return await runSummarizer({ piCli: resolveChildConfig(settings).piCli, model: summaryModel(), transcript: text, prompt: TLDR_PROMPT, timeoutMs: TLDR_TIMEOUT_MS, signal });
     },
     () => {
@@ -146,6 +143,8 @@ class Controller {
       this.tui.requestRender();
     },
   );
+  /** The `pasteTldr` setting, re-read only when the settings file changes (it is asked on every keystroke while a paste is in the box). */
+  private tldrSetting: { mtime: number | null | undefined; on: boolean } = { mtime: undefined, on: true };
   /** Viewing an agent-started session: its chat box gets the accent border. */
   private childBorder = false;
   private lineageCache: { at: number; data: Lineage } = { at: 0, data: {} };
@@ -444,14 +443,26 @@ class Controller {
   /** The strip above the box: the tasks and schedules, then the tl;dr of each large paste that has one (ticket 394). */
   private drawStrip(): void {
     const width = this.tui.terminal.columns || process.stdout.columns || 80;
-    const tldr = this.switching.isOpen ? [] : this.pasteTldr.rows(this.editor.pasteMarkers()).map((l) => dim(truncateToWidth(` ${l}`, width)));
+    const tldr = this.switching.isOpen || !this.pasteTldrOn() ? [] : this.pasteTldr.rows(this.editor.pasteMarkers()).map((l) => dim(truncateToWidth(` ${l}`, width)));
     this.scheduleStrip.setText([...this.stripBase, ...tldr].join("\n"));
   }
 
   /** The box changed: ask for a tl;dr of any new paste, drop the calls for pastes that are gone, redraw the strip. Never waits. */
   private syncPastes(): void {
-    this.pasteTldr.sync(this.editor.pasteMarkers());
+    // switched off (the setting or TORIEL_PASTE_TLDR=0): no calls, and none is remembered as failed, so turning it back on works
+    this.pasteTldr.sync(this.pasteTldrOn() ? this.editor.pasteMarkers() : []);
     this.drawStrip();
+  }
+
+  private pasteTldrOn(): boolean {
+    if (process.env.TORIEL_PASTE_TLDR === "0") {
+      return false;
+    }
+    const mtime = settingsMtime();
+    if (mtime !== this.tldrSetting.mtime) {
+      this.tldrSetting = { mtime, on: loadSettings().settings.pasteTldr !== false };
+    }
+    return this.tldrSetting.on;
   }
 
   dispose(): void {
@@ -929,6 +940,10 @@ class Controller {
     const ownerKey = this.dialogOwnerKey(this.viewing);
     const view = ownerKey ? this.views.get(ownerKey) : undefined;
     if (ownerKey && view?.dialog && dialogUp && this.session.dialogKeys(view, data, ownerKey)) {
+      return true;
+    }
+    // a dialog this controller cannot answer (a subagent's, shown through the parent) must not turn Esc into "clear the draft" (ticket 392)
+    if (dialogUp && matchesKey(data, Key.escape) && this.editor.getText().length > 0) {
       return true;
     }
     if (this.historySearch.isOpen) {

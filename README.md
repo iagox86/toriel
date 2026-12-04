@@ -197,7 +197,7 @@ behaviour: "Chat bridge" in [docs/reference.md](docs/reference.md).
 this file with every setting shown commented out at its default, a comment above each saying what it does,
 so open it to see what you can change (remove the `#` to change one; one you leave alone follows
 toriel's defaults as they improve): models (`provider`, `model`, `thinking`, `summaryModel`), session behaviour
-(`steeringMode`, `autoName`, `preventSleep`, `showExternalSessions`, `trashRetentionDays`), summaries, scheduled
+(`steeringMode`, `autoName`, `pasteTldr`, `preventSleep`, `showExternalSessions`, `trashRetentionDays`), summaries, scheduled
 prompts, subagent limits, permissions, the command sandbox and an optional Chatto chat bridge (`chatto:`;
 `/publish` shows a session in a channel there, so you can follow it and answer from a phone). Edits apply to sessions started
 afterwards. Environment variables (`TORIEL_*`) override it. A `settings.json` from an earlier

@@ -63,6 +63,12 @@ describe("cleanSummary", () => {
     assert.equal(cleanSummary('\n  "Debugging the login flow"\nextra chatter'), "Debugging the login flow");
   });
 
+  it("replaces escape and other control characters, so model output cannot drive the terminal", () => {
+    const out = cleanSummary("\x1b]0;title\x07log \x1b[2Jof errors\x9b\x00");
+    assert.doesNotMatch(out, /[\x00-\x1f\x7f-\x9f]/);
+    assert.match(out, /log .*of errors/);
+  });
+
   it("caps an overlong line", () => {
     const out = cleanSummary("a".repeat(300));
     assert.equal(out.length, 100);
