@@ -2,6 +2,7 @@
 // setup it needs.
 import { appendFileSync } from "node:fs";
 import { Editor, Key, KeybindingsManager, matchesKey, setKeybindings, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+import { type PasteMarker, pasteMarkers } from "./paste-tldr.ts";
 
 /**
  * Left-arrow that carries no modifiers beyond caps/numlock lock bits: legacy
@@ -56,6 +57,8 @@ export class InputEditor extends Editor {
   capturesViewport?: () => boolean;
   /** Return true to keep a raw-input debug-log line from being written: a secret prompt's keys are the secret (ticket 388). */
   redactLog?: () => boolean;
+  /** Runs when restoreDraft has put a draft's pastes back, which onChange (fired by its setText) runs too early to see. */
+  onPastesChanged?: () => void;
   debugLog?: string;
 
   /** The open autocomplete menu's claim (pi-tui's own), or toriel's. */
@@ -78,6 +81,12 @@ export class InputEditor extends Editor {
     const inner = this as unknown as PasteState;
     inner.pastes = new Map(draft.pastes);
     inner.pasteCounter = draft.pasteCounter;
+    this.onPastesChanged?.();
+  }
+
+  /** The large pastes in the box now, as markers with their content (ticket 394). */
+  pasteMarkers(): PasteMarker[] {
+    return pasteMarkers(this.getText(), (this as unknown as PasteState).pastes);
   }
 
   /** Replace the up/down history with `texts` (oldest first). */

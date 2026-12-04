@@ -123,6 +123,8 @@ export interface SummarizerOptions {
   prompt?: string;
   /** Keep the whole reply, trimmed, instead of its first line capped at one summary line. */
   multiline?: boolean;
+  /** Kill the run and reject when this aborts (the answer is no longer wanted). */
+  signal?: AbortSignal;
 }
 
 /** Run pi once in print mode over `transcript`; rejects with pi's stderr on failure. */
@@ -161,6 +163,16 @@ export function runSummarizer(opts: SummarizerOptions): Promise<string> {
       child.kill("SIGKILL");
       reject(new Error(`${opts.model} timed out after ${Math.round((opts.timeoutMs ?? SUMMARY_TIMEOUT_MS) / 1000)}s`));
     }, opts.timeoutMs ?? SUMMARY_TIMEOUT_MS);
+    const onAbort = () => {
+      clearTimeout(timer);
+      child.kill("SIGKILL");
+      reject(new Error("cancelled"));
+    };
+    if (opts.signal?.aborted) {
+      onAbort();
+      return;
+    }
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d: string) => {
@@ -175,6 +187,7 @@ export function runSummarizer(opts: SummarizerOptions): Promise<string> {
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
       const summary = opts.multiline ? out.trim() : cleanSummary(out);
       if (code === 0 && summary) {
         resolve(summary);

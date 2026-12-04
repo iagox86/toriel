@@ -41,6 +41,7 @@ export const SETTINGS_TEMPLATE: readonly Group[] = [
     entries: [
       { key: "steeringMode", value: "all", comment: ["How messages sent while the agent is working are delivered:", '"all" = together at the next turn boundary, "one-at-a-time" = pi\'s own default of one per turn.'] },
       { key: "autoName", value: true, comment: ["Name a session nobody named from its first message, with the summary model, when its first turn ends.", "A failure only leaves the session unnamed. Names you set yourself are never replaced."] },
+      { key: "pasteTldr", value: true, comment: ["Show a one-line tl;dr under the chat box for each large paste in it, from the summary model (the message keeps the whole paste).", "A failure shows nothing. false = no model call for pastes."] },
       { key: "preventSleep", value: true, comment: ["Keep the machine from sleeping while a session is working or a scheduled run is near (needs systemd-inhibit)."] },
       { key: "showExternalSessions", value: false, comment: ["List sessions toriel never ran (plain pi, other instances) in the switcher. /external flips it for one run."] },
       { key: "fileFreshness", value: true, comment: ["Refuse an edit or write of a file the agent has not read, or that changed since it did (read when a session starts). false = pi's own behavior."] },

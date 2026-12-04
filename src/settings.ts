@@ -97,6 +97,8 @@ export interface TorielSettings {
   summaryModel?: string;
   /** Name an unnamed session from its first message with the summary model once its first turn ends (default true; a failure leaves it unnamed). */
   autoName?: boolean;
+  /** Show a one-line tl;dr, from the summary model, under the chat box for each large paste in it (default true; ticket 394). */
+  pasteTldr?: boolean;
   /** Re-summarize changed sessions this often while toriel is open (default 60; 0 = never). */
   summaryIntervalMinutes?: number;
   /** A summary is refreshed once its session has this many new messages (default 6). */
@@ -189,7 +191,7 @@ export function settingsMtime(file: string = settingsFile()): number | null {
 }
 
 const NUMBER_KEYS = ["summaryIntervalMinutes", "summaryMinNewMessages", "scheduleUsagePause", "scheduleDailyLimit", "permissionGrantLimit", "trashRetentionDays", "subagentMaxConcurrent", "subagentMaxDepth", "subagentMaxSpawns", "subagentBudgetTokens", "subagentKeepMinutes", "subagentIdleMinutes", "subagentMaxMinutes"] as const;
-const BOOLEAN_KEYS = ["warnNoPermissionSystem", "preventSleep", "showExternalSessions", "autoName", "fileFreshness", "permissionNotifications", "permissionNotificationsCritical", "codemode", "tips"] as const;
+const BOOLEAN_KEYS = ["warnNoPermissionSystem", "preventSleep", "showExternalSessions", "autoName", "pasteTldr", "fileFreshness", "permissionNotifications", "permissionNotificationsCritical", "codemode", "tips"] as const;
 /** Number settings where 0 is a meaningful "off". */
 const ZERO_OK: readonly string[] = ["summaryIntervalMinutes", "scheduleUsagePause", "trashRetentionDays", "subagentKeepMinutes", "subagentIdleMinutes", "subagentMaxMinutes"];
 /** The shortest and longest a prompt may wait before it is denied for nobody answering it (ticket 88). */

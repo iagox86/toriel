@@ -42,7 +42,9 @@ import { RewindPicker } from "./rewind-picker.ts";
 import { CommandAutocomplete } from "./autocomplete.ts";
 import { HistorySearch } from "./history-search.ts";
 import { SecretPrompt } from "./secret-prompt.ts";
-import { loadSettings, settingsMtime } from "./settings.ts";
+import { loadSettings, resolveChildConfig, settingsMtime } from "./settings.ts";
+import { PasteTldr, TLDR_PROMPT, TLDR_TIMEOUT_MS } from "./paste-tldr.ts";
+import { runSummarizer, summaryModel } from "./summarize.ts";
 import { loadCommands, mergeHistory, recordCommand, trimCommands } from "./history.ts";
 import { rewindTargets } from "./rewind.ts";
 import { guardClicks } from "./click-guard.ts";
@@ -128,6 +130,22 @@ class Controller {
   /** "FORK of X" above the chat box while viewing a child session; empty otherwise. */
   banner = new Text("", 0, 0);
   scheduleStrip = new Text("", 0, 0);
+  /** The task and schedule rows of scheduleStrip; the paste tl;dr rows (ticket 394) are added under them. */
+  private stripBase: string[] = [];
+  /** A one-line tl;dr per large paste in the box, from the summary model, in the background. */
+  private readonly pasteTldr = new PasteTldr(
+    async (text, signal) => {
+      const settings = loadSettings().settings;
+      if (process.env.TORIEL_PASTE_TLDR === "0" || settings.pasteTldr === false) {
+        throw new Error("paste tl;dr is off");
+      }
+      return await runSummarizer({ piCli: resolveChildConfig(settings).piCli, model: summaryModel(), transcript: text, prompt: TLDR_PROMPT, timeoutMs: TLDR_TIMEOUT_MS, signal });
+    },
+    () => {
+      this.drawStrip();
+      this.tui.requestRender();
+    },
+  );
   /** Viewing an agent-started session: its chat box gets the accent border. */
   private childBorder = false;
   private lineageCache: { at: number; data: Lineage } = { at: 0, data: {} };
@@ -306,12 +324,14 @@ class Controller {
     // Setting onChange here only - the switcher filter must not swap it, or a switcher visit
     // would leave the hook undefined and silence wake-on-type until restart.
     this.editor.onChange = (text) => {
+      this.syncPastes();
       if (this.switching.filter.live) {
         this.switching.filter.liveText(text);
         return;
       }
       this.wakeOnType.onText(text);
     };
+    this.editor.onPastesChanged = () => this.syncPastes();
     this.editor.onKey = (data) => this.keys(data);
     // the page keys of an open info panel scroll it, not the transcript behind it (ticket 385)
     this.editor.capturesViewport = () => this.infoPanel.isOpen && !this.dialogOpen();
@@ -421,7 +441,21 @@ class Controller {
     this.notify(mouseNotice(next, changed));
   }
 
+  /** The strip above the box: the tasks and schedules, then the tl;dr of each large paste that has one (ticket 394). */
+  private drawStrip(): void {
+    const width = this.tui.terminal.columns || process.stdout.columns || 80;
+    const tldr = this.switching.isOpen ? [] : this.pasteTldr.rows(this.editor.pasteMarkers()).map((l) => dim(truncateToWidth(` ${l}`, width)));
+    this.scheduleStrip.setText([...this.stripBase, ...tldr].join("\n"));
+  }
+
+  /** The box changed: ask for a tl;dr of any new paste, drop the calls for pastes that are gone, redraw the strip. Never waits. */
+  private syncPastes(): void {
+    this.pasteTldr.sync(this.editor.pasteMarkers());
+    this.drawStrip();
+  }
+
   dispose(): void {
+    this.pasteTldr.dispose();
     this.link.close(); // first: a closing socket must not start a reconnect
     this.session.dispose();
     process.stdout.write(OSC_RESET_BG);
@@ -1439,7 +1473,8 @@ class Controller {
     const staleMs = meta?.tasksStaleSince ? Date.now() - meta.tasksStaleSince : 0;
     const taskRows = meta?.tasks && !this.switching.isOpen ? taskStripLines(meta.tasks, 6, staleMs).map((l) => (l.startsWith("▸") && staleMs < STALE_AFTER_MS ? accent : dim)(truncateToWidth(` ${l}`, width))) : [];
     const scheduleRows = meta?.scheduleLines?.length && !this.switching.isOpen ? meta.scheduleLines.map((l) => dim(truncateToWidth(` ${l}`, width))) : [];
-    this.scheduleStrip.setText([...taskRows, ...scheduleRows].join("\n"));
+    this.stripBase = [...taskRows, ...scheduleRows];
+    this.drawStrip();
     this.childBorder = !!rel && !this.switching.isOpen;
     const costOf = (id: string): number => [...this.sessions.values()].find((m) => m.sessionId === id)?.cost ?? 0;
     const status = buildStatusLine({
