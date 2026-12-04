@@ -42,8 +42,11 @@ import { MCP_PENDING_COMMAND, MCP_PENDING_MARK } from "../pi/extensions/lib/mcp-
 export const MCP_STATUS_GRACE_MS = 3_000;
 /** How long an /mcp question waits at all: past pi's 60s connect timeout, so a stuck connect has failed by then. */
 export const MCP_STATUS_CAP_MS = 75_000;
-/** How long the first prompt to a resumed session waits for its MCP servers to connect (ticket 390). */
-export const MCP_READY_CAP_MS = 45_000;
+/** How long the first prompt to a resumed session waits for its MCP servers to connect (ticket 390): the /mcp question's bound, so pi's
+ *  answer is never beaten and a late one never leaks past a given-up tap. pi answers an /mcp within its per-server connect timeout
+ *  (60s): the extension holds the answer on `Promise.all` of every server's connect attempt, which settles connected or failed,
+ *  failures swallowed at `getClient` (pi's dist/extensions/mcp/index.js:999 and :495), so the answer lands by about 60s. */
+export const MCP_READY_CAP_MS = MCP_STATUS_CAP_MS;
 
 export interface SlashCommand {
   name: string;
@@ -565,6 +568,11 @@ export class ChildManager {
    * that drops the rest for good (a toolsRemoved entry), and the model then calls tools that no longer exist and gets empty turns.
    * Asking pi's own /mcp holds until every server has connected or failed, and skips toriel's early "still connecting" answer
    * (the grace is set past the cap). Never throws: a child without /mcp, a stuck server or a timeout just lets the prompt go.
+   *
+   * Who may call this: only the start path itself (handlePrompt's startOnce), while no /mcp question can be in flight for this
+   * child yet - mcpStatus needs a live child, and this child went live inside this very start, so no other asker exists and a
+   * pending-list answer can never settle this ask early (only the asker's own grace sends the pending command, and this
+   * asker's grace is past its cap). A future caller that violates that would need its own suppression first.
    */
   async awaitMcpReady(s: DaemonSession, capMs = MCP_READY_CAP_MS): Promise<void> {
     const child = s.child;

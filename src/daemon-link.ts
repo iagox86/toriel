@@ -15,6 +15,20 @@ const ALLOWED_WHEN_BLOCKED: ReadonlySet<string> = new Set(["list", "shutdown"]);
 const RECONNECT_ATTEMPTS = 20;
 const FIRST_LIST_TIMEOUT_MS = 3000;
 
+/** How long an ordinary daemon request waits for an answer. */
+export const REQUEST_TIMEOUT_MS = 30_000;
+/** How long a prompt request waits (ticket 390): it may start a child and hold for its MCP servers first (75s, `MCP_READY_CAP_MS` in
+ *  `daemon-children.ts`), and the same request also covers the child start and the history, so 15s more than the wait - past the
+ *  daemon's cap, so its own error reaches the caller instead of the request timing out first. `PROMPT_TIMEOUT_MS` is kept a plain
+ *  number rather than importing the cap: daemon-link lives in the controller, not in the daemon's module tree. The relation is
+ *  pinned by test/daemon-link.test.ts. */
+export const PROMPT_TIMEOUT_MS = 90_000;
+
+/** The default wait for a client command: prompts are the slow ones (see `PROMPT_TIMEOUT_MS`). */
+export function requestTimeoutMs(type: ClientCommand["type"]): number {
+  return type === "prompt" ? PROMPT_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
+}
+
 export interface LinkHooks {
   /** A message from the daemon (responses to `request` never get here). */
   message(msg: DaemonMessage): void;
@@ -198,7 +212,7 @@ export class DaemonLink {
   }
 
   /** Send a command with response correlation. */
-  request(cmd: DistributiveOmit<ClientCommand, "id">, timeoutMs = 30_000): Promise<unknown> {
+  request(cmd: DistributiveOmit<ClientCommand, "id">, timeoutMs = requestTimeoutMs(cmd.type)): Promise<unknown> {
     if (this.blocked && !ALLOWED_WHEN_BLOCKED.has(cmd.type)) {
       return Promise.reject(new Error(this.blocked));
     }
