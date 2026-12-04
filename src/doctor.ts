@@ -35,6 +35,7 @@ import { chatClientInstalled, readToken } from "./bridge/token.ts";
 import { onPathDirs as onPath, readJsonOr, writeFileAtomic } from "./util.ts";
 
 import { type BundledPackage, BUNDLED_PACKAGES, NODE_MODULES_DIR, packageState } from "./bundled-packages.ts";
+import { BUNDLED_SERVERS, bundledServerEntry, bundledServerInstalled, entryProblems } from "./bundled-servers.ts";
 import { normalizeTipsState, TIP_FAILURE_ALERT } from "./tips.ts";
 
 const WEB_PACKAGE = "pi-web-access";
@@ -50,7 +51,7 @@ function nameList(names: readonly string[]): string {
  * profiles themselves (ticket 384), so a profile naming a server missing here is still checked, with the generic hint.
  */
 const MCP_SERVER_HINTS: Readonly<Record<string, string>> = {
-  git: "toriel-git-mcp, started without --repository",
+  git: "toriel-git-mcp, started without --repository (toriel carries it: ticket 294)",
   gdb: "gdb-mcp, e.g. uv run gdb-mcp",
   binaryninja: "a Binary Ninja MCP server",
 };
@@ -82,6 +83,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "permission-package", level: "recommended", title: "pi-permission-system is installed and has a usable config" },
   { id: "grants-chain", level: "feature", title: 'permission grants are switched on ("toriel-grants" in authorizerChain)', needsPermissionPackage: true },
   { id: "agent-servers", level: "feature", title: "every MCP server a shipped agent profile names is configured in mcp.yaml (the agents with its tools need it)" },
+  { id: "bundled-servers", level: "feature", title: "the MCP servers toriel carries (toriel-git-mcp, toriel-claude-mcp) are installed with it, and an entry for one runs a copy that exists (the git server without --repository; ticket 294)" },
   { id: "web-package", level: "feature", title: "pi-web-access is installed (the research-web and advisory-diff agents need its web tools)" },
   { id: "bundled-packages", level: "feature", title: "the pi packages toriel carries are installed with it (ask_user_question, web search, the permission gate, memory; ticket 230)" },
   { id: "mcp-skill-stale", level: "feature", title: "the skills of the configured MCP servers are fresh: re-explored by /mcp explore after the server's tools last changed and within 30 days (ticket 308)" },
@@ -363,13 +365,71 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
     const users = [...names].sort();
     const hint = MCP_SERVER_HINTS[server];
     const how = hint ? ` (${hint})` : "";
-    // a missing entry needs the server's own command/args, which are machine-specific (where it is installed, which runner), so doctor does not invent them and says so
+    const message = `the "${server}" MCP server is missing from ${mcpFile}: the ${nameList(users)} ${users.length > 1 ? "agents need" : "agent needs"} it${how}; without it ${users.length > 1 ? "they have" : "it has"} no ${server} tool`;
+    // a server toriel carries has a known path (its own node_modules), so the entry can be written (ticket 294); any other server's
+    // command/args are machine-specific (where it is installed, which runner), so doctor does not invent them and says so
+    const carried = BUNDLED_SERVERS.find((b) => toolServerName(b.name) === server);
+    if (carried !== undefined && bundledServerInstalled(carried, opts.bundledRoot)) {
+      const entry = bundledServerEntry(carried, opts.bundledRoot);
+      out.push({
+        id: "agent-servers",
+        level: "feature",
+        message: `${message}; toriel carries it (${carried.pkg})`,
+        fix: {
+          file: mcpFile,
+          summary: `add the "${carried.name}" server to ${mcpFile}, running toriel's own copy of ${carried.pkg}`,
+          edit: (c) => c,
+          custom: {
+            preview: () => `${mcpFile} would gain:\n${asAddition(renderMcpYaml({ [carried.name]: entry }).split("\n").filter((l) => !l.startsWith("#")).join("\n"))}\n(the original, if there is one, is kept as a backup).`,
+            apply: (now) => {
+              let backup: string | undefined;
+              if (existsSync(mcpFile)) {
+                backup = backupPath(mcpFile, now);
+                // a run that also advises an exposure change shares the file and its backup: keep the first copy (the original)
+                if (!existsSync(backup)) {
+                  copyFileSync(mcpFile, backup);
+                }
+              }
+              addMcpServer(mcpFile, carried.name, entry);
+              return backup;
+            },
+          },
+        },
+      });
+      continue;
+    }
     out.push({
       id: "agent-servers",
       level: "feature",
-      message: `the "${server}" MCP server is missing from ${mcpFile}: the ${nameList(users)} ${users.length > 1 ? "agents need" : "agent needs"} it${how}; without it ${users.length > 1 ? "they have" : "it has"} no ${server} tool`,
-      manual: `its command depends on where the server is installed on this machine, so add it with /mcp add or by hand${how}`,
+      message: carried !== undefined ? `${message}; toriel carries it, but ${carried.pkg} is not installed (run npm install in the toriel directory)` : message,
+      manual: carried !== undefined ? `${carried.pkg} is not installed, so doctor has no path to write: run npm install in the toriel directory (a package install), then doctor --fix adds the entry` : `its command depends on where the server is installed on this machine, so add it with /mcp add or by hand${how}`,
     });
+  }
+  // the servers toriel carries (ticket 294): the package must be installed, and an entry the user has for one must run something that is there.
+  // A copy the user pointed elsewhere on purpose (their own clone) is fine; only a dead path, or the git server pinned to one repository, is not.
+  const mcpEntries = readMcpYaml(mcpFile).servers;
+  for (const carried of BUNDLED_SERVERS) {
+    if (!bundledServerInstalled(carried, opts.bundledRoot)) {
+      out.push({
+        id: "bundled-servers",
+        level: "feature",
+        message: `${carried.pkg} is bundled with toriel but not installed in ${opts.bundledRoot ?? NODE_MODULES_DIR} (run npm install in the toriel directory); without it doctor has no bundled copy of the "${carried.name}" MCP server to point mcp.yaml at (it gives ${carried.gives})`,
+        manual: "installing the dependencies is yours to do; doctor does not run installs",
+      });
+    }
+    const name = Object.keys(mcpEntries).find((n) => toolServerName(n) === toolServerName(carried.name));
+    const entry = name === undefined ? undefined : mcpEntries[name];
+    if (name === undefined || entry === undefined || entry.enabled === false) {
+      continue; // not configured is the agent-servers check's to say; an entry switched off is the owner's choice
+    }
+    for (const problem of entryProblems(carried, entry)) {
+      out.push({
+        id: "bundled-servers",
+        level: "feature",
+        message: `the "${name}" MCP server in ${mcpFile}: ${problem}`,
+        manual: `the entry's command and arguments are yours (it may be a clone of ${carried.pkg} you keep on purpose); edit it, or /mcp remove ${name} and run doctor --fix to get toriel's own copy${carried.name === "git" ? "" : " (/mcp add)"}`,
+      });
+    }
   }
   // a deferred server's every tool_search load re-sends the conversation uncached, a declared one costs cached tokens per call: so the
   // servers most sessions use are cheaper declared, and the rest cheaper deferred (ticket 304)

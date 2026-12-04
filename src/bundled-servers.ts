@@ -1,0 +1,85 @@
+// The MCP servers toriel carries (ticket 294): toriel-git-mcp and toriel-claude-mcp are separate repositories that belong beside
+// toriel, so package.json depends on them (a GitHub dependency without a ref: package-lock.json holds the commit, so a fresh
+// `npm install` is reproducible and `npm update <name>` is the deliberate bump) and they land in toriel's own node_modules. That gives
+// every machine a known path to put in mcp.yaml, so the doctor can write the entry itself instead of asking for a machine-specific
+// command. An entry the user pointed somewhere else on purpose (their own clone of a server) is left alone.
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { McpServerConfig } from "../pi/extensions/lib/mcp-config.ts";
+import { NODE_MODULES_DIR } from "./bundled-packages.ts";
+
+export interface BundledServer {
+  /** The mcp.yaml entry name, which is also the server part of the tool ids (`mcp__git__...`). */
+  name: string;
+  /** The npm package that carries it (package.json), installed under node_modules. */
+  pkg: string;
+  /** What it gives, for the doctor. */
+  gives: string;
+  /** Started without `--repository`: toriel's agents work in many repositories, so each call names its own (`repo`). */
+  unpinned: boolean;
+}
+
+export const BUNDLED_SERVERS: readonly BundledServer[] = [
+  { name: "git", pkg: "toriel-git-mcp", gives: "git as permission-scoped tools (git_read, git_write, git_net, typed read verbs, git_add and git_commit); the code-review, git-archaeology and advisory-diff agents use it", unpinned: true },
+  { name: "claude", pkg: "toriel-claude-mcp", gives: "the Claude Code CLI as synchronous and asynchronous job tools", unpinned: false },
+];
+
+/** Where a server's entry point is inside its package. */
+const ENTRY_POINT = join("src", "index.ts");
+
+/** `~` and `~/x` as the shell would have them, so an entry written with a tilde (as `/mcp add` users do) can be looked at. */
+function expandHome(path: string): string {
+  return path === "~" ? homedir() : path.startsWith("~/") ? join(homedir(), path.slice(2)) : path;
+}
+
+/**
+ * The bundled copy's entry point. A symlinked node_modules (a git worktree of toriel shares its checkout's) is followed, so the
+ * path written into mcp.yaml is the checkout's own and does not die with the worktree.
+ */
+export function bundledServerFile(server: BundledServer, root: string = NODE_MODULES_DIR): string {
+  const file = join(root, server.pkg, ENTRY_POINT);
+  try {
+    return realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
+/** Whether `npm install` has put the server's package in place. */
+export function bundledServerInstalled(server: BundledServer, root: string = NODE_MODULES_DIR): boolean {
+  return existsSync(join(root, server.pkg, ENTRY_POINT));
+}
+
+/** The mcp.yaml entry that runs the bundled copy: declared at once, since the agents that name its tools need them on every call (ticket 298). */
+export function bundledServerEntry(server: BundledServer, root: string = NODE_MODULES_DIR): McpServerConfig {
+  return { command: "node", args: [bundledServerFile(server, root)], exposure: "direct" };
+}
+
+/** The script a `node <script>` entry runs, or undefined for an entry that is not that shape (a URL, another runner). */
+export function entryScript(entry: McpServerConfig): string | undefined {
+  const runner = entry.command?.split("/").pop();
+  if (runner !== "node" || entry.args === undefined) {
+    return undefined;
+  }
+  const script = entry.args.find((a) => !a.startsWith("-"));
+  return script === undefined ? undefined : expandHome(script);
+}
+
+/** Whether the entry pins the server to one repository (`--repository <path>` or `--repository=<path>`). */
+export function entryPinsRepository(entry: McpServerConfig): boolean {
+  return (entry.args ?? []).some((a) => a === "--repository" || a.startsWith("--repository="));
+}
+
+/** What is wrong with an entry for a bundled server, in words, or nothing. A copy the user chose elsewhere is fine so long as it is there. */
+export function entryProblems(server: BundledServer, entry: McpServerConfig): string[] {
+  const out: string[] = [];
+  const script = entryScript(entry);
+  if (script !== undefined && !existsSync(script)) {
+    out.push(`it runs ${script}, which is not there (a moved or deleted clone; the bundled copy is under toriel's node_modules once npm install has run)`);
+  }
+  if (server.unpinned && entryPinsRepository(entry)) {
+    out.push("it is started with --repository, which pins every call to one repository, while toriel's agents work in whichever one they are started in (each call names its own with repo)");
+  }
+  return out;
+}

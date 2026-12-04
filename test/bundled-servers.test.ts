@@ -1,0 +1,95 @@
+// The MCP servers toriel carries (ticket 294): where their entry points are, the mcp.yaml entry that runs them, and what is wrong with
+// an entry a user wrote.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import {
+  BUNDLED_SERVERS,
+  bundledServerEntry,
+  bundledServerFile,
+  bundledServerInstalled,
+  entryPinsRepository,
+  entryProblems,
+  entryScript,
+} from "../src/bundled-servers.ts";
+
+const git = BUNDLED_SERVERS.find((s) => s.name === "git") as (typeof BUNDLED_SERVERS)[number];
+const claude = BUNDLED_SERVERS.find((s) => s.name === "claude") as (typeof BUNDLED_SERVERS)[number];
+
+let dir: string;
+beforeEach(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-bundled-servers-"));
+});
+afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+function install(root: string, pkg: string): string {
+  const file = path.join(root, pkg, "src", "index.ts");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, "");
+  return file;
+}
+
+describe("the bundled servers", () => {
+  it("name the two packages package.json depends on, with the entry names the agents' tool ids use", () => {
+    assert.deepEqual(BUNDLED_SERVERS.map((s) => [s.name, s.pkg]), [["git", "toriel-git-mcp"], ["claude", "toriel-claude-mcp"]]);
+    const deps = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "package.json"), "utf8")).dependencies as Record<string, string>;
+    for (const s of BUNDLED_SERVERS) {
+      assert.match(deps[s.pkg] ?? "", /^github:iagox86\/toriel-(git|claude)-mcp$/, `${s.pkg} is a GitHub dependency with no ref: the lockfile holds the commit`);
+    }
+  });
+
+  it("know whether npm install put a package in place", () => {
+    assert.equal(bundledServerInstalled(git, dir), false);
+    install(dir, "toriel-git-mcp");
+    assert.equal(bundledServerInstalled(git, dir), true);
+    assert.equal(bundledServerInstalled(claude, dir), false);
+  });
+
+  it("run through the entry point of the package, following a symlinked node_modules to the checkout that holds it", () => {
+    const real = path.join(dir, "checkout", "node_modules");
+    const script = install(real, "toriel-git-mcp");
+    const worktree = path.join(dir, "worktree");
+    fs.mkdirSync(worktree);
+    fs.symlinkSync(real, path.join(worktree, "node_modules"));
+    assert.equal(bundledServerFile(git, path.join(worktree, "node_modules")), fs.realpathSync(script), "the path in mcp.yaml must outlive a worktree");
+    assert.equal(bundledServerFile(git, path.join(dir, "nothing")), path.join(dir, "nothing", "toriel-git-mcp", "src", "index.ts"), "not installed: the path it would have");
+  });
+
+  it("have an mcp.yaml entry that runs the copy with node and declares its tools at once", () => {
+    const script = install(dir, "toriel-claude-mcp");
+    assert.deepEqual(bundledServerEntry(claude, dir), { command: "node", args: [fs.realpathSync(script)], exposure: "direct" });
+  });
+});
+
+describe("an entry for a bundled server", () => {
+  it("runs the script after node, whichever path node has, with ~ expanded", () => {
+    assert.equal(entryScript({ command: "node", args: ["/a/index.ts"] }), "/a/index.ts");
+    assert.equal(entryScript({ command: "/usr/bin/node", args: ["--no-warnings", "/a/index.ts", "--hooks"] }), "/a/index.ts", "a flag before the script is skipped");
+    assert.equal(entryScript({ command: "node", args: ["~/projects/x/index.ts"] }), path.join(os.homedir(), "projects", "x", "index.ts"));
+    assert.equal(entryScript({ command: "uvx", args: ["x"] }), undefined, "another runner: not ours to read");
+    assert.equal(entryScript({ url: "http://127.0.0.1:1/mcp" }), undefined);
+    assert.equal(entryScript({ command: "node" }), undefined);
+  });
+
+  it("is pinned to a repository by --repository in either spelling", () => {
+    assert.equal(entryPinsRepository({ command: "node", args: ["x", "--repository", "/r"] }), true);
+    assert.equal(entryPinsRepository({ command: "node", args: ["x", "--repository=/r"] }), true);
+    assert.equal(entryPinsRepository({ command: "node", args: ["x", "--hooks"] }), false);
+    assert.equal(entryPinsRepository({ command: "node" }), false);
+  });
+
+  it("has a problem when its script is gone, or (git only) when it is pinned to one repository", () => {
+    const here = install(dir, "toriel-git-mcp");
+    assert.deepEqual(entryProblems(git, { command: "node", args: [here] }), []);
+    assert.deepEqual(entryProblems(git, { command: "node", args: [here, "--hooks"] }), [], "other flags are the user's");
+    const gone = entryProblems(git, { command: "node", args: [path.join(dir, "moved", "index.ts")] });
+    assert.equal(gone.length, 1);
+    assert.match(gone[0] ?? "", /^it runs .*moved.*index\.ts, which is not there/);
+    const pinned = entryProblems(git, { command: "node", args: [here, "--repository", "/r"] });
+    assert.match(pinned[0] ?? "", /started with --repository/);
+    assert.equal(entryProblems(git, { command: "node", args: [path.join(dir, "moved", "index.ts"), "--repository", "/r"] }).length, 2, "both are said");
+    assert.deepEqual(entryProblems(claude, { command: "node", args: [here, "--repository", "/r"] }), [], "the claude server takes no repository argument, so nothing to say");
+  });
+});

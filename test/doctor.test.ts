@@ -311,6 +311,7 @@ describe("doctor checks", () => {
         return { ...s.opts, checksFile, startup: [] };
       })(),
       setup({ mcpExtra: { broken: { exposure: "direct" } } }).opts,
+      setup({ noBundledServers: true }).opts,
       { ...setup({ mcpExtra: { busy: { command: "x" } } }).opts, mcpUsage: () => ({ sessions: 20, byServer: { busy: 10 }, declared: {} }) },
       { ...setup({}).opts, cacheReport: () => ({ byModel: { "litellm/local-model": { longSessions: 5, cachedCalls: 0 } } }) },
       staleSkill().opts,
@@ -694,7 +695,93 @@ describe("doctor checks", () => {
     const [f] = grade("none");
     assert.equal(f?.level, "feature");
     assert.match(f?.message ?? "", /the "git" MCP server is missing from .*mcp\.yaml: the advisory-diff, code-review and git-archaeology agents need it/);
-    assert.equal(f?.fix, undefined, "a missing entry needs the user's own command and args");
+  });
+
+  describe("the MCP servers toriel carries (ticket 294)", () => {
+    const bundled = (s: ReturnType<typeof setup>) => collectFindings(s.opts).filter((x) => x.id === "bundled-servers");
+    const missingGit = (s: ReturnType<typeof setup>) => collectFindings(s.opts).filter((x) => x.id === "agent-servers" && /"git"/.test(x.message));
+
+    it("an install with both servers and a git entry running the bundled copy has nothing to say", () => {
+      const s = setup({});
+      assert.deepEqual(bundled(s), []);
+      assert.deepEqual(missingGit(s), []);
+    });
+
+    it("a missing git entry is fixed by writing one that runs toriel's own copy, direct, as agents need it", () => {
+      const s = setup({ gitMcp: "none" });
+      const [f] = missingGit(s);
+      assert.match(f?.message ?? "", /the "git" MCP server is missing from .*mcp\.yaml: .*need it.*toriel carries it \(toriel-git-mcp\)/);
+      assert.equal(f?.manual, undefined, "the path is known, so it is a fix and not a note");
+      const script = fs.realpathSync(path.join(s.opts.bundledRoot as string, "toriel-git-mcp", "src", "index.ts"));
+      const preview = f?.fix?.custom?.preview() ?? "";
+      assert.match(preview, /mcp\.yaml would gain:[\s\S]*git:[\s\S]*command: node[\s\S]*exposure: direct/);
+      assert.ok(preview.includes(script));
+      assert.equal(fs.existsSync(s.mcpFile), false, "previewing writes nothing");
+      assert.equal(f?.fix?.custom?.apply(new Date(2026, 11, 3, 9, 0, 0)), undefined, "there was no file to back up");
+      assert.deepEqual(JSON.parse(JSON.stringify(readMcpYaml(s.mcpFile).servers.git)), { command: "node", args: [script], exposure: "direct" });
+      assert.deepEqual(missingGit(s), [], "fixed");
+      assert.deepEqual(bundled(s), [], "and what it wrote is itself fine");
+    });
+
+    it("the fix keeps what mcp.yaml already holds, comments included, and backs the file up", () => {
+      const s = setup({ gitMcp: "none" });
+      fs.writeFileSync(s.mcpFile, "# my servers\nservers:\n  other:\n    command: x\n");
+      const [f] = missingGit(s);
+      const backup = f?.fix?.custom?.apply(new Date(2026, 11, 3, 9, 0, 0));
+      assert.match(backup ?? "", /mcp\.yaml\.bak-20261203-090000$/);
+      assert.equal(fs.readFileSync(backup as string, "utf8"), "# my servers\nservers:\n  other:\n    command: x\n");
+      const text = fs.readFileSync(s.mcpFile, "utf8");
+      assert.match(text, /# my servers/);
+      assert.deepEqual(Object.keys(readMcpYaml(s.mcpFile).servers).sort(), ["git", "other"]);
+    });
+
+    it("without the package installed there is no path to write: a note, not a fix, and the package itself is reported", () => {
+      const s = setup({ gitMcp: "none", noBundledServers: true });
+      const [f] = missingGit(s);
+      assert.equal(f?.fix, undefined);
+      assert.match(f?.message ?? "", /toriel carries it, but toriel-git-mcp is not installed \(run npm install in the toriel directory\)/);
+      assert.match(f?.manual ?? "", /run npm install in the toriel directory.*then doctor --fix adds the entry/);
+      // the fixture's git entry runs the bundled copy, which is now not there either: said once more, about the entry
+      const found = bundled(setup({ noBundledServers: true }));
+      assert.equal(found.length, 3);
+      assert.match(found[0]?.message ?? "", /toriel-git-mcp is bundled with toriel but not installed in .*\(run npm install in the toriel directory\); .*"git" MCP server/);
+      assert.match(found[1]?.message ?? "", /the "git" MCP server in .*: it runs .*toriel-git-mcp.*index\.ts, which is not there/);
+      assert.match(found[2]?.message ?? "", /toriel-claude-mcp is bundled with toriel but not installed/);
+      assert.equal(found.every((x) => x.level === "feature" && x.manual !== undefined && x.fix === undefined), true);
+    });
+
+    it("a git entry running a clone the user keeps is fine; one whose script is gone, or pinned to a repository, is not", () => {
+      const clone = path.join(env.home, "clone", "src", "index.ts");
+      fs.mkdirSync(path.dirname(clone), { recursive: true });
+      fs.writeFileSync(clone, "");
+      assert.deepEqual(bundled(setup({ gitScript: clone })), [], "their own clone, there");
+      const gone = bundled(setup({ gitScript: path.join(env.home, "moved", "index.ts") }));
+      assert.equal(gone.length, 1);
+      assert.match(gone[0]?.message ?? "", /the "git" MCP server in .*mcp\.yaml: it runs .*moved.*index\.ts, which is not there/);
+      assert.match(gone[0]?.manual ?? "", /the entry's command and arguments are yours.*\/mcp remove git.*doctor --fix/);
+      for (const args of [["--repository", "/work/one"], ["--repository=/work/one"]]) {
+        const pinned = bundled(setup({ gitArgs: args }));
+        assert.equal(pinned.length, 1, args.join(" "));
+        assert.match(pinned[0]?.message ?? "", /started with --repository.*each call names its own with repo/);
+      }
+    });
+
+    it("leaves a git entry that is switched off alone, and one whose command is not node (it may be anything)", () => {
+      const off = setup({ mcpExtra: { git: { command: "node", args: ["/nowhere/index.ts", "--repository", "/x"], enabled: false } } });
+      assert.deepEqual(bundled(off), []);
+      const other = setup({ mcpExtra: { git: { command: "uvx", args: ["some-git-server", "--repository", "/x"], exposure: "direct" } } });
+      assert.equal(bundled(other).length, 1, "only the pinned repository is visible for a runner that is not node");
+      assert.match(bundled(other)[0]?.message ?? "", /--repository/);
+    });
+
+    it("checks the claude server only when there is an entry for it, and does not mind a repository argument", () => {
+      assert.deepEqual(bundled(setup({})), [], "no claude entry: nothing asks for one");
+      const dead = bundled(setup({ mcpExtra: { claude: { command: "node", args: ["/nowhere/claude/src/index.ts"] } } }));
+      assert.equal(dead.length, 1);
+      assert.match(dead[0]?.message ?? "", /the "claude" MCP server in .*: it runs \/nowhere\/claude\/src\/index\.ts, which is not there/);
+      const fine = bundled(setup({ mcpExtra: { claude: { command: "node", args: [path.join(env.home, "x.ts"), "--repository", "/x"] } } }));
+      assert.equal(fine.filter((x) => /--repository/.test(x.message)).length, 0);
+    });
   });
 
   it("does not flag a codemode server: pi's tool_search searches codemode tools like deferred ones, and toriel's sessions all have it (ticket 298)", () => {
@@ -901,7 +988,7 @@ describe("doctor report", () => {
     assert.match(text, /Required: all 5 ok/);
     assert.match(text, /Recommended: all 7 ok/);
     assert.doesNotMatch(text, / ok {7}/);
-    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(21 ok\)/);
+    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(22 ok\)/);
   });
 });
 
@@ -930,7 +1017,7 @@ describe("doctor report colours", () => {
   it("colours the compact report too, with the passing checks' count dim", () => {
     const coloured = renderDoctor(checks(), { compact: true, style: ANSI_STYLE });
     assert.match(coloured, /Required\x1b\[22m: \x1b\[32mall 5 ok\x1b\[39m/);
-    assert.match(coloured, /\x1b\[2m {2}\(21 ok\)\x1b\[22m/);
+    assert.match(coloured, /\x1b\[2m {2}\(22 ok\)\x1b\[22m/);
   });
 });
 
