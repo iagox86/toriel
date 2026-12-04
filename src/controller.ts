@@ -942,10 +942,6 @@ class Controller {
     if (ownerKey && view?.dialog && dialogUp && this.session.dialogKeys(view, data, ownerKey)) {
       return true;
     }
-    // a dialog this controller cannot answer (a subagent's, shown through the parent) must not turn Esc into "clear the draft" (ticket 392)
-    if (dialogUp && matchesKey(data, Key.escape) && this.editor.getText().length > 0) {
-      return true;
-    }
     if (this.historySearch.isOpen) {
       return this.searchKeys(data);
     }
@@ -980,6 +976,12 @@ class Controller {
     }
     if (matchesKey(data, Key.ctrl("t"))) {
       this.toggleThinking();
+      return true;
+    }
+    // a dialog this controller cannot answer (a subagent's, shown through the parent) must not turn Esc into "clear the draft"
+    // (ticket 392): every other Esc consumer above had its shot, so what is left is dropped. A ! command under such a dialog
+    // also loses its esc-abort while the box holds text; the empty-box esc still reaches the abort in session keys.
+    if (dialogUp && matchesKey(data, Key.escape) && this.editor.getText().length > 0) {
       return true;
     }
     return this.session.keys(data);
