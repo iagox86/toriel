@@ -100,7 +100,9 @@ session it stays ungrouped.
 | left / right / enter on a group | switcher | fold or unfold |
 | left / right on a parent session | switcher | fold / unfold its subagents (left on a subagent jumps up to the parent) |
 | left on an empty editor | session | back to the switcher |
-| esc | session | abort the running agent |
+| esc | session | abort the running agent; on an idle session with text in the box, clear the box (ctrl+z brings it back) |
+| ctrl+z | session | undo in the chat box: typing, a clear, a large paste |
+| (a large paste) | session | shows as `[paste #1 +37 lines]` with a one-line tl;dr of it above the box (`pasteTldr` setting); the message keeps the whole paste |
 | shift+tab | session | the mode key: normal, then auto mode (`/auto`: permission prompts are allowed without asking, except credentials, destructive commands, pushes and the like), then plan mode (`/plan`: the agent can only look until you approve its plan), then back to normal. Auto and plan are exclusive here |
 | ctrl-b | session | while the agent waits for a subagent or a shell command: move it to the background (`/background`) |
 | esc esc | session | rewind to an earlier message |
@@ -197,7 +199,7 @@ behaviour: "Chat bridge" in [docs/reference.md](docs/reference.md).
 this file with every setting shown commented out at its default, a comment above each saying what it does,
 so open it to see what you can change (remove the `#` to change one; one you leave alone follows
 toriel's defaults as they improve): models (`provider`, `model`, `thinking`, `summaryModel`), session behaviour
-(`steeringMode`, `autoName`, `preventSleep`, `showExternalSessions`, `trashRetentionDays`), summaries, scheduled
+(`steeringMode`, `autoName`, `pasteTldr`, `preventSleep`, `showExternalSessions`, `trashRetentionDays`), summaries, scheduled
 prompts, subagent limits, permissions, the command sandbox and an optional Chatto chat bridge (`chatto:`;
 `/publish` shows a session in a channel there, so you can follow it and answer from a phone). Edits apply to sessions started
 afterwards. Environment variables (`TORIEL_*`) override it. A `settings.json` from an earlier
