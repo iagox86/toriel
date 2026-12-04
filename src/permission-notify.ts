@@ -3,6 +3,9 @@
 // actions (focusing a window is not portable across Wayland compositors), and a failure (no D-Bus over SSH, no binary) is one log
 // line, never an error the controller has to handle. The sender is injected so tests never shell out.
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { isPermissionPrompt, type DialogRequest } from "./dialogs.ts";
 
 export interface Notification {
@@ -10,7 +13,7 @@ export interface Notification {
   /** Body markup (the freedesktop subset: `<b>`, escaped text); bodyOf escapes everything it takes from the dialog. */
   body: string;
   critical: boolean;
-  /** A freedesktop icon name from the installed theme, so toriel ships no icon file. */
+  /** A freedesktop themed icon name (the fallback) or the shipped toriel sprite's path, which notificationIcons picks by default. */
   icon?: string;
 }
 
@@ -20,8 +23,28 @@ export type Notifier = (n: Notification) => void;
 /** The longest detail line (the command or path); a longer one keeps its head and tail with an ellipsis between. */
 const DETAIL_MAX = 160;
 const SEEN_MAX = 200;
-/** Standard icon-naming-spec names, present in every freedesktop theme (Adwaita, Breeze). */
-const ICONS = { permission: "dialog-password", plan: "dialog-question" } as const;
+/** The icons the two kinds of ping send: an absolute path into the repo's assets (the default) or a freedesktop themed name (the fallback). */
+export interface NotificationIcons {
+  permission: string;
+  plan: string;
+}
+
+/** Standard icon-naming-spec names, present in every freedesktop theme (Adwaita, Breeze): the fallback when the shipped icon is missing. */
+const THEME_ICONS = { permission: "dialog-password", plan: "dialog-question" } as const;
+
+/** The sprite the pings carry (assets/icons/, a Toriel from Undertale): her face says "the app" at banner size, where a dialog glyph says nothing. Resolved against this file, so the controller's cwd never matters. */
+const SHIPPED_ICON = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "assets", "icons", "toriel-64.png");
+
+/** The shipped icon's path when it is part of the install, else undefined. */
+export function shippedIcon(): string | undefined {
+  return existsSync(SHIPPED_ICON) ? SHIPPED_ICON : undefined;
+}
+
+/** Toriel's own sprite for every kind of ping when the asset shipped with the install, the stock dialog glyphs otherwise. */
+export function notificationIcons(): NotificationIcons {
+  const icon = shippedIcon();
+  return icon === undefined ? { ...THEME_ICONS } : { permission: icon, plan: icon };
+}
 
 /** The title of the plan-approval dialog (pi/extensions/lib/plan-mode.ts approvalTitle). */
 const PLAN_PREFIX = "Plan mode: approve this plan?";
@@ -119,10 +142,12 @@ export interface Ask {
 /** Decides which dialogs get a notification: permission-class ones in sessions that are not on screen, once per dialog id. */
 export class PermissionNotifier {
   private readonly send: Notifier;
+  private readonly icons: NotificationIcons;
   private readonly seen = new Set<string>();
 
-  constructor(send: Notifier) {
+  constructor(send: Notifier, icons: NotificationIcons = notificationIcons()) {
     this.send = send;
+    this.icons = icons;
   }
 
   /** Notify for `d` if it should be; returns whether a notification went out. */
@@ -136,7 +161,7 @@ export class PermissionNotifier {
       this.seen.delete(this.seen.values().next().value as string);
     }
     // the summary is plain text everywhere (no markup), so the session name needs no escaping
-    this.send({ summary: kind === "plan" ? `${ask.who} has a plan to approve` : `${ask.who} needs permission`, body: bodyOf(d), critical: ask.critical, icon: ICONS[kind] });
+    this.send({ summary: kind === "plan" ? `${ask.who} has a plan to approve` : `${ask.who} needs permission`, body: bodyOf(d), critical: ask.critical, icon: this.icons[kind] });
     return true;
   }
 }

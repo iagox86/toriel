@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { describe, it } from "node:test";
 import type { DialogRequest } from "../src/dialogs.ts";
-import { bodyOf, escapeMarkup, oneLine, promptFields, type Ask, type Notification, notifiable, notifySend, PermissionNotifier } from "../src/permission-notify.ts";
+import { bodyOf, escapeMarkup, notificationIcons, oneLine, promptFields, shippedIcon, type Ask, type Notification, type NotificationIcons, notifiable, notifySend, PermissionNotifier } from "../src/permission-notify.ts";
 
 const perm = (id: string): DialogRequest => ({ id, method: "select", title: "Permission Required\ntool    : bash\ncommand : sudo -V", options: ["Yes", "No"] });
 const plan: DialogRequest = { id: "p1", method: "select", title: "Plan mode: approve this plan?\n\n1. do it", options: ["Approve", "Keep planning", "Reject"] };
 const away: Ask = { focused: false, session: 3, who: "Worker", enabled: true, critical: false };
 
-function harness(): { sent: Notification[]; notifier: PermissionNotifier } {
+/** The theme fallback injected explicitly, so these assertions do not depend on whether the repo's asset directory is present. */
+const FALLBACK: NotificationIcons = { permission: "dialog-password", plan: "dialog-question" };
+
+function harness(icons: NotificationIcons = FALLBACK): { sent: Notification[]; notifier: PermissionNotifier } {
   const sent: Notification[] = [];
-  return { sent, notifier: new PermissionNotifier((n) => sent.push(n)) };
+  return { sent, notifier: new PermissionNotifier((n) => sent.push(n), icons) };
 }
 
 describe("permission notifications (ticket 234)", () => {
@@ -54,6 +58,23 @@ describe("permission notifications (ticket 234)", () => {
     const long = { ...perm("a"), title: `Permission Required\ncommand : ${"x".repeat(500)}${"y".repeat(500)}` };
     assert.ok(bodyOf(long).length <= 160);
     assert.match(bodyOf(long), /^x+…y+$/, "cut in the middle: the head and the tail stay");
+  });
+});
+
+describe("the shipped notification icon", () => {
+  it("the default notifier stamps toriel's own sprite on every kind of ping, falling back to the theme glyphs without the asset", () => {
+    const sent: Notification[] = [];
+    new PermissionNotifier((n) => sent.push(n)).consider(perm("a"), away);
+    new PermissionNotifier((n) => sent.push(n)).consider(plan, away);
+    const icon = shippedIcon();
+    assert.equal(sent[0]?.icon, sent[1]?.icon, "the same icon for permission prompts and plan approvals");
+    if (icon === undefined) {
+      assert.equal(sent[0]?.icon, "dialog-password");
+      assert.deepEqual(notificationIcons(), FALLBACK);
+    } else {
+      assert.ok(existsSync(icon), "the icon a default notifier sends exists on disk");
+      assert.deepEqual(notificationIcons(), { permission: icon, plan: icon });
+    }
   });
 });
 
