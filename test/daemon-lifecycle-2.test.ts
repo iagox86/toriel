@@ -485,4 +485,17 @@ describe("daemon: lifecycle (2/3)", () => {
     assert.equal((await c.request({ type: "model", session: sessionId })).current, "other/fake-big");
     await assert.rejects(c.request({ type: "restore_clear", session: sessionId }), /nothing to restore/);
   });
+
+  it("holds the first prompt of a resumed session until the MCP servers have answered, then the run starts (ticket 390)", async () => {
+    harness = await startDaemon({ FAKE_PI_MCP_CONNECT_MS: "1200", FAKE_PI_MCP_COMMAND: "1" });
+    const c = await harness.connect();
+    const file = path.join(harness.dir, "resumed.jsonl");
+    fs.writeFileSync(file, `${JSON.stringify({ type: "session", id: "resumed" })}\n`);
+    const started = Date.now();
+    await c.request({ type: "prompt", sessionFile: file, cwd: harness.dir, message: "hello", confirmFork: true });
+    assert.ok(Date.now() - started >= 1100, "the prompt reply waited for pi's /mcp answer");
+    // fake-pi stamps every real (non-slash) user prompt it receives: the first run began only once the servers answered
+    const stamp = Number(fs.readFileSync(path.join(harness.sessionsDir, "user-prompt-at"), "utf8").split("\n").filter(Boolean).pop());
+    assert.ok(stamp >= started + 1100, "the run began only after the /mcp answer, not while the servers were out");
+  });
 });

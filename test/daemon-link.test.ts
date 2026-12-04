@@ -230,3 +230,15 @@ describe("DaemonLink version check", () => {
     link.close();
   });
 });
+
+describe("which daemon requests may wait", () => {
+  it("holds prompts past the MCP-ready wait and keeps the rest at the old bound (ticket 390)", async () => {
+    // dynamic: config.ts reads the socket when first imported - the env above must be set before anything loads it
+    const { PROMPT_TIMEOUT_MS, REQUEST_TIMEOUT_MS, requestTimeoutMs } = await import("../src/daemon-link.ts");
+    const { MCP_READY_CAP_MS } = await import("../src/daemon-children.ts");
+    assert.equal(requestTimeoutMs("prompt"), PROMPT_TIMEOUT_MS);
+    assert.ok(PROMPT_TIMEOUT_MS > MCP_READY_CAP_MS, "the daemon's own cap error must reach the caller first");
+    assert.equal(requestTimeoutMs("list"), REQUEST_TIMEOUT_MS);
+    assert.equal(requestTimeoutMs("model"), REQUEST_TIMEOUT_MS);
+  });
+});

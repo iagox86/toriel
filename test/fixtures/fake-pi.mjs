@@ -382,6 +382,8 @@ async function handle(cmd) {
           { name: "compact", description: "Compact the context", source: "extension" },
           // the toriel-mcp extension's command (ticket 346): every child toriel starts loads the extension
           ...(process.env.FAKE_PI_NO_MCP === "1" ? [] : [{ name: "toriel-mcp-pending", description: "toriel internal: list the registered servers as connecting", source: "extension" }]),
+          // pi's own /mcp (ticket 390): off by default, so lifecycle tests pay no MCP-ready wait
+          ...(process.env.FAKE_PI_MCP_COMMAND === "1" ? [{ name: "mcp", description: "Manage MCP servers", source: "extension" }] : []),
           ...(process.env.FAKE_PI_JOBS === "1" ? [{ name: "toriel-background", description: "toriel: move the running foreground bash command(s) to the background", source: "extension" }] : []),
           ...(process.env.FAKE_PI_BRIDGE === "1" ? [{ name: "toriel-inject", description: "toriel internal: deliver a message from another session", source: "extension" }] : []),
         ],
@@ -501,6 +503,12 @@ async function handle(cmd) {
           message: "mealie: connected, 12 tools (direct)\nfreecad: failed (direct)\n    connection refused\nconfig error: bad.json",
           notifyType: "info",
         });
+      }
+      if (!cmd.message.startsWith("/")) {
+        // a real user prompt (not a slash command): stamp when it arrived, so tests can tell whether it beat the MCP connect
+        const stampFile = join(process.env.FAKE_PI_DIR ?? tmpdir(), "user-prompt-at");
+        mkdirSync(dirname(stampFile), { recursive: true });
+        appendFileSync(stampFile, `${Date.now()}\n`);
       }
       if (slow) {
         if (streaming) {

@@ -3,8 +3,9 @@
 import * as net from "node:net";
 import { type ClientCommand, type DaemonMessage, type DistributiveOmit, encodeLine, LineSplitter } from "../shared.ts";
 
-/** How long a daemon request may take before the bridge gives up on it (a prompt that wakes a sleeping session is the slow one). */
-const REQUEST_TIMEOUT_MS = 60_000;
+/** How long a daemon request may take before the bridge gives up on it (a prompt that wakes a sleeping session also holds for its
+ *  MCP servers, ticket 390: up to `MCP_READY_CAP_MS` in daemon-children.ts plus the start itself, so it is the slowest request). */
+const REQUEST_TIMEOUT_MS = 90_000;
 
 export interface DaemonPort {
   /** Send a command and resolve with its response data; rejects with the daemon's error text. */
