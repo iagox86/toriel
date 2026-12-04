@@ -2,7 +2,9 @@
 // toriel, so package.json depends on them (a GitHub dependency without a ref: package-lock.json holds the commit, so a fresh
 // `npm install` is reproducible and `npm update <name>` is the deliberate bump) and they land in toriel's own node_modules. That gives
 // every machine a known path to put in mcp.yaml, so the doctor can write the entry itself instead of asking for a machine-specific
-// command. An entry the user pointed somewhere else on purpose (their own clone of a server) is left alone.
+// command. What runs is each package's committed dist/, plain JavaScript: node refuses to strip types from a file under node_modules
+// (ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING), so the TypeScript in src/ cannot start from there. An entry the user pointed
+// somewhere else on purpose (their own clone of a server, run from src/) is left alone.
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -22,11 +24,11 @@ export interface BundledServer {
 
 export const BUNDLED_SERVERS: readonly BundledServer[] = [
   { name: "git", pkg: "toriel-git-mcp", gives: "git as permission-scoped tools (git_read, git_write, git_net, typed read verbs, git_add and git_commit); the code-review, git-archaeology and advisory-diff agents use it", unpinned: true },
-  { name: "claude", pkg: "toriel-claude-mcp", gives: "the Claude Code CLI as synchronous and asynchronous job tools", unpinned: false },
+  { name: "claude-code", pkg: "toriel-claude-mcp", gives: "the Claude Code CLI as synchronous and asynchronous job tools", unpinned: false },
 ];
 
-/** Where a server's entry point is inside its package. */
-const ENTRY_POINT = join("src", "index.ts");
+/** Where a server's entry point is inside its package: the built JavaScript, since node will not run the TypeScript under node_modules. */
+const ENTRY_POINT = join("dist", "index.js");
 
 /** `~` and `~/x` as the shell would have them, so an entry written with a tilde (as `/mcp add` users do) can be looked at. */
 function expandHome(path: string): string {

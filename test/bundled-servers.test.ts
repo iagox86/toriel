@@ -16,7 +16,7 @@ import {
 } from "../src/bundled-servers.ts";
 
 const git = BUNDLED_SERVERS.find((s) => s.name === "git") as (typeof BUNDLED_SERVERS)[number];
-const claude = BUNDLED_SERVERS.find((s) => s.name === "claude") as (typeof BUNDLED_SERVERS)[number];
+const claude = BUNDLED_SERVERS.find((s) => s.name === "claude-code") as (typeof BUNDLED_SERVERS)[number];
 
 let dir: string;
 beforeEach(() => {
@@ -25,7 +25,7 @@ beforeEach(() => {
 afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 function install(root: string, pkg: string): string {
-  const file = path.join(root, pkg, "src", "index.ts");
+  const file = path.join(root, pkg, "dist", "index.js");
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, "");
   return file;
@@ -33,7 +33,7 @@ function install(root: string, pkg: string): string {
 
 describe("the bundled servers", () => {
   it("name the two packages package.json depends on, with the entry names the agents' tool ids use", () => {
-    assert.deepEqual(BUNDLED_SERVERS.map((s) => [s.name, s.pkg]), [["git", "toriel-git-mcp"], ["claude", "toriel-claude-mcp"]]);
+    assert.deepEqual(BUNDLED_SERVERS.map((s) => [s.name, s.pkg]), [["git", "toriel-git-mcp"], ["claude-code", "toriel-claude-mcp"]]);
     const deps = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, "..", "package.json"), "utf8")).dependencies as Record<string, string>;
     for (const s of BUNDLED_SERVERS) {
       assert.match(deps[s.pkg] ?? "", /^github:iagox86\/toriel-(git|claude)-mcp$/, `${s.pkg} is a GitHub dependency with no ref: the lockfile holds the commit`);
@@ -54,7 +54,7 @@ describe("the bundled servers", () => {
     fs.mkdirSync(worktree);
     fs.symlinkSync(real, path.join(worktree, "node_modules"));
     assert.equal(bundledServerFile(git, path.join(worktree, "node_modules")), fs.realpathSync(script), "the path in mcp.yaml must outlive a worktree");
-    assert.equal(bundledServerFile(git, path.join(dir, "nothing")), path.join(dir, "nothing", "toriel-git-mcp", "src", "index.ts"), "not installed: the path it would have");
+    assert.equal(bundledServerFile(git, path.join(dir, "nothing")), path.join(dir, "nothing", "toriel-git-mcp", "dist", "index.js"), "not installed: the path it would have");
   });
 
   it("have an mcp.yaml entry that runs the copy with node and declares its tools at once", () => {

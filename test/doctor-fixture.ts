@@ -84,7 +84,7 @@ export function setup(home: string, over: Over = {}) {
   // the packages toriel carries: a directory each in a stand-in node_modules; the MCP servers have their entry point too
   const bundledRoot = path.join(base, "bundled");
   mk(bundledRoot);
-  const serverScript = (pkg: string) => path.join(bundledRoot, pkg, "src", "index.ts");
+  const serverScript = (pkg: string) => path.join(bundledRoot, pkg, "dist", "index.js");
   if (!over.noBundledServers) {
     for (const pkg of ["toriel-git-mcp", "toriel-claude-mcp"]) {
       mk(path.dirname(serverScript(pkg)));

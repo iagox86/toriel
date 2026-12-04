@@ -712,7 +712,7 @@ describe("doctor checks", () => {
       const [f] = missingGit(s);
       assert.match(f?.message ?? "", /the "git" MCP server is missing from .*mcp\.yaml: .*need it.*toriel carries it \(toriel-git-mcp\)/);
       assert.equal(f?.manual, undefined, "the path is known, so it is a fix and not a note");
-      const script = fs.realpathSync(path.join(s.opts.bundledRoot as string, "toriel-git-mcp", "src", "index.ts"));
+      const script = fs.realpathSync(path.join(s.opts.bundledRoot as string, "toriel-git-mcp", "dist", "index.js"));
       const preview = f?.fix?.custom?.preview() ?? "";
       assert.match(preview, /mcp\.yaml would gain:[\s\S]*git:[\s\S]*command: node[\s\S]*exposure: direct/);
       assert.ok(preview.includes(script));
@@ -745,7 +745,7 @@ describe("doctor checks", () => {
       const found = bundled(setup({ noBundledServers: true }));
       assert.equal(found.length, 3);
       assert.match(found[0]?.message ?? "", /toriel-git-mcp is bundled with toriel but not installed in .*\(run npm install in the toriel directory\); .*"git" MCP server/);
-      assert.match(found[1]?.message ?? "", /the "git" MCP server in .*: it runs .*toriel-git-mcp.*index\.ts, which is not there/);
+      assert.match(found[1]?.message ?? "", /the "git" MCP server in .*: it runs .*toriel-git-mcp.*index\.js, which is not there/);
       assert.match(found[2]?.message ?? "", /toriel-claude-mcp is bundled with toriel but not installed/);
       assert.equal(found.every((x) => x.level === "feature" && x.manual !== undefined && x.fix === undefined), true);
     });
@@ -776,10 +776,10 @@ describe("doctor checks", () => {
 
     it("checks the claude server only when there is an entry for it, and does not mind a repository argument", () => {
       assert.deepEqual(bundled(setup({})), [], "no claude entry: nothing asks for one");
-      const dead = bundled(setup({ mcpExtra: { claude: { command: "node", args: ["/nowhere/claude/src/index.ts"] } } }));
+      const dead = bundled(setup({ mcpExtra: { "claude-code": { command: "node", args: ["/nowhere/claude/src/index.ts"] } } }));
       assert.equal(dead.length, 1);
-      assert.match(dead[0]?.message ?? "", /the "claude" MCP server in .*: it runs \/nowhere\/claude\/src\/index\.ts, which is not there/);
-      const fine = bundled(setup({ mcpExtra: { claude: { command: "node", args: [path.join(env.home, "x.ts"), "--repository", "/x"] } } }));
+      assert.match(dead[0]?.message ?? "", /the "claude-code" MCP server in .*: it runs \/nowhere\/claude\/src\/index\.ts, which is not there/);
+      const fine = bundled(setup({ mcpExtra: { "claude-code": { command: "node", args: [path.join(env.home, "x.ts"), "--repository", "/x"] } } }));
       assert.equal(fine.filter((x) => /--repository/.test(x.message)).length, 0);
     });
   });
