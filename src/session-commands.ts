@@ -21,7 +21,7 @@ import { readHeader } from "./session-file.ts";
 import { mayWake } from "./wake-on-type.ts";
 import { goalAction, requestGoal } from "./goals.ts";
 import { forkName, placeFork } from "./fork-placement.ts";
-import { loadGroups, saveGroups, withComment, withParked } from "./groups.ts";
+import { archiveGroupName, loadGroups, saveGroups, withComment, withParked } from "./groups.ts";
 import type { Host } from "./host.ts";
 import { archiveSession, displayName } from "./session-list.ts";
 import { runFeedback } from "./feedback-command.ts";
@@ -279,7 +279,7 @@ export class SessionCommands {
     const row = ordered.find((x) => x.sessionId === sessionId);
     let archived = false;
     if (row && (row.depth ?? 0) === 0) {
-      archived = archiveSession(groups, ordered, row).changed;
+      archived = archiveSession(groups, ordered, row, archiveGroupName(loadSettings().settings.archiveGroup)).changed;
     }
     saveGroups(groups);
     if (meta?.published) {

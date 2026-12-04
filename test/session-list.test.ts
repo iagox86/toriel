@@ -327,6 +327,14 @@ describe("archiveSession", () => {
     ...(depth !== undefined ? { depth } : {}),
   });
 
+  it("files under the configured park group instead of Archive (ticket 397)", () => {
+    const groups: GroupsFile = { groups: ["g"], assignments: { a: "g" } };
+    const list = [row("a", "g")];
+    assert.equal(archiveSession(groups, list, list[0], "Parked").changed, true);
+    assert.deepEqual(groups.groups, ["g", "Parked"]);
+    assert.equal(groups.assignments.a, "Parked");
+  });
+
   it("moves a top-level session with its subtree to the bottom of a new Archive group", () => {
     const groups: GroupsFile = { groups: ["g"], assignments: { a: "g", kid: "g", other: "g" } };
     const list = [row("a", "g"), row("kid", "g", 1), row("b"), row("other", "g")];

@@ -292,7 +292,7 @@ export function moveSession(groups: GroupsFile, displayed: readonly SwitcherSess
  * that no row carries (filter-hidden, trashed) keep their places. The park
  * marker itself is the caller's job (withParked).
  */
-export function archiveSession(groups: GroupsFile, ordered: readonly SwitcherSession[], s: SwitcherSession): MutationResult {
+export function archiveSession(groups: GroupsFile, ordered: readonly SwitcherSession[], s: SwitcherSession, archive: string = ARCHIVE_GROUP): MutationResult {
   const uuid = s.sessionId;
   if (uuid === undefined) {
     return { changed: false };
@@ -308,7 +308,7 @@ export function archiveSession(groups: GroupsFile, ordered: readonly SwitcherSes
   // of the flat order lands last inside Archive's section; rebuild nothing else.
   const flat = groups.order ?? ordered.flatMap((x) => (x.sessionId !== undefined ? [x.sessionId] : []));
   groups.order = [...flat.filter((id) => !subtreeSet.has(id)), ...subtree];
-  const group = resolveGroup(groups, ARCHIVE_GROUP);
+  const group = resolveGroup(groups, archive);
   groups.assignments[uuid] = group;
   for (const kid of below.get(uuid) ?? []) {
     groups.assignments[kid] = group;

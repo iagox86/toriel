@@ -10,7 +10,7 @@ import { SWITCHER_COMMANDS, type SwitcherCommandName } from "./commands.ts";
 import type { Host } from "./host.ts";
 import { loadHandled } from "./handled-files.ts";
 import { loadSettings } from "./settings.ts";
-import { loadGroups, pruneStale, resolveGroup, saveGroups, type GroupsFile, withComment, withParked } from "./groups.ts";
+import { archiveGroupName, loadGroups, pruneStale, resolveGroup, saveGroups, type GroupsFile, withComment, withParked } from "./groups.ts";
 import { applySpawnGroup, groupForSpawn } from "./spawn-placement.ts";
 import {
   buildSessionList,
@@ -258,7 +258,7 @@ export class SwitcherActions {
   /** Spawn a session; `firstMessage` is prompted once it is entered. `restoreText` (default: `firstMessage`) is what a failed spawn puts back into the editor. The new session joins the group of the highlighted row, if any (ticket 326). */
   async newSession(firstMessage?: string, name?: string, cwd = this.defaultCwd, agent?: string, model?: string, restoreText?: string, extra: { preset?: string } = {}): Promise<void> {
     // Capture now: the highlight can move (keys, a list refresh) while the spawn is in flight.
-    const group = groupForSpawn(this.h.switcher.spawnAnchor());
+    const group = groupForSpawn(this.h.switcher.spawnAnchor(), archiveGroupName(loadSettings().settings.archiveGroup));
     try {
       const data = (await this.h.request({ type: "spawn", cwd, name: name ? this.h.uniqueSessionName(name) : name, agent, ...(model !== undefined ? { model } : {}), ...(extra.preset !== undefined ? { preset: extra.preset } : {}) })) as { sessionId?: number; uuid?: string; preset?: PresetLoadSummary };
       if (typeof data?.sessionId === "number") {
@@ -668,7 +668,7 @@ export class SwitcherActions {
         this.groups.parked = withParked(this.groups, t.sessionId, !undo);
         let archived = false;
         if (!undo && row && (row.depth ?? 0) === 0) {
-          archived = archiveSession(this.groups, this.h.switcher.orderedAll, row).changed;
+          archived = archiveSession(this.groups, this.h.switcher.orderedAll, row, archiveGroupName(loadSettings().settings.archiveGroup)).changed;
         }
         saveGroups(this.groups);
         if (!undo && t.published) {

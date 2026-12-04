@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { applySpawnGroup, groupForSpawn } from "../src/spawn-placement.ts";
-import type { GroupsFile } from "../src/groups.ts";
+import { archiveGroupName, type GroupsFile } from "../src/groups.ts";
 
 describe("groupForSpawn", () => {
   it("takes a group header's title", () => {
@@ -23,6 +23,27 @@ describe("groupForSpawn", () => {
   it("leaves the session ungrouped when the session has no group", () => {
     assert.equal(groupForSpawn({ kind: "session" }), undefined);
     assert.equal(groupForSpawn({ kind: "session", group: "" }), undefined);
+  });
+
+  it("leaves the session ungrouped on the Archive header or a session living in Archive, whatever the case (ticket 397)", () => {
+    assert.equal(groupForSpawn({ kind: "header", title: "Archive" }), undefined);
+    assert.equal(groupForSpawn({ kind: "header", title: "archive" }), undefined);
+    assert.equal(groupForSpawn({ kind: "session", group: "ARCHIVE" }), undefined);
+  });
+
+  it("follows a configured park group name, and Archive is then an ordinary group", () => {
+    assert.equal(groupForSpawn({ kind: "header", title: "Parked" }, "parked"), undefined);
+    assert.equal(groupForSpawn({ kind: "session", group: "Parked" }, "Parked"), undefined);
+    assert.equal(groupForSpawn({ kind: "header", title: "Archive" }, "Parked"), "Archive");
+  });
+});
+
+describe("archiveGroupName", () => {
+  it("is Archive unless the setting or TORIEL_ARCHIVEGROUP names another, the environment first", () => {
+    assert.equal(archiveGroupName(undefined, {}), "Archive");
+    assert.equal(archiveGroupName("Parked", {}), "Parked");
+    assert.equal(archiveGroupName("Parked", { TORIEL_ARCHIVEGROUP: "Shelf" }), "Shelf");
+    assert.equal(archiveGroupName("  ", {}), "Archive");
   });
 });
 
