@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { answerValue, DEFAULT_GRANT_DURATIONS, DIALOG_GUARD_MS, type DialogRequest, DialogPanel, dialogAnswer, dialogLines, dialogPrompt, editablePattern, grantGuarded, grantRowFor, isPermissionPrompt, isTypingKey, optionTakesReason, withCursor, withOrigin, withOwnLayout } from "../src/dialogs.ts";
+import { answerValue, DEFAULT_GRANT_DURATIONS, expandProfiles, isMoreRow, profileRowFor, DIALOG_GUARD_MS, type DialogRequest, DialogPanel, dialogAnswer, dialogLines, dialogPrompt, editablePattern, grantGuarded, grantRowFor, isPermissionPrompt, isTypingKey, optionTakesReason, withCursor, withOrigin, withOwnLayout } from "../src/dialogs.ts";
 
 const confirm = { id: "1", method: "confirm", title: "Run rm?", message: "rm -rf x" };
 const select = { id: "2", method: "select", title: "Pick", options: ["a", "b", "c"] };
@@ -230,6 +230,42 @@ describe("toriel's own layout on a permission prompt", () => {
     assert.match(wide ?? "", /\(WIDE: covers your whole home directory, including its keys and configuration, for every session on it\)$/);
     const mcp = withOwnLayout({ ...ask, toriel: { grants: [{ surface: "mcp", pattern: "*" }], preset: "work" } }, ["1h", "session"]);
     assert.doesNotMatch(rows(mcp).join("\n"), /WIDE/, "only a file-path surface is judged");
+  });
+
+  describe("restart as a covering profile (ticket 396)", () => {
+    const prof = (name: string) => ({ name, description: `${name} profile`, source: "user", modified: 1 });
+    const withProfiles = (names: string[], extra: Record<string, unknown> = {}) => withOwnLayout({ ...ask, toriel: { ...ask.toriel, profiles: names.map(prof), ...extra } }, ["1h", "session"]);
+
+    it("adds a row for each covering profile, answers nobody, and keeps the others where they were", () => {
+      const d = withProfiles(["ghidra-worker", "re-explain"]);
+      assert.deepEqual(rows(d), ["Yes, this once", 'Yes, and allow "sudo -V" for 1 hour', 'Yes, and allow "sudo -V" for this session, kept across restarts', "Restart this session as profile ghidra-worker", "Restart this session as profile re-explain", "No", "No, with a reason"]);
+      assert.deepEqual(profileRowFor(d, rows(d)[3]), { label: "Restart this session as profile ghidra-worker", profile: "ghidra-worker" });
+      assert.equal(profileRowFor(d, rows(d)[1]), undefined);
+      assert.equal(answerValue(d, rows(d)[3]), "No", "if it ever reached pi it would deny, never allow");
+    });
+
+    it("shows two and a 'More profiles...' row for more, which opens the rest in its place", () => {
+      const d = withProfiles(["a", "b", "c", "d"]);
+      assert.deepEqual(rows(d).slice(3, 6), ["Restart this session as profile a", "Restart this session as profile b", "More profiles (2)..."]);
+      assert.equal(isMoreRow(d, "More profiles (2)..."), true);
+      const open = expandProfiles(d);
+      assert.deepEqual(rows(open).slice(3, 7), ["Restart this session as profile a", "Restart this session as profile b", "Restart this session as profile c", "Restart this session as profile d"]);
+      assert.equal(isMoreRow(open, "More profiles (2)..."), false);
+      assert.equal(profileRowFor(open, "Restart this session as profile d")?.profile, "d");
+      assert.deepEqual(rows(open).slice(-2), ["No", "No, with a reason"], "No stays last");
+    });
+
+    it("keeps every row within nine, with the save row and five lifetimes", () => {
+      const crowded = withOwnLayout({ ...ask, toriel: { ...ask.toriel, preset: "work", profiles: ["a", "b", "c", "d"].map(prof) } }, ["1m", "5m", "10m", "1h", "8h"]);
+      assert.ok(rows(crowded).length <= 9, String(rows(crowded).length));
+      assert.deepEqual(rows(crowded).slice(-2), ["No", "No, with a reason"]);
+    });
+
+    it("offers none for a protected ask, or when no profile covers it, and leaves a plain prompt as it was", () => {
+      assert.equal(profileRowFor(withProfiles(["a"], { protectedAsk: true }), "Restart this session as profile a"), undefined);
+      assert.deepEqual(rows(withProfiles([])), rows(withOwnLayout(ask, ["1h", "session"])));
+      assert.equal(expandProfiles(withOwnLayout(ask, ["1h", "session"])).options?.length, rows(withOwnLayout(ask, ["1h", "session"])).length);
+    });
   });
 
   it("maps each row to what pi understands: once and the allow rows are Yes, the reason row is pi's own reason option", () => {

@@ -5,6 +5,7 @@ import type { Component } from "@earendil-works/pi-tui";
 import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { isCappedSurface } from "./permissions.ts";
 import { riskyPathPattern } from "./path-grant-risk.ts";
+import type { CoveringProfile } from "./shared.ts";
 import { durationWords } from "./permission-format.ts";
 import { attention, dim, panel, panelInnerWidth, selected } from "./theme.ts";
 import { fmtClock } from "./when.ts";
@@ -45,11 +46,27 @@ export interface DialogRequest {
    * it is about the grants file or pi's own configuration, which no grant ever covers.
    */
   /** `preset`: the session's current permission preset, when the grants could go into it (tickets 364-367): the prompt then offers a "save to" row. */
-  toriel?: { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean; denyAt?: number; value?: string; preset?: string };
+  toriel?: { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean; denyAt?: number; value?: string; preset?: string; /** Profiles that already cover an MCP ask in a plain session, newest first (ticket 396). */ profiles?: CoveringProfile[] };
   /** toriel's own "allow for ..." rows, among `options` (see withOwnLayout). */
   extraRows?: GrantRow[];
+  /** "Restart this session as profile X" rows, among `options` (ticket 396). */
+  profileRows?: ProfileRow[];
+  /** The "More profiles..." row and the rows it opens. */
+  more?: MoreProfiles;
   /** When toriel relabelled the options: what pi is told for each label, since pi only understands its own wording. */
   answers?: Record<string, string>;
+}
+
+/** A row that restarts the session as the profile `profile` (ticket 396). It answers nobody: the restart ends the run that asked. */
+export interface ProfileRow {
+  label: string;
+  profile: string;
+}
+
+/** The "More profiles..." row, with the profile rows it opens when picked. */
+export interface MoreProfiles {
+  label: string;
+  rows: ProfileRow[];
 }
 
 /** A row that answers "Yes" to pi and stores a grant lasting `for`. */
@@ -121,11 +138,58 @@ export function withOwnLayout(d: DialogRequest, durations: readonly string[]): D
   } else if (piSession !== undefined) {
     add("Yes, and allow for this session (pi's own: lost on restart)", piSession);
   }
+  // profiles that already cover an MCP ask (ticket 396): a couple of rows, newest first, then one that opens the rest. Every row keeps a digit.
+  const profiles = protectedAsk ? [] : (d.toriel?.profiles ?? []);
+  const room = 9 - labels.length - (reason !== undefined ? 2 : 1);
+  const shown = profiles.slice(0, Math.max(0, Math.min(2, room - (profiles.length > 2 ? 1 : 0))));
+  const profileRows: ProfileRow[] = shown.map((p) => ({ label: `Restart this session as profile ${p.name}`, profile: p.name }));
+  for (const r of profileRows) {
+    add(r.label, "No");
+  }
+  const rest = profiles.slice(shown.length).map((p) => ({ label: `Restart this session as profile ${p.name}`, profile: p.name }));
+  let more: MoreProfiles | undefined;
+  if (rest.length > 0 && room - shown.length >= 1) {
+    more = { label: `More profiles (${rest.length})...`, rows: rest };
+    add(more.label, "No");
+  }
   add("No", "No");
   if (reason !== undefined) {
     add("No, with a reason", reason);
   }
-  return { ...d, options: labels, extraRows: rows, answers };
+  return { ...d, options: labels, extraRows: rows, answers, ...(profileRows.length > 0 ? { profileRows } : {}), ...(more ? { more } : {}) };
+}
+
+/** The profile a "restart as profile" row stands for, if `value` is one. */
+export function profileRowFor(d: DialogRequest, value: unknown): ProfileRow | undefined {
+  return d.profileRows?.find((r) => r.label === value);
+}
+
+/** Whether `value` is the "More profiles..." row. */
+export function isMoreRow(d: DialogRequest, value: unknown): boolean {
+  return d.more !== undefined && d.more.label === value;
+}
+
+/** The dialog with its "More profiles..." row replaced by the profiles it stood for (the controller redraws it in place). */
+export function expandProfiles(d: DialogRequest): DialogRequest {
+  const more = d.more;
+  if (!more) {
+    return d;
+  }
+  const options: string[] = [];
+  const answers = { ...(d.answers ?? {}) };
+  delete answers[more.label];
+  for (const o of d.options ?? []) {
+    if (o !== more.label) {
+      options.push(o);
+      continue;
+    }
+    for (const r of more.rows) {
+      options.push(r.label);
+      answers[r.label] = "No";
+    }
+  }
+  const { more: _gone, ...rest } = d;
+  return { ...rest, options, answers, profileRows: [...(d.profileRows ?? []), ...more.rows] };
 }
 
 /** What pi is told when `label` is picked: its own wording for a relabelled row, else the label itself. */

@@ -24,11 +24,12 @@ import { lineageArgs, loadLineage, parentMap, subagentDepth } from "./lineage.ts
 import { sessionIdOfFile } from "./session-file.ts";
 import { mayDelegate, type SubagentLimits } from "./subagents.ts";
 import { profileOfSession, saveSessionAgent } from "./session-agents.ts";
+import { coveringProfiles } from "./profile-suggest.ts";
 import { log } from "./log.ts";
 import { getTiming } from "./timing.ts";
 
 const timing = getTiming("daemon");
-import { type AskRule, AUTO_ANSWERED_NOTICE, AUTO_DENIED_NOTICE, AUTO_DISMISSED_NOTICE, encodeLine, GRANT_ANSWERED_NOTICE, SKILL_LOADED_NOTICE, type UsageReport } from "./shared.ts";
+import { type AskRule, AUTO_ANSWERED_NOTICE, type CoveringProfile, AUTO_DENIED_NOTICE, AUTO_DISMISSED_NOTICE, encodeLine, GRANT_ANSWERED_NOTICE, SKILL_LOADED_NOTICE, type UsageReport } from "./shared.ts";
 import { floorReason, isPermissionPrompt, promptSubject } from "./auto-mode.ts";
 import { type ChildConfig, loadSettings, resolveChildConfig, settingsMtime } from "./settings.ts";
 import { fmtDuration, parseDurationText } from "./when.ts";
@@ -862,7 +863,7 @@ export class ChildManager {
       const surfaces = ((suggested.toriel as { grants?: Array<{ surface: string }> } | undefined)?.grants ?? []).map((g) => g.surface);
       const exempt = surfaces.length > 0 && !surfaces.includes("bash") ? exemptPaths() : [];
       const guarded = event.method === "select" && touchesProtected(typeof event.title === "string" ? event.title : "", protectedPaths(), exempt) ? { ...suggested, toriel: { protectedAsk: true } } : suggested;
-      const request = this.withPreset(s, guarded);
+      const request = this.withProfiles(s, this.withPreset(s, guarded));
       let shown: Record<string, unknown> = request;
       if (DIALOG_METHODS.has(event.method as string)) {
         // the reason for the ask (ticket 213) is read before the suggestion is used up below: most asks carry a grant to suggest, so it is cleared for them
@@ -980,6 +981,33 @@ export class ChildManager {
       return request;
     }
     return { ...request, toriel: { ...toriel, preset } };
+  }
+
+  /**
+   * A prompt for an MCP tool in a plain session carries the profiles that already cover it (ticket 396), so the prompt can offer
+   * "restart this session as profile X". Only a session with no profile (one with a profile gets "save to profile" instead, a
+   * separate ticket) and a file to restart on, and never for a protected ask: those carry no grant rows at all.
+   */
+  private withProfiles(s: DaemonSession, request: Record<string, unknown>): Record<string, unknown> {
+    const toriel = request.toriel as { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean } | undefined;
+    const grants = toriel?.grants ?? [];
+    if (toriel?.protectedAsk || grants.length === 0 || s.agent || profileOfSession(s.sessionId) || !s.sessionFile || !fs.existsSync(s.sessionFile)) {
+      return request;
+    }
+    let profiles: CoveringProfile[];
+    try {
+      profiles = coveringProfiles(loadAgents(s.cwd).agents, grants, (file) => {
+        try {
+          return fs.statSync(file).mtimeMs;
+        } catch {
+          return 0;
+        }
+      });
+    } catch (err) {
+      log(`session ${s.id}: could not look for profiles covering a prompt: ${errText(err)}`);
+      return request;
+    }
+    return profiles.length === 0 ? request : { ...request, toriel: { ...toriel, profiles } };
   }
 
   /** Tell controllers how many messages pi holds so one that drifted can ask for a resync. */

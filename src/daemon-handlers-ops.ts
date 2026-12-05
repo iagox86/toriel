@@ -25,7 +25,9 @@ import { setSessionFileCwd } from "./session-header.ts";
 import { encodeLine } from "./shared.ts";
 import { fmtClock, fmtDuration, parseDurationText } from "./when.ts";
 import { MAX_DENY_MS, minDenyMs } from "./settings.ts";
-import { cleanSource, oneLine, stripAnsi } from "./util.ts";
+import { cleanSource, errText, oneLine, stripAnsi } from "./util.ts";
+import { findAgent, profileHasMcp } from "./agents.ts";
+import { clearSessionAgent, profileOfSession, saveSessionAgent } from "./session-agents.ts";
 
 /** The longest one stretch of timed auto mode (a forgotten one should not outlive the day). */
 const MAX_AUTO_MS = 24 * 3_600_000;
@@ -514,6 +516,55 @@ export async function handleReload(
   ctx.hub.broadcastSessions();
   await sendHistory(ctx, socket, s);
   res(true);
+}
+
+/**
+ * Restart a plain session as an agent profile (ticket 396), in place: the same file and history, the profile's tools, prompt and
+ * scope from the next start on (the profile is saved by session id, like one a session was spawned with). It is what the permission
+ * prompt's "restart this session as profile X" row does, so the run that raised the prompt is aborted first: the prompt dies with
+ * its process, and the user sends the message again. Refused for a session that already has a profile (its prompt offers "save to
+ * profile" instead), one with no file yet, and a profile that does not exist or cannot reach MCP.
+ */
+export async function handleLoadProfile(ctx: DaemonContext, cmd: Cmd<"load_profile">, socket: net.Socket, res: Responder): Promise<void> {
+  const s = ctx.registry.live(cmd.session);
+  const name = cmd.profile.trim();
+  const profile = findAgent(name, s.cwd);
+  if (!profileHasMcp(profile)) {
+    throw new Error(`profile ${profile.name} cannot reach MCP servers (its tool list names none, or extensions are off)`);
+  }
+  const have = s.agent ?? profileOfSession(s.sessionId);
+  if (have) {
+    throw new Error(`this session already runs as profile ${have.name}: a session's profile is fixed once it has started`);
+  }
+  if (!s.sessionId || !s.sessionFile || !fs.existsSync(s.sessionFile)) {
+    throw new Error(`nothing to restart yet (the session has no file): send a message first, or start one with /new -a ${profile.name}`);
+  }
+  if (s.held) {
+    throw new Error("session is compacting; wait for it to finish");
+  }
+  if (s.streaming && s.child) {
+    try {
+      await s.child.abort();
+    } catch (err) {
+      log(`session ${s.id}: abort before loading profile ${profile.name} failed: ${errText(err)}`);
+    }
+    for (let waited = 0; s.streaming && waited < 10_000; waited += 100) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  saveSessionAgent(s.sessionId, profile);
+  try {
+    await ctx.children.restart(s);
+  } catch (err) {
+    clearSessionAgent(s.sessionId);
+    s.agent = undefined;
+    ctx.hub.broadcastSessions();
+    throw err;
+  }
+  log(`session ${s.id} restarted as profile ${profile.name}`);
+  ctx.hub.broadcastSessions();
+  await sendHistory(ctx, socket, s);
+  res(true, undefined, { profile: profile.name });
 }
 
 /** `dir` as an absolute path: ~ is the home directory, a relative path starts from `base`. */

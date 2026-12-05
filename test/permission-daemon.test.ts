@@ -1091,3 +1091,53 @@ describe("daemon: permission presets (ticket 357)", () => {
     assert.equal((await c.request({ type: "permission_preset", action: "unload", session })).name, undefined, "a second unload has nothing to end");
   });
 });
+
+describe("daemon: restart a plain session as a covering profile (ticket 396)", () => {
+  /** A user profile directory with one profile that covers every ghidra tool, and one that names another server. */
+  function profiles(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-profiles-"));
+    fs.writeFileSync(path.join(dir, "ghidra-worker.md"), "---\nname: ghidra-worker\ndescription: Reverse with ghidra\ntools: read, grep, mcp__ghidra__*\n---\nWork in ghidra.\n");
+    fs.writeFileSync(path.join(dir, "docs-reader.md"), "---\nname: docs-reader\ndescription: Read the docs server\ntools: read, mcp__docs__*\n---\nRead docs.\n");
+    return dir;
+  }
+  const mcpAsk = { surface: "mcp", pattern: "mcp__ghidra__list_functions" };
+
+  async function prompt(env: Record<string, string> = {}) {
+    const h = await start({ TORIEL_AGENTS_DIR: profiles(), ...env });
+    const { c, session, uuid } = await savedSession(h);
+    const link = await h.connect();
+    await link.request({ type: "permission_check", uuid, grants: [mcpAsk], value: "sudo -V" });
+    await c.request({ type: "prompt", session, message: "/ask-select" });
+    const dialog = await c.waitFor((m) => m.type === "ui_request" && m.request?.id === "ask-select-1");
+    return { c, session, uuid, dialog, h };
+  }
+
+  it("a plain session's MCP prompt carries the profiles that cover the tool, and not the ones that name another server", async () => {
+    const { dialog } = await prompt();
+    const names = ((dialog.request.toriel?.profiles ?? []) as Msg[]).map((p) => p.name);
+    assert.ok(names.length > 0, "the dialog carries profiles");
+    assert.ok(names.includes("ghidra-worker"));
+    assert.ok(!names.includes("docs-reader"));
+  });
+
+  it("restarts the session in place as the profile, and a second load is refused: a session's profile is fixed", async () => {
+    const { c, session } = await prompt();
+    const r = await c.request({ type: "load_profile", session, profile: "ghidra-worker" });
+    assert.equal(r.profile, "ghidra-worker");
+    for (let i = 0; i < 60 && c.sessions().find((s) => s.id === session)?.agent !== "ghidra-worker"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(c.sessions().find((s) => s.id === session)?.agent, "ghidra-worker");
+    await assert.rejects(c.request({ type: "load_profile", session, profile: "ghidra-worker" }), /already runs as profile ghidra-worker/);
+  });
+
+  it("refuses a profile that does not exist or cannot reach MCP", async () => {
+    const { c, session } = await prompt();
+    await assert.rejects(c.request({ type: "load_profile", session, profile: "no-such-profile" }), /no-such-profile|unknown agent|not found/i);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-profiles-"));
+    fs.writeFileSync(path.join(dir, "reader.md"), "---\nname: reader\ndescription: Reads\ntools: read, grep\n---\nRead.\n");
+    const h = await start({ TORIEL_AGENTS_DIR: dir });
+    const other = await savedSession(h);
+    await assert.rejects(other.c.request({ type: "load_profile", session: other.session, profile: "reader" }), /cannot reach MCP/);
+  });
+});
