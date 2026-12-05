@@ -186,6 +186,19 @@ describe("a session's current preset (tickets 357, 367)", () => {
     assert.equal(s.preset(B)?.name, "review");
   });
 
+  it("copyPreset puts a fork on the preset without copying the session's own grants (ticket 399)", () => {
+    const s = store(path.join(tmp(), "permissions.json"));
+    s.presetSet(A, "review");
+    s.add({ session: A, surface: "bash", pattern: "make", source: "command" });
+    assert.equal(s.copyPreset(A, B), true);
+    assert.deepEqual(s.preset(B), { name: "review" });
+    assert.equal(s.presetIsOn(B), true, "the preset's grants apply if the original's do");
+    assert.deepEqual(s.list(B), [], "the session's own grants stay behind");
+    assert.equal(s.copyPreset(B, "C"), true);
+    assert.equal(s.copyPreset("nobody", "D"), false);
+    assert.equal(s.preset("D"), undefined);
+  });
+
   it("is gone from every session working on a preset that was deleted", () => {
     const s = store(path.join(tmp(), "permissions.json"));
     s.presetSet(A, "review");

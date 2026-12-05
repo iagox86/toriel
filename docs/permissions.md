@@ -406,7 +406,7 @@ Declared once in `src/commands.ts` with help and completion like the other famil
   Load and new turn them on at once (the user asked). `/permissions restore` is the
   boundary; it holds because a session's own processes cannot send `permission_restore` (or
   any grant change) over the daemon socket: the peer check of ticket 375, Threat model item 3.
-- **Inheritance (Ron's pick).** `/fork --keep-permissions` and subagents stay bound to the
+- **Inheritance (Ron's pick).** Every `/fork` (with or without `--keep-permissions`, ticket 399) and subagents stay bound to the
   parent's preset, on if the parent's is on.
 - The save row's target is checked when you answer: still the session's current preset (a
   prompt shown before an unload or another load would write elsewhere), a grant a preset

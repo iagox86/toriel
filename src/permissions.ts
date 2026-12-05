@@ -395,18 +395,31 @@ export class GrantStore {
       this.grants.set(copy.id, copy);
       copies.push(copy);
     }
-    // the copy works on the same preset, so its "save to" answers go into that preset (ticket 357); its preset grants apply if the original's do
-    const preset = this.presets.get(from);
-    if (preset) {
-      this.presets.set(to, { name: preset.name });
-      if (this.presetOn.has(from)) {
-        this.presetOn.add(to);
-      }
-    }
+    const preset = this.copyPreset(from, to, false);
     if (copies.length > 0 || preset) {
       this.save();
     }
     return copies;
+  }
+
+  /**
+   * Put `to` on the preset `from` works on (a /fork copy: ticket 399, every fork, with or without --keep-permissions): its "save to"
+   * answers go into that preset (ticket 357) and its preset grants apply if the original's do. The session's own grants are not
+   * touched. Returns whether there was a preset to copy.
+   */
+  copyPreset(from: string, to: string, save = true): boolean {
+    const preset = this.presets.get(from);
+    if (!preset) {
+      return false;
+    }
+    this.presets.set(to, { name: preset.name });
+    if (this.presetOn.has(from)) {
+      this.presetOn.add(to);
+    }
+    if (save) {
+      this.save();
+    }
+    return true;
   }
 
   revoke(id: number): Grant | undefined {

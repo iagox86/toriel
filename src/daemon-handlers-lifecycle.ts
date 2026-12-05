@@ -546,6 +546,10 @@ export async function handleAdopt(
       log(`session ${s.id} took ${grantsCopied} permission grants from ${parentId}`);
       ctx.hub.broadcastSessions();
     }
+  } else if (cmd.fork && parentId && s.sessionId && ctx.grants.copyPreset(parentId, s.sessionId)) {
+    // a fork stays on its original's permission preset even without --keep-permissions (ticket 399)
+    log(`session ${s.id} works on the preset of ${parentId}`);
+    ctx.hub.broadcastSessions();
   }
   if (cmd.fork && parentId && s.sessionId) {
     // the copy keeps the job it was forked from (the goal text, done state included): the rows flag it too

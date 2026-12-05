@@ -731,6 +731,18 @@ describe("daemon: /fork and permission grants", () => {
     assert.deepEqual((await c.request({ type: "permission_list", session: forked.sessionId })).grants, []);
   });
 
+  it("keeps a fork on its original's permission preset, with no grants of its own (ticket 399)", async () => {
+    const h = await start();
+    const { c, session } = await savedSession(h);
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "npm test" });
+    await c.request({ type: "permission_preset", action: "new", session, name: "work" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "make", for: "1h" });
+    const forked = await forkOf(h, c, session);
+    assert.equal(forked.grantsCopied, 0, "its own grants are not copied");
+    const copy = (await c.request({ type: "permission_list", session: forked.sessionId })).grants as Msg[];
+    assert.deepEqual(copy.map((g) => [g.pattern, g.preset ?? null]), [["npm test", "work"]], "only the preset's grant, by reference");
+  });
+
   it("copies the parent's active grants into a fork that asks for them, leaving the parent's alone", async () => {
     const h = await start();
     const { c, session, uuid } = await savedSession(h);
