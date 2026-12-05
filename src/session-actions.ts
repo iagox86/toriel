@@ -510,7 +510,7 @@ export class SessionActions {
   private warnedProfile: { dialogId: string; profile: string } | undefined;
   /** Dialogs whose restart is already on its way: the prompt stays open meanwhile, and a second press must not send a second request. */
   private readonly restarting = new Set<string>();
-  /** The dialogs whose "More profiles..." row was just opened, and when: a pick in the next moment is refused once, since the same press lands on the first profile it opened (ticket 396). */
+  /** The dialogs whose "More profiles..." row was just opened, and when: for the next moment a profile pick is refused, since the same press lands on the first row it opened (ticket 396). */
   private readonly expandedAt = new WeakMap<DialogRequest, number>();
 
   /** `expandProfiles`, carrying any answer already sent or being stored for the un-expanded copy (identity-keyed state), and remembering when it happened. */

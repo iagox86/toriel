@@ -10,6 +10,9 @@ function expandHome(pattern: string, home: string): string {
   return pattern.replace(/^~(?=\/|$)/, home).replace(/^\$HOME(?=\/|$)/, home);
 }
 
+/** The directories that hold all the homes of their users; the parent-of-home rule applies only to these. */
+const HOME_PARENTS: readonly string[] = ["/home", "/Users", "/var/home"];
+
 /**
  * Why `pattern` is too wide for a standing grant, or undefined when it is not an obvious case. Flagged: every path (`*`, `/*`,
  * `/**`), everything under the directory that holds the homes (/home, /var/home on an atomic distro), a whole home directory
@@ -22,7 +25,11 @@ export function riskyPathPattern(pattern: string, home: string = os.homedir()): 
   if (p === "*" || p === "**" || /^\/\*{1,2}$/.test(p)) {
     return "every file on the machine";
   }
-  if (p === "/home" || p === parent || /^\/home\/\*{1,2}$/.test(p) || new RegExp(`^${escapeRegExp(parent)}/\\*{1,2}$`).test(p)) {
+  if (p === "/home" || /^\/home\/\*{1,2}$/.test(p)) {
+    return "every user's home directory";
+  }
+  // the parent rule holds only for the standard home parents: under a custom home (/srv/ron, a sandbox) the parent need not hold homes at all
+  if ((p === parent || new RegExp(`^${escapeRegExp(parent)}/\\*{1,2}$`).test(p)) && HOME_PARENTS.includes(parent)) {
     return "every user's home directory";
   }
   if (p === root || new RegExp(`^${escapeRegExp(root)}/\\*{1,2}$`).test(p)) {

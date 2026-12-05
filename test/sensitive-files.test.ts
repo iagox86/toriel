@@ -76,8 +76,8 @@ describe("toriel's sensitive files (ticket 376)", () => {
     it("protects where a dangling dot-entry link names its target, so a write through the link is writing the dot-entry", () => {
       const home = fakeHome();
       fs.symlinkSync(path.join(home, "stuff", "dotfiles", "bashrc"), path.join(home, ".bashrc")); // no such file yet
-      fs.symlinkSync("/etc/hosts", path.join(home, ".broken")); // two segments, too short to name safely
-      fs.symlinkSync("/tmp/link-me-nowhere", path.join(home, ".away")); // one segment short
+      fs.symlinkSync("/nonexistent-broken/y", path.join(home, ".broken")); // dangling, but short enough to stay nameless
+      fs.symlinkSync("/tmp/link-me-nowhere", path.join(home, ".away")); // dangling, one segment short
       const paths = homeDotfiles(home).flatMap((f) => (f.path === undefined ? [] : [f.path]));
       const names = homeDotfiles(home).map((f) => f.name);
       assert.ok(paths.includes(path.join(home, "stuff", "dotfiles", "bashrc")), "the target a dangling startup link names");

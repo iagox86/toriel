@@ -73,7 +73,7 @@ const KEY_DOT_ENTRIES: readonly string[] = [...CREDENTIAL_DOT_ENTRIES, ".config"
  * the gap for the ones that often do not exist yet.
  */
 const ABSENT_DOT_ENTRIES: readonly string[] =
-  [".zshenv", ".zprofile", ".zlogin", ".profile", ".bash_profile", ".bash_login", ".bashrc", ".zshrc", ".netrc", ".npmrc", ".git-credentials", ".wgetrc", ".curlrc"];
+  [".zshenv", ".zprofile", ".zlogin", ".profile", ".bash_profile", ".bash_login", ".bashrc", ".zshrc", ".gitconfig", ".netrc", ".npmrc", ".git-credentials", ".wgetrc", ".curlrc", ".bash_logout", ".zlogout", ".inputrc", ".xinitrc", ".xprofile", ".pam_environment"];
 
 /**
  * Everything dotted directly under the home (ticket 400), protected like toriel's own files: shell startup files (a persistence
