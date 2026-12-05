@@ -7,6 +7,9 @@ import { clipMiddle } from "./util.ts";
 export const TLDR_TIMEOUT_MS = 45_000;
 export const TLDR_INPUT_CHARS = 4000;
 export const TLDR_PROMPT = "The text on stdin was pasted into a chat box. Reply with one line of at most 90 characters saying what it is (its kind) and what it is about. No quotes, no preamble.";
+/** The tail of a paste's line while its call is in flight, and after it failed (ticket 402). */
+export const TLDR_LOADING = "Loading...";
+export const TLDR_FAILED = "tl;dr failed";
 /** Finished answers kept, so a paste that comes back (undo, a restored draft) is not asked about twice. */
 const MAX_REMEMBERED = 30;
 
@@ -38,8 +41,8 @@ export function pasteMarkers(text: string, pastes: ReadonlyMap<number, string>):
 const keyOf = (content: string): string => clipMiddle(content, TLDR_INPUT_CHARS);
 
 /**
- * Asks for a tl;dr of each distinct paste that is in the box, in the background, once. Nothing here blocks typing or sending: an
- * answer that never comes (no model, a timeout, a paste removed first) leaves today's marker exactly as it is.
+ * Asks for a tl;dr of each distinct paste that is in the box, in the background, once. Nothing here blocks typing or sending: the
+ * marker itself is never touched, and a call that fails shows an error line beside it instead of leaving the box silent.
  */
 export class PasteTldr {
   private readonly summarize: (text: string, signal: AbortSignal) => Promise<string>;
@@ -70,16 +73,23 @@ export class PasteTldr {
     }
   }
 
-  /** What to draw under the box: a line per paste that has an answer, in box order, one per distinct paste. */
+  /**
+   * What to draw under the box: a line per distinct paste, in box order. The answer when there is one, a placeholder while the model
+   * is thinking, an error line when the call failed (ticket 402). A paste that is not being asked about (the feature is off, so
+   * sync() was given no markers) gets no line.
+   */
   rows(markers: readonly PasteMarker[]): string[] {
     const rows: string[] = [];
     const seen = new Set<string>();
     for (const m of markers) {
       const key = keyOf(m.content);
-      const tldr = this.done.get(key);
-      if (tldr !== undefined && !seen.has(key)) {
+      if (seen.has(key)) {
+        continue;
+      }
+      const tail = this.done.get(key) ?? (this.pending.has(key) ? TLDR_LOADING : this.failed.has(key) ? TLDR_FAILED : undefined);
+      if (tail !== undefined) {
         seen.add(key);
-        rows.push(`paste #${m.id}${m.size ? ` (${m.size})` : ""}: ${tldr}`);
+        rows.push(`paste #${m.id}${m.size ? ` (${m.size})` : ""}: ${tail}`);
       }
     }
     return rows;
@@ -112,10 +122,11 @@ export class PasteTldr {
       () => {
         if (this.pending.get(content) === ctl) {
           this.pending.delete(content);
-          this.failed.add(content); // silent, and not asked again for the same text
+          this.failed.add(content); // shown as an error line, and not asked again for the same text
           if (this.failed.size > MAX_REMEMBERED) {
             this.failed.delete(this.failed.values().next().value as string);
           }
+          this.changed();
         }
       },
     );

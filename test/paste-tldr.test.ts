@@ -49,17 +49,29 @@ describe("a paste's tl;dr (ticket 394)", () => {
     assert.equal(f.calls.length, 1);
   });
 
-  it("shows nothing until the answer arrives, then a line naming the paste", async () => {
+  it("shows a loading line at once, replaced in place by the answer (ticket 402)", async () => {
     const f = fake();
     let redraws = 0;
     const t = new PasteTldr(f.summarize, () => redraws++);
     const m = [marker(1, "log output", "+37 lines")];
     t.sync(m);
-    assert.deepEqual(t.rows(m), []);
+    assert.deepEqual(t.rows(m), ["paste #1 (+37 lines): Loading..."]);
     f.calls[0]?.resolve("an nginx error log");
     await tick();
     assert.deepEqual(t.rows(m), ["paste #1 (+37 lines): an nginx error log"]);
     assert.equal(redraws, 1);
+  });
+
+  it("shows no loading line for a paste that is not being asked about, nor for one that has an answer already (ticket 402)", async () => {
+    const f = fake();
+    const t = new PasteTldr(f.summarize, () => {});
+    assert.deepEqual(t.rows([marker(1, "never synced")]), [], "the feature is off: sync() got no markers");
+    t.sync([marker(1, "text")]);
+    f.calls[0]?.resolve("a note");
+    await tick();
+    t.sync([]);
+    t.sync([marker(1, "text")]);
+    assert.deepEqual(t.rows([marker(1, "text")]), ["paste #1 (+12 lines): a note"], "undo restores straight to the answer");
   });
 
   it("sends the model a capped copy, not the whole paste", () => {
@@ -80,6 +92,15 @@ describe("a paste's tl;dr (ticket 394)", () => {
     assert.deepEqual(t.rows([marker(1, "gone soon")]), []);
   });
 
+  it("draws no loading line once the paste has left the box (ticket 402)", () => {
+    const f = fake();
+    const t = new PasteTldr(f.summarize, () => {});
+    t.sync([marker(1, "gone")]);
+    t.sync([]);
+    assert.deepEqual(t.rows([]), []);
+    assert.deepEqual(t.rows([marker(1, "gone")]), [], "and a marker that comes back is not shown as loading before its call restarts");
+  });
+
   it("keeps the call for a paste that is still there when another one leaves", () => {
     const f = fake();
     const t = new PasteTldr(f.summarize, () => {});
@@ -98,14 +119,28 @@ describe("a paste's tl;dr (ticket 394)", () => {
     assert.deepEqual(t.rows([marker(1, "second")]), ["paste #1 (+12 lines): about the second"]);
   });
 
-  it("is silent when the model fails, and does not ask again for the same text", async () => {
+  it("turns the line into an error when the model fails, redraws, and does not ask again for the same text (ticket 402)", async () => {
     const f = fake();
-    const t = new PasteTldr(f.summarize, () => {});
+    let redraws = 0;
+    const t = new PasteTldr(f.summarize, () => redraws++);
     t.sync([marker(1, "text")]);
     f.calls[0]?.reject(new Error("no such model"));
     await tick();
+    assert.equal(redraws, 1, "the error line is drawn without waiting for the next keystroke");
     t.sync([marker(1, "text")]);
     assert.equal(f.calls.length, 1);
+    assert.deepEqual(t.rows([marker(1, "text")]), ["paste #1 (+12 lines): tl;dr failed"]);
+  });
+
+  it("does not redraw for a call that was aborted because its paste left the box (ticket 402)", async () => {
+    const f = fake();
+    let redraws = 0;
+    const t = new PasteTldr(f.summarize, () => redraws++);
+    t.sync([marker(1, "text")]);
+    t.sync([]);
+    f.calls[0]?.reject(new Error("aborted"));
+    await tick();
+    assert.equal(redraws, 0);
     assert.deepEqual(t.rows([marker(1, "text")]), []);
   });
 

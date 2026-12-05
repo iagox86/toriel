@@ -170,7 +170,10 @@ describe("naming: spawn, wake and subagents", () => {
       a.request({ type: "spawn", cwd: harness.dir, name: "Same", ready: true }),
       b.request({ type: "spawn", cwd: harness.dir, name: "same", ready: true }),
     ]);
-    assert.deepEqual([meta(a, x.sessionId)?.sessionName, meta(a, y.sessionId)?.sessionName].sort(), ["Same", "same #2"]);
+    // which spawn reaches the daemon first is a race, so either may take the plain name; the second claimant gets " #2" in its own spelling
+    const names = [meta(a, x.sessionId)?.sessionName ?? "", meta(a, y.sessionId)?.sessionName ?? ""];
+    assert.deepEqual(names.map((n) => n.toLowerCase()).sort(), ["same", "same #2"]);
+    assert.ok(names.includes("Same") ? names.includes("same #2") : names.includes("same") && names.includes("Same #2"), `spelled as requested: ${names.join(", ")}`);
   });
 
   it("shows the spawned name at once even when pi dropped the --name write", async () => {
