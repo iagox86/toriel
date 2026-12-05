@@ -28,6 +28,8 @@ const DOUBLE_ESC_MS = 600;
  * constant is not known here.
  */
 export const QUICK_REWIND_MS = 3000;
+/** How long a quick rewind waits out its send while still in flight (a sleeping session takes seconds to spawn) before deciding it delivered (ticket 404). */
+const SEND_SETTLE_MS = 30_000;
 /** How long after "More profiles..." opened a profile pick is refused once: the press that opened it would otherwise land on the first row it opened (ticket 396). */
 const EXPAND_PICK_GUARD_MS = 300;
 
@@ -62,8 +64,10 @@ export class SessionActions {
   private readonly h: Host;
   private readonly commands: SessionCommands;
   private lastEsc = 0;
-  /** The last message sent to an idle session (one that shows an echo), for the quick rewind (ticket 404). */
-  private lastSend: { key: string; at: number; message: string; images: Outgoing["images"]; targetsBefore: number } | undefined;
+  /** The last message sent to an idle session (one that shows an echo), for the quick rewind (ticket 404). `sending` is its daemon request while still in flight. */
+  private lastSend:
+    | { key: string; at: number; message: string; images: Outgoing["images"]; targetsBefore: number; sending?: Promise<unknown> }
+    | undefined;
   /** Counts quick rewinds, so a send that finishes after one knows not to clear the box it just refilled. */
   private takenBack = 0;
   /** A quick rewind is running: a second esc meanwhile is ignored. */
@@ -196,10 +200,19 @@ export class SessionActions {
   }
 
 
-  /** The message sent to the viewed session is young enough to take back (ticket 404). Not while a `!command` runs: esc stops that. */
+  /** The message sent to the viewed session is young enough to take back (ticket 404). Not while a `!command` runs: esc stops that; not while the session compacts, whose daemon-held messages cannot be taken back (esc's plain abort is what a compacting session wants). */
   private quickRewindable(): boolean {
     const s = this.lastSend;
-    return s !== undefined && !this.quickRewinding && this.bangSession === undefined && s.key === this.h.viewing && Date.now() - s.at < QUICK_REWIND_MS;
+    if (s === undefined) {
+      return false;
+    }
+    return (
+      !this.quickRewinding &&
+      this.bangSession === undefined &&
+      s.key === this.h.viewing &&
+      Date.now() - s.at < QUICK_REWIND_MS &&
+      !this.h.metaForPath(s.key)?.compacting
+    );
   }
 
   /**
@@ -207,7 +220,8 @@ export class SessionActions {
    * since the send (and everything after it) out of the session file, which goes to the trash like any rewind, and puts the text
    * back in the box with any messages queued behind it or delivered after it. A message pi never wrote to the file is dropped by
    * restarting the child instead. Files the agent changed meanwhile are not touched (the rewind list can undo them). It starts from
-   * esc or up only while the agent works.
+   * esc or up only while the agent works, and it waits out a send still in flight first: if that send was refused meanwhile (its
+   * own path put the text back), there is nothing to take.
    */
   private async quickRewind(session: number): Promise<void> {
     const sent = this.lastSend;
@@ -215,18 +229,36 @@ export class SessionActions {
     if (!sent || !key) {
       return;
     }
-    this.lastSend = undefined;
     this.quickRewinding = true;
     this.takenBack++;
     let queued: string[] = [];
     let restore: string | undefined;
     const withImages = () => [sent.message, ...sent.images.map((image) => this.h.attachments.put(image))].join(" ");
     try {
+      // The send may still be in flight (a sleeping session takes seconds to spawn, and only then delivers): wait for it, so the
+      // file read below shows what the delivery changed, and a child that is about to receive the message is not deactivated.
+      if (sent.sending) {
+        let failed = false;
+        await Promise.race([
+          sent.sending.then(
+            () => undefined,
+            () => {
+              failed = true;
+            },
+          ),
+          new Promise((r) => setTimeout(r, SEND_SETTLE_MS)),
+        ]);
+        await new Promise((r) => setTimeout(r, 0)); // let the send's own end (refusal: dropEcho, give-back; the fork hand) finish first
+        if (failed || this.lastSend !== sent) {
+          return; // the send was refused or superseded while esc waited: its failure path put the text back; nothing to take
+        }
+      }
+      this.lastSend = undefined;
       queued = await this.takeQueue(session);
       try {
         await this.h.request({ type: "abort", session }, 15_000);
       } catch (err) {
-        this.restoreQueued(queued, `could not stop the run (${errText(err)})`, "\n\n");
+        this.restoreQueued([withImages(), ...queued].filter((t) => t.trim()), `could not stop the run (${errText(err)}) - the text is back in the editor`, "\n\n");
         queued = [];
         return;
       }
@@ -957,6 +989,7 @@ export class SessionActions {
       return true;
     } catch (err) {
       this.h.dropEcho(key, out.sent);
+      this.lastSend = undefined; // a refused send is not one esc takes back, and it ends the older one's window
       if (out.command === undefined) {
         this.h.notify(`prompt failed: ${errText(err)}`);
         // give the images back, under fresh markers, so the message can be sent again
@@ -1063,7 +1096,11 @@ export class SessionActions {
       this.h.echoPrompt(key, out.sent, out.images);
       this.noteSend(key, out);
     }
-    await this.h.request({ type: "prompt", session: meta.id, message: out.sent, images: out.images.length > 0 ? out.images : undefined, command: out.command });
+    const sending = this.h.request({ type: "prompt", session: meta.id, message: out.sent, images: out.images.length > 0 ? out.images : undefined, command: out.command });
+    if (this.lastSend) {
+      this.lastSend.sending = sending; // esc may fire while it is still in flight: quickRewind then waits it out
+    }
+    await sending;
     return true;
   }
 
@@ -1095,7 +1132,7 @@ export class SessionActions {
       this.h.echoPrompt(key, out.sent, out.images);
       this.noteSend(key, out);
     }
-    const data = (await this.h.request({
+    const sending = this.h.request({
       type: "prompt",
       sessionFile: key,
       cwd: info.cwd || path.dirname(key),
@@ -1103,9 +1140,14 @@ export class SessionActions {
       images: out.images.length > 0 ? out.images : undefined,
       command: out.command,
       confirmFork: this.armedFork === key,
-    })) as { confirmFork?: boolean; ageMs?: number } | undefined;
+    });
+    if (this.lastSend) {
+      this.lastSend.sending = sending; // esc may fire while it is still in flight: quickRewind then waits it out
+    }
+    const data = (await sending) as { confirmFork?: boolean; ageMs?: number } | undefined;
     if (data?.confirmFork) {
       this.h.dropEcho(key, out.sent);
+      this.lastSend = undefined; // the send was refused: not one esc takes back, and it ends the older one's window
       this.armedFork = key;
       this.armedSend = { text, ...(out.command === undefined ? {} : { command: out.command }) };
       this.h.notify(

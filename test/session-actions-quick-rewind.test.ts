@@ -245,7 +245,7 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     assert.deepEqual(t.order, ["send:abort_bash"]);
   });
 
-  it("leaves the file and the message alone when the run cannot be stopped", async () => {
+  it("leaves the file and the message alone when the run cannot be stopped, and puts the sent text back in the editor", async () => {
     const t = setup(sessionFile([]), { failAbort: true });
     await t.send("one");
     t.wrote({ id: "u1", role: "user", text: "one" });
@@ -253,6 +253,46 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     await t.settle();
     assert.ok(!t.order.includes("rewind:u1") && !t.order.includes("deactivate"));
     assert.match(t.notices.at(-1) ?? "", /could not stop the run/);
+    assert.equal(t.text(), "one", "the text is back in the editor");
+  });
+
+  it("waits for a send still in flight to land first, then takes the message back", async () => {
+    const t = setup(sessionFile([]));
+    let release: () => void = () => undefined;
+    const slow = (t.sa as unknown as { h: { request: (c: { type: string }) => Promise<unknown> } }).h;
+    const real = slow.request;
+    slow.request = (c) => (c.type === "prompt" ? new Promise((r) => (release = () => r({}))) : real(c));
+    const sending = t.sa.prompt("one");
+    await t.settle();
+    t.meta.streaming = true;
+    t.sa.keys(ESC);
+    t.wrote({ id: "u1", role: "user", text: "one" });
+    await t.settle();
+    assert.equal(t.order.includes("rewind:u1"), false, "nothing was cut while the send was on its way");
+    release();
+    await t.settle();
+    assert.equal(t.order.filter((o) => o === "rewind:u1").length, 1, "then it cuts");
+    assert.equal(t.text(), "one");
+    await sending;
+  });
+
+  it("does nothing when the send it was waiting out was refused (prompt's give-back keeps the text)", async () => {
+    const t = setup(sessionFile([]));
+    let reject: (reason: unknown) => void = () => undefined;
+    const slow = (t.sa as unknown as { h: { request: (c: { type: string }) => Promise<unknown> } }).h;
+    const real = slow.request;
+    slow.request = (c) => (c.type === "prompt" ? new Promise((_, rej) => (reject = rej)) : real(c));
+    const sending = t.sa.prompt("one");
+    await t.settle();
+    t.meta.streaming = true;
+    t.sa.keys(ESC);
+    await t.settle();
+    reject(new Error("session is attached to another controller"));
+    await t.settle();
+    assert.ok(!t.order.includes("abort") && !t.order.includes("deactivate"), "nothing was stopped or restarted");
+    assert.match(t.notices.at(-1) ?? "", /prompt failed/, "the refusal was told; the text came with it");
+    assert.equal(t.text(), "one", "give-back put the text in the editor");
+    await sending;
   });
 
   it("does not clear the refilled box when the send's own answer arrives after the take-back", async () => {
@@ -267,9 +307,10 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     t.meta.streaming = true;
     t.sa.keys(ESC);
     await t.settle();
-    assert.equal(t.text(), "one");
+    assert.equal(t.text(), "", "nothing was taken while the send was still in flight");
     release();
+    await t.settle();
+    assert.equal(t.text(), "one", "the take-back waits for the send, and its late answer leaves the restored text");
     await sending;
-    assert.equal(t.text(), "one", "the late answer leaves the restored text");
   });
 });
