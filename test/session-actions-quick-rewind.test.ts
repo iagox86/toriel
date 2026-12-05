@@ -19,13 +19,14 @@ function sessionFile(entries: Entry[]): string {
   return file;
 }
 
-/** A host whose daemon answers clear_queue with `queued`, and records everything it is asked, in order. */
-function setup(file: string, opts: { queued?: string[]; failAbort?: boolean; busyRewinds?: number; failRewind?: boolean; typed?: string } = {}) {
+/** A host whose daemon answers clear_queue with `queued`, and records everything it is asked, in order. With `noMeta` the session is unknown until `setMeta(true)` (a sleeping session while its send is still in flight). */
+function setup(file: string, opts: { queued?: string[]; failAbort?: boolean; busyRewinds?: number; failRewind?: boolean; typed?: string; noMeta?: boolean } = {}) {
   const order: string[] = [];
   const notices: string[] = [];
   let text = opts.typed ?? "";
   let busy = opts.busyRewinds ?? 0;
-  const meta = { id: 7, streaming: false, attachedToYou: true };
+  let withMeta = !opts.noMeta;
+  const meta: { id: number; streaming: boolean; attachedToYou: boolean; compacting?: boolean } = { id: 7, streaming: false, attachedToYou: true };
   const view = { echoes: [] as Array<{ text: string }>, queue: [] as string[] };
   const host = {
     viewing: file,
@@ -38,11 +39,17 @@ function setup(file: string, opts: { queued?: string[]; failAbort?: boolean; bus
     },
     attachments: { take: (t: string) => ({ text: t, images: [] }), put: () => "[image #1]" },
     views: new Map([[file, view]]),
-    metaForPath: () => meta,
+    local: new Map([[file, { cwd: os.tmpdir() }]]),
+    metaForPath: () => (withMeta ? meta : undefined),
     notify: (m: string) => notices.push(m),
     tui: { requestRender: () => undefined },
     echoPrompt: (_key: string, t: string) => view.echoes.push({ text: t }),
-    dropEcho: () => undefined,
+    dropEcho: (_key: string, text: string) => {
+      const i = view.echoes.findIndex((e) => e.text === text);
+      if (i >= 0) {
+        view.echoes.splice(i, 1);
+      }
+    },
     reloadView: () => order.push("reload"),
     rebuildChat: () => order.push("rebuild"),
     loadLocal: () => Promise.resolve(),
@@ -72,7 +79,7 @@ function setup(file: string, opts: { queued?: string[]; failAbort?: boolean; bus
   /** pi writes these to the file after the send, the way it does once it has the message. */
   const wrote = (...entries: Entry[]) => fs.appendFileSync(file, `${entries.map(line).join("\n")}\n`);
   const settle = () => new Promise((r) => setTimeout(r, 15));
-  return { sa, order, notices, send, wrote, settle, meta, text: () => text };
+  return { sa, order, notices, send, wrote, settle, meta, setMeta: (v: boolean) => (withMeta = v), text: () => text };
 }
 
 describe("esc or up soon after sending takes the message back (ticket 404)", () => {
@@ -276,6 +283,38 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     await sending;
   });
 
+  it("keeps esc the plain abort while the session is compacting", async () => {
+    const t = setup(sessionFile([]));
+    await t.send("one");
+    t.wrote({ id: "u1", role: "user", text: "one" });
+    t.meta.compacting = true;
+    t.sa.keys(ESC);
+    await t.settle();
+    assert.deepEqual(t.order, ["clear_queue", "send:abort"], "a compacting session is not rewound: esc aborts the old way");
+  });
+
+  it("does not take back a send handed the fork question while esc waited (the ask keeps the text)", async () => {
+    const file = sessionFile([]);
+    const t = setup(file, { noMeta: true });
+    let release: (value: unknown) => void = () => undefined;
+    const slow = (t.sa as unknown as { h: { request: (c: { type: string; sessionFile?: string }) => Promise<unknown> } }).h;
+    const real = slow.request;
+    slow.request = (c) => (c.type === "prompt" && c.sessionFile ? new Promise((r) => (release = () => r({ confirmFork: true, ageMs: 1000 }))) : real(c));
+    const sending = t.sa.prompt("one");
+    await t.settle();
+    t.setMeta(true); // the daemon registered the session while the send was in flight
+    t.sa.keys(ESC);
+    await t.settle();
+    release(null);
+    await t.settle();
+    assert.ok(
+      !t.order.includes("deactivate") && !t.order.includes("rewind:u1") && !t.order.includes("abort") && !t.order.includes("clear_queue"),
+      "nothing was stopped, cut or restarted for the fork ask",
+    );
+    assert.equal(t.text(), "one", "the fork hand put the text back in the editor");
+    await sending;
+  });
+
   it("does nothing when the send it was waiting out was refused (prompt's give-back keeps the text)", async () => {
     const t = setup(sessionFile([]));
     let reject: (reason: unknown) => void = () => undefined;
@@ -284,13 +323,16 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     slow.request = (c) => (c.type === "prompt" ? new Promise((_, rej) => (reject = rej)) : real(c));
     const sending = t.sa.prompt("one");
     await t.settle();
-    t.meta.streaming = true;
+    t.meta.streaming = false;
     t.sa.keys(ESC);
     await t.settle();
     reject(new Error("session is attached to another controller"));
     await t.settle();
-    assert.ok(!t.order.includes("abort") && !t.order.includes("deactivate"), "nothing was stopped or restarted");
-    assert.match(t.notices.at(-1) ?? "", /prompt failed/, "the refusal was told; the text came with it");
+    assert.ok(
+      !t.order.includes("deactivate") && !t.order.includes("rewind:u1") && !t.order.includes("abort") && !t.order.includes("clear_queue"),
+      "nothing was stopped or restarted",
+    );
+    assert.match(t.notices.at(-1) ?? "", /prompt failed/, "the refusal was told");
     assert.equal(t.text(), "one", "give-back put the text in the editor");
     await sending;
   });

@@ -30,6 +30,17 @@ const DOUBLE_ESC_MS = 600;
 export const QUICK_REWIND_MS = 3000;
 /** How long a quick rewind waits out its send while still in flight (a sleeping session takes seconds to spawn) before deciding it delivered (ticket 404). */
 const SEND_SETTLE_MS = 30_000;
+
+/** What quick rewind remembers about an echoing send (ticket 404). */
+interface QuickRewindMemo {
+  key: string;
+  at: number;
+  message: string;
+  images: Outgoing["images"];
+  targetsBefore: number;
+  /** The daemon request while the send is still in flight: quickRewind waits it out before acting. */
+  sending?: Promise<unknown>;
+}
 /** How long after "More profiles..." opened a profile pick is refused once: the press that opened it would otherwise land on the first row it opened (ticket 396). */
 const EXPAND_PICK_GUARD_MS = 300;
 
@@ -64,10 +75,8 @@ export class SessionActions {
   private readonly h: Host;
   private readonly commands: SessionCommands;
   private lastEsc = 0;
-  /** The last message sent to an idle session (one that shows an echo), for the quick rewind (ticket 404). `sending` is its daemon request while still in flight. */
-  private lastSend:
-    | { key: string; at: number; message: string; images: Outgoing["images"]; targetsBefore: number; sending?: Promise<unknown> }
-    | undefined;
+  /** The last message sent to an idle session (one that shows an echo), for the quick rewind (ticket 404). */
+  private lastSend: QuickRewindMemo | undefined;
   /** Counts quick rewinds, so a send that finishes after one knows not to clear the box it just refilled. */
   private takenBack = 0;
   /** A quick rewind is running: a second esc meanwhile is ignored. */
@@ -230,7 +239,6 @@ export class SessionActions {
       return;
     }
     this.quickRewinding = true;
-    this.takenBack++;
     let queued: string[] = [];
     let restore: string | undefined;
     const withImages = () => [sent.message, ...sent.images.map((image) => this.h.attachments.put(image))].join(" ");
@@ -238,21 +246,31 @@ export class SessionActions {
       // The send may still be in flight (a sleeping session takes seconds to spawn, and only then delivers): wait for it, so the
       // file read below shows what the delivery changed, and a child that is about to receive the message is not deactivated.
       if (sent.sending) {
-        let failed = false;
-        await Promise.race([
+        const outcome = await Promise.race([
           sent.sending.then(
-            () => undefined,
-            () => {
-              failed = true;
-            },
+            () => "settled" as const,
+            () => "refused" as const,
           ),
-          new Promise((r) => setTimeout(r, SEND_SETTLE_MS)),
+          new Promise<"slow">((r) => setTimeout(() => r("slow"), SEND_SETTLE_MS)),
         ]);
         await new Promise((r) => setTimeout(r, 0)); // let the send's own end (refusal: dropEcho, give-back; the fork hand) finish first
-        if (failed || this.lastSend !== sent) {
-          return; // the send was refused or superseded while esc waited: its failure path put the text back; nothing to take
+        if (outcome === "slow") {
+          // The send never settled: acting would guess at what it changed. The memo goes (the window is gone too); the send
+          // behaves as one esc never touched, whenever it finally lands.
+          this.lastSend = undefined;
+          this.h.notify(`could not take the message back: the send never settled in ${Math.round(SEND_SETTLE_MS / 1000)}s`);
+          return;
+        }
+        if (outcome === "refused" || this.lastSend !== sent) {
+          // Refused (nothing runs; its failure path put the text back) or superseded by a newer send while esc waited: this esc
+          // then works like a plain one, so it is not swallowed.
+          if (this.h.metaForPath(key)?.streaming || (this.h.views.get(key)?.echoes.length ?? 0) > 0) {
+            void this.abortRestoringQueue(session);
+          }
+          return;
         }
       }
+      this.takenBack++;
       this.lastSend = undefined;
       queued = await this.takeQueue(session);
       try {
@@ -1081,24 +1099,29 @@ export class SessionActions {
   }
 
   /** Remember what was just sent, for esc or up within QUICK_REWIND_MS (ticket 404). A message queued behind a run, or a slash line, has no echo and is not taken back this way. */
-  private noteSend(key: string, out: Outgoing): void {
+  private noteSend(key: string, out: Outgoing): QuickRewindMemo | undefined {
     let targetsBefore = 0;
     try {
       targetsBefore = fs.existsSync(key) ? rewindTargets(key).length : 0;
     } catch {
-      return; // an unreadable file leaves nothing to compare against: no quick rewind for this send
+      this.lastSend = undefined; // an unreadable file leaves the older window nothing to compare against: end that window too
+      return undefined;
     }
     this.lastSend = { key, at: Date.now(), message: out.message, images: out.images, targetsBefore };
+    return this.lastSend;
   }
 
+  /** Run `act` once the daemon no longer calls the session working: an abort can answer a moment before the run settles. */
+
   private async sendToLive(key: string, meta: SessionMeta, out: Outgoing): Promise<boolean> {
+    let memo: QuickRewindMemo | undefined;
     if (out.echo) {
       this.h.echoPrompt(key, out.sent, out.images);
-      this.noteSend(key, out);
+      memo = this.noteSend(key, out);
     }
     const sending = this.h.request({ type: "prompt", session: meta.id, message: out.sent, images: out.images.length > 0 ? out.images : undefined, command: out.command });
-    if (this.lastSend) {
-      this.lastSend.sending = sending; // esc may fire while it is still in flight: quickRewind then waits it out
+    if (memo) {
+      memo.sending = sending; // esc may fire while it is still in flight: quickRewind then waits it out
     }
     await sending;
     return true;
@@ -1128,9 +1151,10 @@ export class SessionActions {
     // returns after the child spawns), and if pi's own user message
     // lands in that window there is no pending echo to consume, so the
     // text would render twice. dropEcho retracts the echo on a refusal.
+    let memo: QuickRewindMemo | undefined;
     if (out.echo) {
       this.h.echoPrompt(key, out.sent, out.images);
-      this.noteSend(key, out);
+      memo = this.noteSend(key, out);
     }
     const sending = this.h.request({
       type: "prompt",
@@ -1141,8 +1165,8 @@ export class SessionActions {
       command: out.command,
       confirmFork: this.armedFork === key,
     });
-    if (this.lastSend) {
-      this.lastSend.sending = sending; // esc may fire while it is still in flight: quickRewind then waits it out
+    if (memo) {
+      memo.sending = sending; // esc may fire while it is still in flight: quickRewind then waits it out
     }
     const data = (await sending) as { confirmFork?: boolean; ageMs?: number } | undefined;
     if (data?.confirmFork) {
