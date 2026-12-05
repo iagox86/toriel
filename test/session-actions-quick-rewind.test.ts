@@ -293,6 +293,26 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     assert.deepEqual(t.order, ["clear_queue", "send:abort"], "a compacting session is not rewound: esc aborts the old way");
   });
 
+  it("aborts the plain way when the send it waited on was superseded by a newer one meanwhile", async () => {
+    const t = setup(sessionFile([]));
+    let release: () => void = () => undefined;
+    const slow = (t.sa as unknown as { h: { request: (c: { type: string; message?: string }) => Promise<unknown> } }).h;
+    const real = slow.request;
+    slow.request = (c) => (c.type === "prompt" && c.message === "one" ? new Promise((r) => (release = () => r({}))) : real(c));
+    const first = t.sa.prompt("one");
+    await t.settle();
+    t.sa.keys(ESC); // waits on "one", which is still in flight
+    await t.settle();
+    t.meta.streaming = false; // a momentary idle view lets a second echo send happen while the esc is waiting
+    await t.sa.prompt("two");
+    t.meta.streaming = true; // and its run is going now
+    release();
+    await t.settle();
+    assert.ok(t.order.includes("clear_queue") && t.order.includes("send:abort"), "the esc aborted the newer run the plain way");
+    assert.ok(!t.order.includes("rewind:u1") && !t.order.includes("deactivate"), "no cut for a superseded send");
+    await first;
+  });
+
   it("does not take back a send handed the fork question while esc waited (the ask keeps the text)", async () => {
     const file = sessionFile([]);
     const t = setup(file, { noMeta: true });

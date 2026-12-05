@@ -246,28 +246,38 @@ export class SessionActions {
       // The send may still be in flight (a sleeping session takes seconds to spawn, and only then delivers): wait for it, so the
       // file read below shows what the delivery changed, and a child that is about to receive the message is not deactivated.
       if (sent.sending) {
-        const outcome = await Promise.race([
-          sent.sending.then(
-            () => "settled" as const,
-            () => "refused" as const,
-          ),
-          new Promise<"slow">((r) => setTimeout(() => r("slow"), SEND_SETTLE_MS)),
-        ]);
-        await new Promise((r) => setTimeout(r, 0)); // let the send's own end (refusal: dropEcho, give-back; the fork hand) finish first
-        if (outcome === "slow") {
-          // The send never settled: acting would guess at what it changed. The memo goes (the window is gone too); the send
-          // behaves as one esc never touched, whenever it finally lands.
-          this.lastSend = undefined;
-          this.h.notify(`could not take the message back: the send never settled in ${Math.round(SEND_SETTLE_MS / 1000)}s`);
-          return;
-        }
-        if (outcome === "refused" || this.lastSend !== sent) {
-          // Refused (nothing runs; its failure path put the text back) or superseded by a newer send while esc waited: this esc
-          // then works like a plain one, so it is not swallowed.
-          if (this.h.metaForPath(key)?.streaming || (this.h.views.get(key)?.echoes.length ?? 0) > 0) {
-            void this.abortRestoringQueue(session);
+        let clearSlow: (() => void) | undefined;
+        try {
+          const outcome = await Promise.race([
+            sent.sending.then(
+              () => "settled" as const,
+              () => "refused" as const,
+            ),
+            new Promise<"slow">((r) => {
+              const t = setTimeout(() => r("slow"), SEND_SETTLE_MS);
+              clearSlow = () => clearTimeout(t); // a settled send must not keep the 30s timer holding the process
+            }),
+          ]);
+          await new Promise((r) => setTimeout(r, 0)); // let the send's own end (refusal: dropEcho, give-back; the fork hand) finish first
+          if (outcome === "slow") {
+            // The send never settled: acting would guess at what it changed. The memo goes (the window is gone too); the send
+            // behaves as one esc never touched, whenever it finally lands.
+            if (this.lastSend === sent) {
+              this.lastSend = undefined;
+            }
+            this.h.notify(`could not take the message back: the send never settled in ${Math.round(SEND_SETTLE_MS / 1000)}s`);
+            return;
           }
-          return;
+          if (outcome === "refused" || this.lastSend !== sent) {
+            // Refused (nothing runs; its failure path put the text back) or superseded by a newer send while esc waited: this esc
+            // then works like a plain one, so it is not swallowed.
+            if (this.h.metaForPath(key)?.streaming || (this.h.views.get(key)?.echoes.length ?? 0) > 0) {
+              void this.abortRestoringQueue(session);
+            }
+            return;
+          }
+        } finally {
+          clearSlow?.();
         }
       }
       this.takenBack++;
