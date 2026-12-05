@@ -375,6 +375,16 @@ describe("daemon: permission grants", () => {
       assert.match(saved.echo, /WARNING: this covers your whole home directory/);
     });
 
+    it("names an obviously wide directory grant that /permissions new moves into a preset (ticket 400)", async () => {
+      const { c, session } = await pathPrompt();
+      await c.request({ type: "permission_add", session, surface: "path_write", pattern: "~/*", source: "dialog", dialog: "ask-select-1" });
+      const made = await c.request({ type: "permission_preset", action: "new", session, name: "wide" });
+      assert.equal(made.riskyPaths.length, 1);
+      assert.match(made.riskyPaths[0], /path_write "~\/\*" \(your whole home directory, including its keys and configuration\)/);
+      const list = (await c.request({ type: "permission_list", session })).grants as Msg[];
+      assert.deepEqual(list.map((g) => [g.surface, g.pattern, g.preset]), [["path_write", "~/*", "wide"]], "the grant lives in the preset now, held once");
+    });
+
     it("answers a later prompt the grant covers itself, before any controller sees it", async () => {
       const { c, session, raise } = await pathPrompt();
       await c.request({ type: "permission_add", session, surface: "path_write", pattern: "/p/*", for: "session", source: "dialog", dialog: "ask-select-1" });
@@ -1161,6 +1171,18 @@ describe("daemon: restart a plain session as a covering profile (ticket 396)", (
     assert.equal(loaded.riskyPaths.length, 1);
     assert.match(loaded.riskyPaths[0], /path_write "~\/\*".*whole home directory/);
     assert.equal(loaded.added.length, 2, "both entries apply: a flag is a warning, not a refusal");
+  });
+
+  it("names an obviously wide entry a reload of a hand-edited file brings in (ticket 400)", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    const { c, session } = await savedSession(h);
+    fs.writeFileSync(file, "review:\n  - {surface: bash, pattern: make}\n");
+    await c.request({ type: "permission_preset", action: "reload", session });
+    fs.writeFileSync(file, "extra:\n  - {surface: path_write, pattern: '~/*'}\n");
+    const reloaded = await c.request({ type: "permission_preset", action: "reload", session });
+    assert.equal(reloaded.added.length, 1);
+    assert.equal(reloaded.added[0], 'extra: path_write "~/*" (WARNING: covers your whole home directory, including its keys and configuration)');
   });
 
   it("refuses a profile that does not exist or cannot reach MCP", async () => {

@@ -57,7 +57,7 @@ Actions:
   add <surface> <pattern>    grant something; surfaces: bash, mcp, tool, skill. The pattern is what pi's prompt offers, e.g. bash "git status"; a glob, so * widens it. MCP tools are named mcp__<server>__<tool> (github:* never matches). --save also keeps it in the session's preset
   revoke [id|pattern|glob]   take grants away: an id, an exact pattern, or a glob that takes every grant it covers (* is all of them); with no argument, pick from a list. --from-preset also takes them out of the session's preset
   restore                    turn on what was saved before the daemon restarted, the session's own grants and its preset's (they stay off until you do), and list it
-  new NAME                   make a preset from this session's lasting grants (they move into it; timed and file-path grants stay the session's own) and work on it
+  new NAME                   make a preset from this session's lasting grants (they move into it; timed grants, and file-path grants no prompt answer made, stay the session's own) and work on it
   load [NAME]                work on a preset: its grants apply to this session, live (no NAME: pick from a list)
   unload                     stop working on the session's preset: its grants no longer apply, the session's own stay
   presets [reload]           list the presets; reload reads the file again after you edited it by hand

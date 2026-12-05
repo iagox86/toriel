@@ -53,8 +53,8 @@ export function presetEntryProblem(e: { surface: string; pattern: string; note?:
   if (hasControlCharacter(e.surface) || hasControlCharacter(e.pattern) || (note !== undefined && hasControlCharacter(note))) {
     return `has an entry with a control character in its surface, pattern or note`;
   }
-  // a file-path surface is allowed (ticket 400): such an entry gets into the file by a prompt's save row, and the covering check
-  // trusts a preset's file-path entry like the session's own prompt answer
+  // a file-path surface is allowed (ticket 400): such an entry comes from a prompt's save row or from the file the user keeps by hand
+  // (trusted configuration; the load names an obviously wide one), and the covering check trusts it like a session's own prompt answer
   if (!GRANT_SURFACES.includes(e.surface) && !isCappedSurface(e.surface)) {
     return `has an entry with an unknown surface "${e.surface}" (use one of: ${GRANT_SURFACES.join(", ")}, or a file-path surface such as path_write or external_directory_write)`;
   }

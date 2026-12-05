@@ -415,6 +415,12 @@ function specText(g: { surface: string; pattern: string }): string {
   return `${g.surface} ${JSON.stringify(g.pattern)}`;
 }
 
+/** `specText`, with the obviously-wide file-path patterns named (a preset's entries apply with no prompt; ticket 400). */
+function specWithRisk(g: { surface: string; pattern: string }): string {
+  const risk = isCappedSurface(g.surface) ? riskyPathPattern(g.pattern) : undefined;
+  return risk === undefined ? specText(g) : `${specText(g)} (WARNING: covers ${risk})`;
+}
+
 /**
  * The spellings pi matches its `mcp` rules against for a tool named `mcp__<server>__<tool>` (docs/permissions.md "MCP asks",
  * verified against pi-permission-system's createPiMcpToolTargets): `<server>_<tool>`, `<server>:<tool>`, `<server>`, `<tool>`,
@@ -470,9 +476,10 @@ export function handlePermissionPreset(ctx: DaemonContext, cmd: Cmd<"permission_
     return;
   }
   if (cmd.action === "reload") {
-    // the user's reload: what the file says now becomes what every session on a preset has, and the reply says what changed
+    // the user's reload: what the file says now becomes what every session on a preset has, and the reply says what changed; an
+    // obviously wide file-path entry applies through the reload exactly as through a load, and says so on its line
     const { added, removed } = book.load();
-    const lines = (m: Map<string, PresetGrant[]>) => [...m.entries()].map(([name, gs]) => `${name}: ${gs.map(specText).join(", ")}`);
+    const lines = (m: Map<string, PresetGrant[]>) => [...m.entries()].map(([name, gs]) => `${name}: ${gs.map(specWithRisk).join(", ")}`);
     log(`permission presets reloaded from ${book.file}: ${added.size} preset(s) gained, ${removed.size} lost grants`);
     ctx.hub.broadcastSessions();
     res(true, undefined, { added: lines(added), removed: lines(removed), problem: book.problem });
@@ -544,9 +551,10 @@ export function presetLoadSummary(ctx: DaemonContext, name: string): PresetLoadS
 }
 
 /**
- * /permissions new NAME (tickets 364-367): a preset made from the session's lasting grants, which then move into it (the session
- * has them through the preset from now on, so they are not held twice); timed and file-path grants stay the session's own, each
- * said with why. An existing name is refused: a preset changes only by what you save into it.
+ * /permissions new NAME (tickets 364-367, with 400): a preset made from the session's lasting grants, which then move into it (the
+ * session has them through the preset from now on, so they are not held twice); timed grants, and file-path grants no prompt answer
+ * made, stay the session's own, each said with why. A file-path grant the prompt's answer made moves in too, and an obviously wide
+ * one is named in the reply. An existing name is refused: a preset changes only by what you save into it.
  */
 function newPreset(ctx: DaemonContext, res: Responder, uuid: string, name: string): void {
   if (ctx.presets.get(name)) {
@@ -562,6 +570,9 @@ function newPreset(ctx: DaemonContext, res: Responder, uuid: string, name: strin
   ctx.grants.presetSet(uuid, name);
   log(`permission preset ${name} made from session ${uuid}: ${keep.length} grant(s) moved in, ${skipped.length} kept as the session's own`);
   ctx.hub.broadcastSessions();
-  res(true, undefined, { name, kept: keep.map(specText), skipped: skipped.map((s) => `${specText(s.grant)} (${s.reason})`) });
+  const risky = keep
+    .filter((k) => isCappedSurface(k.surface) && riskyPathPattern(k.pattern) !== undefined)
+    .map((k) => `${specText(k)} (${riskyPathPattern(k.pattern) as string})`);
+  res(true, undefined, { name, kept: keep.map(specText), skipped: skipped.map((s) => `${specText(s.grant)} (${s.reason})`), ...(risky.length > 0 ? { riskyPaths: risky } : {}) });
 }
 

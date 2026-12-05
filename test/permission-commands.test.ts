@@ -358,6 +358,8 @@ describe("/permissions presets (ticket 357)", () => {
     assert.match(revokedText({ grants: [], count: 0, presetKept: ['mcp "x"'] }), /the preset's mcp "x" stays \(--from-preset takes it out of the preset/);
     assert.match(loadedText({ name: "r", added: ['bash "git push"'], skipped: [], denied: ['bash "git push"'] }), /your pi permission rules deny bash "git push", so that grant can never take effect/);
     assert.match(loadedText({ name: "r", added: ['bash "*"'], skipped: [], denied: [], wildcardWarning: 'bash "*"' }), /WARNING: the preset grants bash "\*", allowing everything on that surface: this grant came from the preset file, not a prompt answer/);
+    assert.match(newText({ name: "r", kept: ["bash \"make\""], skipped: [], riskyPaths: ['path_write "~/*" (your whole home directory, including its keys and configuration)'] }), /; WARNING: the preset grants file access that is obviously wide: path_write "~\/\*".*; it applies with no prompt in every session working on this preset$/);
+    assert.doesNotMatch(newText({ name: "r", kept: ["bash \"make\""], skipped: [] }), /WARNING/);
   });
 
   it("lists the presets with their grants and marks the current one", () => {

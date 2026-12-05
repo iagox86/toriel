@@ -22,6 +22,8 @@ import type { SessionView } from "./transcript.ts";
 import { errText } from "./util.ts";
 
 const DOUBLE_ESC_MS = 600;
+/** How long after "More profiles..." opened a profile pick is refused once: the press that opened it would otherwise land on the first row it opened (ticket 396). */
+const EXPAND_PICK_GUARD_MS = 300;
 
 /** A prompt as it goes to the daemon. */
 interface Outgoing {
@@ -481,12 +483,17 @@ export class SessionActions {
     }
     if (isMoreRow(dialog, fields.value)) {
       // the rest of the covering profiles take the row's place; the prompt itself stays open and unanswered
-      view.dialog = expandProfiles(dialog);
+      view.dialog = this.expandedProfiles(dialog);
       this.h.renderChrome();
       return true;
     }
     const profileRow = profileRowFor(dialog, fields.value);
     if (profileRow) {
+      const expandedAt = this.expandedAt.get(dialog);
+      if (expandedAt !== undefined && Date.now() - expandedAt < EXPAND_PICK_GUARD_MS) {
+        this.refused(dialog, "just expanded", "the More row opened the other profiles: press again");
+        return true;
+      }
       this.restartAsProfile(meta.id, dialog, profileRow.profile, meta.ctxTokens ?? undefined);
       return true;
     }
@@ -503,6 +510,21 @@ export class SessionActions {
   private warnedProfile: { dialogId: string; profile: string } | undefined;
   /** Dialogs whose restart is already on its way: the prompt stays open meanwhile, and a second press must not send a second request. */
   private readonly restarting = new Set<string>();
+  /** The dialogs whose "More profiles..." row was just opened, and when: a pick in the next moment is refused once, since the same press lands on the first profile it opened (ticket 396). */
+  private readonly expandedAt = new WeakMap<DialogRequest, number>();
+
+  /** `expandProfiles`, carrying any answer already sent or being stored for the un-expanded copy (identity-keyed state), and remembering when it happened. */
+  private expandedProfiles(dialog: DialogRequest): DialogRequest {
+    const opened = expandProfiles(dialog);
+    if (this.answersSent.has(dialog)) {
+      this.answersSent.add(opened);
+    }
+    if (this.storing.has(dialog)) {
+      this.storing.add(opened);
+    }
+    this.expandedAt.set(opened, Date.now());
+    return opened;
+  }
 
   /**
    * "Restart this session as profile X" (ticket 396): the daemon aborts the run that raised the prompt and starts the same file again

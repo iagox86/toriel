@@ -9,6 +9,9 @@ describe("riskyPathPattern (ticket 400)", () => {
     for (const p of ["*", "/*", "/**", "/home/*", "~/*", "$HOME/*", "/home/ron/*", "/home/ron/**", "~", "/home/ron"]) {
       assert.ok(riskyPathPattern(p, HOME), p);
     }
+    for (const p of ["/var/home", "/var/home/*", "/var/home/ron/*"]) {
+      assert.ok(riskyPathPattern(p, "/var/home/ron"), `${p} (an atomic distro's home parent is flagged too)`);
+    }
   });
 
   it("flags a dot-directory or dot-file of the home: keys, tokens and configuration", () => {

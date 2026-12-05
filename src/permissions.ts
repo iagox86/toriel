@@ -467,7 +467,8 @@ export class GrantStore {
         return undefined;
       }
       // a file-path grant counts only when it came from a prompt answer, whatever else a store file might hold - or from the session's
-      // preset (ticket 400): the daemon's book holds it, written only by user commands, and a preset's entry was a prompt answer's save
+      // preset (ticket 400): the daemon's book holds it, written only by user commands, and a preset's entry came from a prompt answer's
+      // save or from the preset file itself, trusted configuration whose obviously wide entries are named on load
       // a grant the user narrowed (`/etc/passwd` where pi suggested `/etc/*`) is not wider than the suggestion but covers the path itself
       const hit = live.find(
         (g) => g.surface === a.surface && (g.source === "dialog" || g.preset !== undefined || !isCappedSurface(g.surface)) && (coversPattern(g.pattern, a.pattern) || (withPaths && isCappedSurface(g.surface) && isPathLike(value) && coversPattern(g.pattern, value))),

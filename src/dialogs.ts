@@ -43,7 +43,7 @@ export interface DialogRequest {
   shownAt?: number;
   /**
    * What the daemon knows about this ask (docs/permissions.md): the grants pi would record for it, or `protectedAsk` when
-   * it is about the grants file or pi's own configuration, which no grant ever covers.
+   * it is about the grants file, toriel's or pi's configuration, or a dot-entry of the home, which no grant ever covers.
    */
   /** `preset`: the session's current permission preset, when the grants could go into it (tickets 364-367): the prompt then offers a "save to" row. */
   /** `profiles`: the agent profiles that already cover an MCP ask in a plain session, newest first (ticket 396): the prompt then offers "restart as profile" rows. */
@@ -142,16 +142,20 @@ export function withOwnLayout(d: DialogRequest, durations: readonly string[]): D
   // profiles that already cover an MCP ask (ticket 396): a couple of rows, newest first, then one that opens the rest. Every row keeps a digit.
   const profiles = protectedAsk ? [] : (d.toriel?.profiles ?? []);
   const room = 9 - labels.length - (reason !== undefined ? 2 : 1);
-  const shown = profiles.slice(0, Math.max(0, Math.min(2, room - (profiles.length > 2 ? 1 : 0))));
-  const profileRows: ProfileRow[] = shown.map(profileRow);
+  let shownCount = Math.max(0, Math.min(2, room - (profiles.length > 2 ? 1 : 0)));
+  // a rest that the opener row has no room beside trades one shown row for the opener, so no profile is silently out of reach
+  if (profiles.length > shownCount && room - shownCount < 1 && shownCount > 0) {
+    shownCount -= 1;
+  }
+  const profileRows: ProfileRow[] = profiles.slice(0, shownCount).map(profileRow);
   for (const r of profileRows) {
     add(r.label, "No");
   }
   // the rest open in place when asked; however many there are, rows past the ninth are reached with the arrow keys
-  const rest = profiles.slice(shown.length, shown.length + MAX_MORE_PROFILES).map(profileRow);
+  const rest = profiles.slice(shownCount, shownCount + MAX_MORE_PROFILES).map(profileRow);
   let more: MoreProfiles | undefined;
-  if (rest.length > 0 && room - shown.length >= 1) {
-    more = { label: `More profiles (${profiles.length - shown.length})...`, rows: rest };
+  if (rest.length > 0 && room - shownCount >= 1) {
+    more = { label: `More profiles (${profiles.length - shownCount})...`, rows: rest };
     add(more.label, "No");
   }
   add("No", "No");

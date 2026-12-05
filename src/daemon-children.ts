@@ -857,7 +857,7 @@ export class ChildManager {
       // a select dialog may carry the grant the toriel-grants link saw for it
       const asked = s.suggestion?.value;
       const suggested = DIALOG_METHODS.has(event.method as string) ? withSuggestion(event, s.suggestion, Date.now()) : event;
-      // an ask about the grants file or pi's config is always asked: say so instead of offering rows that could only be refused.
+      // an ask about the grants file, a configuration file or a dot-entry of the home is always asked: say so instead of offering rows that could only be refused.
       // the ticket 246 carve-out (the agent-maintained memory subtrees) applies only when the dialog's surfaces are known and
       // non-bash: without surface info stay strict, since if this disagrees with the grant gates the dialog offers rows that get refused - the bug it exists to prevent
       const surfaces = ((suggested.toriel as { grants?: Array<{ surface: string }> } | undefined)?.grants ?? []).map((g) => g.surface);

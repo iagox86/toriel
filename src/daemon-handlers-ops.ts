@@ -528,6 +528,21 @@ export async function handleReload(
  */
 export async function handleLoadProfile(ctx: DaemonContext, cmd: Cmd<"load_profile">, socket: net.Socket, res: Responder): Promise<void> {
   const s = ctx.registry.live(cmd.session);
+  // the abort wait and the restart are where another controller could interleave: an in-flight restart holds the session,
+  // and a second press in one controller is already refused there
+  if (s.restartingProfile) {
+    throw new Error("this session is already restarting as a profile: one moment");
+  }
+  s.restartingProfile = true;
+  try {
+    await restartAsProfile(ctx, cmd, socket, s, res);
+  } finally {
+    s.restartingProfile = false;
+  }
+}
+
+/** The restart itself, under `handleLoadProfile`'s in-flight guard. */
+async function restartAsProfile(ctx: DaemonContext, cmd: Cmd<"load_profile">, socket: net.Socket, s: DaemonSession, res: Responder): Promise<void> {
   const name = cmd.profile.trim();
   const profile = findAgent(name, s.cwd);
   const widens = projectProfileWidens(profile);
@@ -552,14 +567,22 @@ export async function handleLoadProfile(ctx: DaemonContext, cmd: Cmd<"load_profi
     throw new Error("this session is a subagent: its parent chose its profile");
   }
   if (s.streaming && s.child) {
+    let aborted = false;
     try {
       await s.child.abort();
+      aborted = true;
     } catch (err) {
       log(`session ${s.id}: abort before loading profile ${profile.name} failed: ${errText(err)}`);
     }
-    for (let waited = 0; s.streaming && waited < 10_000; waited += 100) {
-      await new Promise((r) => setTimeout(r, 100));
+    // a failed abort says nothing about the run ending; the restart's deactivate stops the child either way, so waiting on it would only stall the press
+    if (aborted) {
+      for (let waited = 0; s.streaming && waited < 10_000; waited += 100) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
     }
+  }
+  if (s.held) {
+    throw new Error("this session started compacting while the run was aborted; try again when it finishes");
   }
   saveSessionAgent(s.sessionId, profile);
   try {

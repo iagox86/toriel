@@ -214,7 +214,8 @@ function commandOf(inp: FloorInput): string | undefined {
 
 /**
  * Why a permission prompt must still reach the user in auto mode, or undefined when auto mode may answer it. The floor, from
- * ticket 213: the permission grants file and pi's configuration (minus the agent-maintained memory subtrees, ticket 246 -
+ * ticket 213, with ticket 400's dot-entries: the permission grants file, toriel's or pi's configuration and every dot-entry of the
+ * home (minus the agent-maintained memory subtrees, ticket 246 -
  * but only on a non-bash ask, since a command's `..` run cannot be resolved across squashed `&&` tokens), credential and secret
  * files, writes outside the session's directory, destructive filesystem commands, pushes and publishes, privilege escalation
  * and code piped from the network. Anything pi itself denies never becomes a prompt.
@@ -228,7 +229,7 @@ export function floorReason(inp: FloorInput): string | undefined {
   }
   // a command (or an ask with no surface report, which could be one) keeps the strict check: see the docblock
   if (touchesProtected(all, protectedPaths(), command !== undefined ? [] : exemptPaths())) {
-    return "it names the permission grants file or pi's own configuration";
+    return "it names the permission grants file, toriel's or pi's configuration, or a dot-entry of the home";
   }
   if (CREDENTIAL_FILES.test(all)) {
     return "it names a credential or secret file";

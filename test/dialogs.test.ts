@@ -268,6 +268,15 @@ describe("toriel's own layout on a permission prompt", () => {
       assert.deepEqual(rows(crowded).slice(-2), ["No", "No, with a reason"]);
     });
 
+    it("keeps a second profile reachable through the More row when only one row fits (ticket 396)", () => {
+      // one row of room: neither a direct row for the second profile nor a plain opener would leave both reachable
+      const d = withOwnLayout({ ...ask, toriel: { ...ask.toriel, preset: "work", profiles: [prof("a"), prof("b")] } }, ["1m", "5m", "10m", "1h"]);
+      const more = rows(d).find((r) => r.startsWith("More profiles"));
+      assert.ok(rows(d).length <= 9, String(rows(d).length));
+      assert.equal(more, "More profiles (2)...", "the opener row takes the place a shown row would have had");
+      assert.deepEqual(rows(expandProfiles(d)).filter((r) => r.startsWith("Restart this session as profile")), ["Restart this session as profile a", "Restart this session as profile b"]);
+    });
+
     it("offers none for a protected ask, or when no profile covers it, and leaves a plain prompt as it was", () => {
       assert.equal(profileRowFor(withProfiles(["a"], { protectedAsk: true }), "Restart this session as profile a"), undefined);
       assert.deepEqual(rows(withProfiles([])), rows(withOwnLayout(ask, ["1h", "session"])));

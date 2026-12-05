@@ -51,7 +51,7 @@ describe("toriel's sensitive files (ticket 376)", () => {
     it("protects whatever is dotted under the home, except the caches sessions write, and the named key directories even when absent", () => {
       const home = fakeHome();
       const paths = homeDotfiles(home).flatMap((f) => (f.path === undefined ? [] : [f.path]));
-      for (const p of [".foo", ".npmrc", ".zshrc", ".ssh", ".aws", ".gnupg", ".config"]) {
+      for (const p of [".foo", ".npmrc", ".zshrc", ".ssh", ".aws", ".gnupg", ".config", ".zshenv", ".profile", ".git-credentials"]) {
         assert.ok(paths.includes(path.join(home, p)), p);
       }
       for (const p of [".cache", ".npm", "code", "stuff"]) {
@@ -71,6 +71,18 @@ describe("toriel's sensitive files (ticket 376)", () => {
       assert.ok(!names(home).includes("~/.short (target)"), "a one-segment target would match every ask that mentions it");
       assert.ok(names(home).includes("~/.short"), "the dot-entry itself is still protected");
       assert.ok(!names(viaLink).includes("~/.home-again (target)"), "a link back to the home, spelled the other way, is not a target");
+    });
+
+    it("protects where a dangling dot-entry link names its target, so a write through the link is writing the dot-entry", () => {
+      const home = fakeHome();
+      fs.symlinkSync(path.join(home, "stuff", "dotfiles", "bashrc"), path.join(home, ".bashrc")); // no such file yet
+      fs.symlinkSync("/etc/hosts", path.join(home, ".broken")); // two segments, too short to name safely
+      fs.symlinkSync("/tmp/link-me-nowhere", path.join(home, ".away")); // one segment short
+      const paths = homeDotfiles(home).flatMap((f) => (f.path === undefined ? [] : [f.path]));
+      const names = homeDotfiles(home).map((f) => f.name);
+      assert.ok(paths.includes(path.join(home, "stuff", "dotfiles", "bashrc")), "the target a dangling startup link names");
+      assert.ok(!names.includes("~/.broken (target)"), "a short dangling target is not named as a target");
+      assert.ok(!names.includes("~/.away (target)"), "a one-segment dangling target is not named as a target");
     });
 
     it("also protects where a dot-entry links to, so writing the real file is writing the dot-entry, but never a link to the home itself", () => {
