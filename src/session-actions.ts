@@ -12,7 +12,7 @@ import { TRASH_DIR } from "./config.ts";
 import { log } from "./log.ts";
 import { latestClearBackup, type RewindTarget, rewindTargets } from "./rewind.ts";
 import { type CodeSummary, codePlanFor, summarize } from "./rewind-code.ts";
-import { messagesFromFile } from "./transcript.ts";
+import { messagesFromFile, newView } from "./transcript.ts";
 import type { Host } from "./host.ts";
 import type { SessionMeta } from "./shared.ts";
 import { SessionCommands } from "./session-commands.ts";
@@ -22,6 +22,12 @@ import type { SessionView } from "./transcript.ts";
 import { errText } from "./util.ts";
 
 const DOUBLE_ESC_MS = 600;
+/**
+ * Ticket 404: esc or up within this long of sending a message to an idle session takes it back, as if it was never sent. A fixed
+ * window, not "until pi adopts the message", which varies with model startup. Chosen by feel (Ron: roughly 2-3 s); Claude Code's own
+ * constant is not known here.
+ */
+export const QUICK_REWIND_MS = 3000;
 /** How long after "More profiles..." opened a profile pick is refused once: the press that opened it would otherwise land on the first row it opened (ticket 396). */
 const EXPAND_PICK_GUARD_MS = 300;
 
@@ -56,6 +62,10 @@ export class SessionActions {
   private readonly h: Host;
   private readonly commands: SessionCommands;
   private lastEsc = 0;
+  /** The last message sent to an idle session (one that shows an echo), for the quick rewind (ticket 404). */
+  private lastSend: { key: string; at: number; sent: string; message: string; images: Outgoing["images"] } | undefined;
+  /** A quick rewind is running: a second esc meanwhile is ignored. */
+  private quickRewinding = false;
   /** Dialogs that already got a ui_response; an in-flight grant store must not answer one a second time. */
   private readonly answersSent = new WeakSet<DialogRequest>();
   /** Dialogs whose grant is being stored right now: a second press waits for the first (ticket 249). */
@@ -101,7 +111,11 @@ export class SessionActions {
         // esc while working only ever interrupts; it never arms the rewind double-tap
         this.lastEsc = 0;
         if (meta?.id !== undefined && meta.attachedToYou) {
-          void this.abortRestoringQueue(meta.id);
+          if (this.quickRewindable()) {
+            void this.quickRewind(meta.id);
+          } else if (!this.quickRewinding) {
+            void this.abortRestoringQueue(meta.id);
+          }
         }
         return true;
       }
@@ -161,6 +175,11 @@ export class SessionActions {
     if (matchesKey(data, Key.up) && this.h.editor.getText().length === 0) {
       const meta = this.h.viewing ? this.h.metaForPath(this.h.viewing) : undefined;
       const view = this.h.viewing ? this.h.views.get(this.h.viewing) : undefined;
+      // up in the quick-rewind window takes the message just sent back, like esc (ticket 404); after it, history as always
+      if (meta?.id !== undefined && meta.attachedToYou && this.quickRewindable() && (meta.streaming || (view?.echoes.length ?? 0) > 0)) {
+        void this.quickRewind(meta.id);
+        return true;
+      }
       if (meta?.id !== undefined && meta.attachedToYou && (view?.queue.length ?? 0) > 0) {
         void this.unqueue(meta.id);
         return true;
@@ -174,6 +193,60 @@ export class SessionActions {
     return false;
   }
 
+
+  /** The message sent to the viewed session is young enough to take back (ticket 404). */
+  private quickRewindable(): boolean {
+    const s = this.lastSend;
+    return s !== undefined && !this.quickRewinding && s.key === this.h.viewing && Date.now() - s.at < QUICK_REWIND_MS;
+  }
+
+  /**
+   * Ticket 404: take back the message just sent, as if it was never sent. Stops the run, cuts the message (and whatever came after
+   * it) out of the session file, which goes to the trash like any rewind, restarts nothing but a sleeping child, and puts the text
+   * back in the box with any messages queued behind it. Files the agent changed meanwhile are not touched (the rewind list can
+   * undo them). Needs a running session, so it starts from esc or up only while the agent works.
+   */
+  private async quickRewind(session: number): Promise<void> {
+    const sent = this.lastSend;
+    const key = this.h.viewing;
+    if (!sent || !key) {
+      return;
+    }
+    this.lastSend = undefined;
+    this.quickRewinding = true;
+    // images come back under fresh markers, so the message can be sent again
+    const restore = [sent.message, ...sent.images.map((image) => this.h.attachments.put(image))].join(" ");
+    try {
+      const queued = await this.takeQueue(session);
+      try {
+        await this.h.request({ type: "abort", session }, 15_000);
+      } catch (err) {
+        this.restoreQueued(queued, `could not stop the run (${errText(err)})`, "\n\n");
+        return;
+      }
+      // pi writes a session file lazily: a message it never wrote is not in it, and the restart below drops it with the process
+      const last = fs.existsSync(key) ? rewindTargets(key).at(-1) : undefined;
+      if (last && last.text.trim() === sent.sent.trim()) {
+        await this.h.request({ type: "rewind", session, entryId: last.entryId });
+      } else {
+        await this.h.request({ type: "deactivate", session });
+      }
+      if (fs.existsSync(key)) {
+        this.h.reloadView(key);
+      } else {
+        this.h.views.set(key, newView());
+        this.h.rebuildChat();
+      }
+      const lead = [restore, ...queued].filter((t) => t.trim()).join("\n\n");
+      this.putBack(lead, queued.length > 0 ? `unsent - it and ${queued.length} queued message${queued.length === 1 ? "" : "s"} are back in the editor` : "unsent - back in the editor", "\n\n");
+    } catch (err) {
+      this.h.notify(`could not take the message back: ${errText(err)}`);
+      this.giveBack(restore);
+    } finally {
+      this.quickRewinding = false;
+    }
+    void this.h.loadLocal();
+  }
 
   /**
    * Abort the run. Messages still queued are pulled back into the editor
@@ -242,18 +315,23 @@ export class SessionActions {
       view.queue = [];
     }
     if (queued.length > 0) {
-      // the draft keeps its pastes as markers (setText alone would empty the paste store they point into, ticket 288)
-      const draft = this.h.editor.saveDraft();
-      const lead = queued.filter((t) => t.trim()).join(separator);
-      if (draft.text.trim()) {
-        this.h.editor.restoreDraft(draft, lead ? `${lead}${separator}` : "");
-      } else {
-        this.h.editor.setText(lead);
-      }
-      this.h.notify(`${verb} - ${queued.length} queued message${queued.length === 1 ? "" : "s"} back in the editor`);
+      this.putBack(queued.filter((t) => t.trim()).join(separator), `${verb} - ${queued.length} queued message${queued.length === 1 ? "" : "s"} back in the editor`, separator);
     } else {
       this.h.notify(verb);
+      this.h.tui.requestRender();
     }
+  }
+
+  /** Put `lead` in the box ahead of whatever is typed there now, and say `notice`. */
+  private putBack(lead: string, notice: string, separator: string): void {
+    // the draft keeps its pastes as markers (setText alone would empty the paste store they point into, ticket 288)
+    const draft = this.h.editor.saveDraft();
+    if (draft.text.trim()) {
+      this.h.editor.restoreDraft(draft, lead ? `${lead}${separator}` : "");
+    } else {
+      this.h.editor.setText(lead);
+    }
+    this.h.notify(notice);
     this.h.tui.requestRender();
   }
 
@@ -940,9 +1018,15 @@ export class SessionActions {
     return false;
   }
 
+  /** Remember what was just sent, for esc or up within QUICK_REWIND_MS (ticket 404). A message queued behind a run, or a slash line, has no echo and is not taken back this way. */
+  private noteSend(key: string, out: Outgoing): void {
+    this.lastSend = { key, at: Date.now(), sent: out.sent, message: out.message, images: out.images };
+  }
+
   private async sendToLive(key: string, meta: SessionMeta, out: Outgoing): Promise<boolean> {
     if (out.echo) {
       this.h.echoPrompt(key, out.sent, out.images);
+      this.noteSend(key, out);
     }
     await this.h.request({ type: "prompt", session: meta.id, message: out.sent, images: out.images.length > 0 ? out.images : undefined, command: out.command });
     return true;
@@ -974,6 +1058,7 @@ export class SessionActions {
     // text would render twice. dropEcho retracts the echo on a refusal.
     if (out.echo) {
       this.h.echoPrompt(key, out.sent, out.images);
+      this.noteSend(key, out);
     }
     const data = (await this.h.request({
       type: "prompt",
