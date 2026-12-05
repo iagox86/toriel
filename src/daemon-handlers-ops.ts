@@ -25,7 +25,10 @@ import { setSessionFileCwd } from "./session-header.ts";
 import { encodeLine } from "./shared.ts";
 import { fmtClock, fmtDuration, parseDurationText } from "./when.ts";
 import { MAX_DENY_MS, minDenyMs } from "./settings.ts";
-import { cleanSource, oneLine, stripAnsi } from "./util.ts";
+import { cleanSource, errText, oneLine, stripAnsi } from "./util.ts";
+import { findAgent, profileHasMcp, projectProfileWidens } from "./agents.ts";
+import { loadLineage, parentMap, subagentDepth } from "./lineage.ts";
+import { clearSessionAgent, profileOfSession, saveSessionAgent } from "./session-agents.ts";
 
 /** The longest one stretch of timed auto mode (a forgotten one should not outlive the day). */
 const MAX_AUTO_MS = 24 * 3_600_000;
@@ -514,6 +517,86 @@ export async function handleReload(
   ctx.hub.broadcastSessions();
   await sendHistory(ctx, socket, s);
   res(true);
+}
+
+/**
+ * Restart a plain session as an agent profile (ticket 396), in place: the same file and history, the profile's tools, prompt and
+ * scope from the next start on (the profile is saved by session id, like one a session was spawned with). It is what the permission
+ * prompt's "restart this session as profile X" row does, so the run that raised the prompt is aborted first: the prompt dies with
+ * its process, and the user sends the message again. Refused for a session that already has a profile (its prompt offers "save to
+ * profile" instead), one with no file yet, and a profile that does not exist or cannot reach MCP.
+ */
+export async function handleLoadProfile(ctx: DaemonContext, cmd: Cmd<"load_profile">, socket: net.Socket, res: Responder): Promise<void> {
+  const s = ctx.registry.live(cmd.session);
+  // the abort wait and the restart are where another controller could interleave: an in-flight restart holds the session,
+  // and a second press in one controller is already refused there
+  if (s.restartingProfile) {
+    throw new Error("this session is already restarting as a profile: one moment");
+  }
+  s.restartingProfile = true;
+  try {
+    await restartAsProfile(ctx, cmd, socket, s, res);
+  } finally {
+    s.restartingProfile = false;
+  }
+}
+
+/** The restart itself, under `handleLoadProfile`'s in-flight guard. */
+async function restartAsProfile(ctx: DaemonContext, cmd: Cmd<"load_profile">, socket: net.Socket, s: DaemonSession, res: Responder): Promise<void> {
+  const name = cmd.profile.trim();
+  const profile = findAgent(name, s.cwd);
+  const widens = projectProfileWidens(profile);
+  if (widens) {
+    throw new Error(widens);
+  }
+  if (!profileHasMcp(profile)) {
+    throw new Error(`profile ${profile.name} cannot reach MCP servers (its tool list names none, or extensions are off)`);
+  }
+  const have = s.agent ?? profileOfSession(s.sessionId);
+  if (have) {
+    throw new Error(`this session already runs as profile ${have.name}: a session's profile is fixed once it has started`);
+  }
+  if (!s.sessionId || !s.sessionFile || !fs.existsSync(s.sessionFile)) {
+    throw new Error(`nothing to restart yet (the session has no file): send a message first, or start one with /new -a ${profile.name}`);
+  }
+  if (s.held) {
+    throw new Error("session is compacting; wait for it to finish");
+  }
+  // a subagent's loadout is its parent's to choose, and the parent may be waiting on it
+  if (subagentDepth(s.sessionId, parentMap(loadLineage())) > 0) {
+    throw new Error("this session is a subagent: its parent chose its profile");
+  }
+  if (s.streaming && s.child) {
+    let aborted = false;
+    try {
+      await s.child.abort();
+      aborted = true;
+    } catch (err) {
+      log(`session ${s.id}: abort before loading profile ${profile.name} failed: ${errText(err)}`);
+    }
+    // a failed abort says nothing about the run ending; the restart's deactivate stops the child either way, so waiting on it would only stall the press
+    if (aborted) {
+      for (let waited = 0; s.streaming && waited < 10_000; waited += 100) {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  }
+  if (s.held) {
+    throw new Error("this session started compacting while the run was aborted; try again when it finishes");
+  }
+  saveSessionAgent(s.sessionId, profile);
+  try {
+    await ctx.children.restart(s);
+  } catch (err) {
+    clearSessionAgent(s.sessionId);
+    s.agent = undefined;
+    ctx.hub.broadcastSessions();
+    throw new Error(`pi would not start as profile ${profile.name}: ${errText(err)}. The session is stopped as it was, with no profile; send a message to wake it`);
+  }
+  log(`session ${s.id} restarted as profile ${profile.name}`);
+  ctx.hub.broadcastSessions();
+  await sendHistory(ctx, socket, s);
+  res(true, undefined, { profile: profile.name });
 }
 
 /** `dir` as an absolute path: ~ is the home directory, a relative path starts from `base`. */

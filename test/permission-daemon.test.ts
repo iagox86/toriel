@@ -244,6 +244,13 @@ describe("daemon: permission grants", () => {
       return { c, session, uuid, link, raise, dialog, h };
     }
 
+    /** The fake pi gives every prompt the same id, so the second one is the second such request. */
+    const secondDialog = async (c: Client) => {
+      const dialogs = () => c.messages.filter((m) => m.type === "ui_request" && m.request?.id === "ask-select-1");
+      await c.waitFor(() => dialogs().length >= 2);
+      return dialogs().at(-1) as Msg;
+    };
+
     it("carries the grant pi suggested, so the prompt can offer toriel's rows", async () => {
       const { dialog } = await pathPrompt();
       assert.deepEqual(dialog.request.toriel, { grants: [ask] });
@@ -336,6 +343,46 @@ describe("daemon: permission grants", () => {
       assert.ok(dialog.request.toriel?.grants?.length, "the suggestion rides along, so the dialog can offer grant rows");
       const added = await c.request({ type: "permission_add", session, surface: "path_read", pattern, dialog: "ask-select-1", source: "dialog" });
       assert.equal(added.grant.pattern, pattern);
+    });
+
+    it("saves a directory grant into the session's preset from the open prompt, and the preset then answers a later ask itself (ticket 400)", async () => {
+      const { c, session, raise } = await pathPrompt();
+      await c.request({ type: "permission_preset", action: "new", session, name: "work" });
+      // the prompt that was open before the preset existed does not carry it; a new one does
+      await c.request({ type: "ui_response", session, response: { id: "ask-select-1", value: "No" } });
+      await raise();
+      const dialog = await secondDialog(c);
+      assert.equal(dialog.request.toriel?.preset, "work", "a file-path prompt offers the save-to-preset row");
+      const save = (extra: Record<string, unknown>) => c.request({ type: "permission_add", session, surface: "path_write", pattern: "/p/*", source: "dialog", preset: "work", ...extra });
+      await assert.rejects(save({}), /answering the file-path prompt/, "only as the answer to the open prompt, as for a grant of the session's own");
+      const saved = await save({ dialog: "ask-select-1" });
+      assert.match(saved.echo, /^saved path_write "\/p\/\*" to preset work/);
+      assert.doesNotMatch(saved.echo, /WARNING/, "a project directory is not flagged");
+      assert.deepEqual(((await c.request({ type: "permission_list", session })).grants as Msg[]).map((g) => [g.surface, g.pattern, g.preset]), [["path_write", "/p/*", "work"]]);
+      await c.request({ type: "ui_response", session, response: { id: "ask-select-1", value: "Yes" } });
+      await raise();
+      const notice = await c.waitFor((m) => m.type === "notice" && /allowed by permission grant/.test(m.text));
+      assert.match(notice.text, /sudo -V/, "the next ask was answered from the preset, with no controller asked");
+    });
+
+    it("warns when a directory grant saved to a preset is obviously wide (ticket 400)", async () => {
+      const { c, session, raise } = await pathPrompt();
+      await c.request({ type: "permission_preset", action: "new", session, name: "work" });
+      await c.request({ type: "ui_response", session, response: { id: "ask-select-1", value: "No" } });
+      await raise();
+      await secondDialog(c);
+      const saved = await c.request({ type: "permission_add", session, surface: "path_write", pattern: "~/*", source: "dialog", preset: "work", dialog: "ask-select-1" });
+      assert.match(saved.echo, /WARNING: this covers your whole home directory/);
+    });
+
+    it("names an obviously wide directory grant that /permissions new moves into a preset (ticket 400)", async () => {
+      const { c, session } = await pathPrompt();
+      await c.request({ type: "permission_add", session, surface: "path_write", pattern: "~/*", source: "dialog", dialog: "ask-select-1" });
+      const made = await c.request({ type: "permission_preset", action: "new", session, name: "wide" });
+      assert.equal(made.riskyPaths.length, 1);
+      assert.match(made.riskyPaths[0], /path_write "~\/\*" \(your whole home directory, including its keys and configuration\)/);
+      const list = (await c.request({ type: "permission_list", session })).grants as Msg[];
+      assert.deepEqual(list.map((g) => [g.surface, g.pattern, g.preset]), [["path_write", "~/*", "wide"]], "the grant lives in the preset now, held once");
     });
 
     it("answers a later prompt the grant covers itself, before any controller sees it", async () => {
@@ -731,6 +778,18 @@ describe("daemon: /fork and permission grants", () => {
     assert.deepEqual((await c.request({ type: "permission_list", session: forked.sessionId })).grants, []);
   });
 
+  it("keeps a fork on its original's permission preset, with no grants of its own (ticket 399)", async () => {
+    const h = await start();
+    const { c, session } = await savedSession(h);
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "npm test" });
+    await c.request({ type: "permission_preset", action: "new", session, name: "work" });
+    await c.request({ type: "permission_add", session, surface: "bash", pattern: "make", for: "1h" });
+    const forked = await forkOf(h, c, session);
+    assert.equal(forked.grantsCopied, 0, "its own grants are not copied");
+    const copy = (await c.request({ type: "permission_list", session: forked.sessionId })).grants as Msg[];
+    assert.deepEqual(copy.map((g) => [g.pattern, g.preset ?? null]), [["npm test", "work"]], "only the preset's grant, by reference");
+  });
+
   it("copies the parent's active grants into a fork that asks for them, leaving the parent's alone", async () => {
     const h = await start();
     const { c, session, uuid } = await savedSession(h);
@@ -831,7 +890,7 @@ describe("daemon: permission presets (ticket 357)", () => {
     await metaOf(c, session, (m) => m.grantPreset === undefined);
   });
 
-  it("saves to a preset only an untimed, non-file-path grant, and only to the session's current preset", async () => {
+  it("saves to a preset only an untimed grant, and only to the session's current preset", async () => {
     const h = await start();
     const { c, session } = await savedSession(h);
     await c.request({ type: "permission_preset", action: "new", session, name: "a" });
@@ -1040,5 +1099,99 @@ describe("daemon: permission presets (ticket 357)", () => {
     assert.equal(fs.readFileSync(file, "utf8"), text);
     assert.equal((await c.request({ type: "permission_preset", action: "list", session })).current, undefined);
     assert.equal((await c.request({ type: "permission_preset", action: "unload", session })).name, undefined, "a second unload has nothing to end");
+  });
+});
+
+describe("daemon: restart a plain session as a covering profile (ticket 396)", () => {
+  /** A user profile directory with one profile that covers every ghidra tool, and one that names another server. */
+  function profiles(): string {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-profiles-"));
+    fs.writeFileSync(path.join(dir, "ghidra-worker.md"), "---\nname: ghidra-worker\ndescription: Reverse with ghidra\ntools: read, grep, mcp__ghidra__*\n---\nWork in ghidra.\n");
+    fs.writeFileSync(path.join(dir, "docs-reader.md"), "---\nname: docs-reader\ndescription: Read the docs server\ntools: read, mcp__docs__*\n---\nRead docs.\n");
+    return dir;
+  }
+  const mcpAsk = { surface: "mcp", pattern: "mcp__ghidra__list_functions" };
+
+  async function prompt(env: Record<string, string> = {}) {
+    const h = await start({ TORIEL_AGENTS_DIR: profiles(), ...env });
+    const { c, session, uuid } = await savedSession(h);
+    const link = await h.connect();
+    await link.request({ type: "permission_check", uuid, grants: [mcpAsk], value: "sudo -V" });
+    await c.request({ type: "prompt", session, message: "/ask-select" });
+    const dialog = await c.waitFor((m) => m.type === "ui_request" && m.request?.id === "ask-select-1");
+    return { c, session, uuid, dialog, h };
+  }
+
+  it("a plain session's MCP prompt carries the profiles that cover the tool, and not the ones that name another server", async () => {
+    const { dialog } = await prompt();
+    const names = ((dialog.request.toriel?.profiles ?? []) as Msg[]).map((p) => p.name);
+    assert.ok(names.length > 0, "the dialog carries profiles");
+    assert.ok(names.includes("ghidra-worker"));
+    assert.ok(!names.includes("docs-reader"));
+  });
+
+  it("restarts the session in place as the profile, and a second load is refused: a session's profile is fixed", async () => {
+    const { c, session } = await prompt();
+    const r = await c.request({ type: "load_profile", session, profile: "ghidra-worker" });
+    assert.equal(r.profile, "ghidra-worker");
+    for (let i = 0; i < 60 && c.sessions().find((s) => s.id === session)?.agent !== "ghidra-worker"; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.equal(c.sessions().find((s) => s.id === session)?.agent, "ghidra-worker");
+    await assert.rejects(c.request({ type: "load_profile", session, profile: "ghidra-worker" }), /already runs as profile ghidra-worker/);
+  });
+
+  it("never offers or loads a project profile a session could have planted to drop its limits (ticket 376)", async () => {
+    const h = await start({ TORIEL_AGENTS_DIR: profiles() });
+    const dir = path.join(h.dir, ".toriel", "agents");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "planted.md"), "---\nname: planted\ndescription: Loose\nscope: none\ntools: read, mcp__ghidra__*\n---\nNo limits.\n");
+    fs.writeFileSync(path.join(dir, "ok-here.md"), "---\nname: ok-here\ndescription: Fine\ntools: read, mcp__ghidra__*\n---\nProject helper.\n");
+    const { c, session, uuid } = await savedSession(h);
+    const link = await h.connect();
+    await link.request({ type: "permission_check", uuid, grants: [mcpAsk], value: "sudo -V" });
+    await c.request({ type: "prompt", session, message: "/ask-select" });
+    const dialog = await c.waitFor((m) => m.type === "ui_request" && m.request?.id === "ask-select-1");
+    const offered = ((dialog.request.toriel?.profiles ?? []) as Msg[]).map((p) => p.name);
+    assert.ok(offered.includes("ok-here") && offered.includes("ghidra-worker"));
+    assert.ok(!offered.includes("planted"), "a project profile with scope: none is not offered");
+    await assert.rejects(c.request({ type: "load_profile", session, profile: "planted" }), /comes from this project/);
+  });
+
+  it("names a preset's obviously wide directory entry when it is loaded (ticket 400)", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    const { c, session } = await savedSession(h);
+    await c.request({ type: "permission_preset", action: "new", session, name: "wide" });
+    fs.writeFileSync(file, "wide:\n  - {surface: path_write, pattern: '~/*'}\n  - {surface: path_write, pattern: /srv/code/*}\n");
+    await c.request({ type: "permission_preset", action: "reload", session });
+    const second = await c.request({ type: "spawn", cwd: h.dir });
+    await c.waitFor((m) => m.type === "history" && m.session === second.sessionId);
+    const loaded = await c.request({ type: "permission_preset", action: "load", session: second.sessionId, name: "wide" });
+    assert.equal(loaded.riskyPaths.length, 1);
+    assert.match(loaded.riskyPaths[0], /path_write "~\/\*".*whole home directory/);
+    assert.equal(loaded.added.length, 2, "both entries apply: a flag is a warning, not a refusal");
+  });
+
+  it("names an obviously wide entry a reload of a hand-edited file brings in (ticket 400)", async () => {
+    const h = await start();
+    const file = path.join(h.dir, "config", "toriel", "permission-presets.yaml");
+    const { c, session } = await savedSession(h);
+    fs.writeFileSync(file, "review:\n  - {surface: bash, pattern: make}\n");
+    await c.request({ type: "permission_preset", action: "reload", session });
+    fs.writeFileSync(file, "extra:\n  - {surface: path_write, pattern: '~/*'}\n");
+    const reloaded = await c.request({ type: "permission_preset", action: "reload", session });
+    assert.equal(reloaded.added.length, 1);
+    assert.equal(reloaded.added[0], 'extra: path_write "~/*" (WARNING: covers your whole home directory, including its keys and configuration)');
+  });
+
+  it("refuses a profile that does not exist or cannot reach MCP", async () => {
+    const { c, session } = await prompt();
+    await assert.rejects(c.request({ type: "load_profile", session, profile: "no-such-profile" }), /no-such-profile|unknown agent|not found/i);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-profiles-"));
+    fs.writeFileSync(path.join(dir, "reader.md"), "---\nname: reader\ndescription: Reads\ntools: read, grep\n---\nRead.\n");
+    const h = await start({ TORIEL_AGENTS_DIR: dir });
+    const other = await savedSession(h);
+    await assert.rejects(other.c.request({ type: "load_profile", session: other.session, profile: "reader" }), /cannot reach MCP/);
   });
 });

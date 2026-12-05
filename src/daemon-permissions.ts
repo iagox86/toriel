@@ -7,6 +7,7 @@ import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
 import { scopeOf } from "./daemon-schedule.ts";
 import { log } from "./log.ts";
 import { coversPattern, type Grant, type GrantStore, isCappedSurface, mcpPatternHint, surfaceProblem } from "./permissions.ts";
+import { riskyPathPattern } from "./path-grant-risk.ts";
 import { didYouMean, type PresetGrant, presetFromGrants, presetNameProblem, unsaveable } from "./permission-presets.ts";
 import { piAgentDir } from "./pi-dir.ts";
 import { chatTokenFile, sensitiveFiles } from "./sensitive-files.ts";
@@ -171,7 +172,7 @@ function checkPromptFor(ctx: DaemonContext, uuid: string, cmd: Cmd<"permission_a
   }
   // such a prompt always reaches the user (see answerablePrompt), so a grant for it would sit in /permissions promising what never happens
   if (touchesProtected(typeof open.title === "string" ? open.title : "", protectedPaths(), exemptPaths())) {
-    throw new Error("this prompt is about the permission grants file or pi's own configuration; those are always asked about, so no grant is made for it");
+    throw new Error("this prompt is about the permission grants file, a configuration file or a dot-entry of your home (~/.ssh, ~/.zshrc, ~/.config, and where they link to); those are always asked about, so no grant is made for it");
   }
   const asked = ((open.toriel as { grants?: PermissionGrantSpec[] } | undefined)?.grants ?? []).filter((g) => g.surface === cmd.surface);
   // The pattern itself is the user's to choose, narrower than the suggestion included (`/etc/passwd` for a suggested `/etc/*`): a grant that
@@ -242,7 +243,7 @@ export function handlePermissionAdd(ctx: DaemonContext, cmd: Cmd<"permission_add
 /**
  * Save a grant into the session's preset (tickets 364-367, by reference). Every check comes before the write: the preset must still be
  * the session's current one (a prompt shown before a load or an unload names one the session no longer works on), the grant one a
- * preset can hold (no file-path grant, no expiry), and the file one the daemon may write (it parsed, and nobody changed it outside).
+ * preset can hold (no expiry; a file-path grant needs the open prompt, ticket 400), and the file one the daemon may write (it parsed, and nobody changed it outside).
  */
 function saveToPreset(ctx: DaemonContext, uuid: string, cmd: Cmd<"permission_add">, expiresIn: number | null, res: Responder): void {
   const name = cmd.preset?.trim() ?? "";
@@ -254,6 +255,11 @@ function saveToPreset(ctx: DaemonContext, uuid: string, cmd: Cmd<"permission_add
   if (why) {
     throw new Error(`cannot save to preset ${name}: ${why}`);
   }
+  // a file-path grant is the user's answer to the file-path prompt open for the session, here as for a grant of its own (ticket 400)
+  if (isCappedSurface(cmd.surface)) {
+    checkPromptFor(ctx, uuid, cmd);
+  }
+  const risk = isCappedSurface(cmd.surface) ? riskyPathPattern(cmd.pattern) : undefined;
   const entries = ctx.presets.get(name);
   if (!entries) {
     throw new Error(`preset ${name} is gone (deleted, or taken out of the file): nothing was granted; /permissions new ${name} makes it again`);
@@ -266,7 +272,8 @@ function saveToPreset(ctx: DaemonContext, uuid: string, cmd: Cmd<"permission_add
     ctx.hub.broadcastSessions();
   }
   const off = ctx.grants.presetIsOn(uuid) ? "" : "; this session's preset grants are off until /permissions restore";
-  res(true, undefined, { echo: had ? `${spec} is already in preset ${name}${off}` : `saved ${spec} to preset ${name}: every session on it has it now${off}` });
+  const warn = risk ? `; WARNING: this covers ${risk}, for every session on the preset` : "";
+  res(true, undefined, { echo: had ? `${spec} is already in preset ${name}${off}${warn}` : `saved ${spec} to preset ${name}: every session on it has it now${off}${warn}` });
 }
 
 /** The grants `ref` names within `scope`, preset ones included; throws on no match or an ambiguous pattern. */
@@ -408,6 +415,12 @@ function specText(g: { surface: string; pattern: string }): string {
   return `${g.surface} ${JSON.stringify(g.pattern)}`;
 }
 
+/** `specText`, with the obviously-wide file-path patterns named (a preset's entries apply with no prompt; ticket 400). */
+function specWithRisk(g: { surface: string; pattern: string }): string {
+  const risk = isCappedSurface(g.surface) ? riskyPathPattern(g.pattern) : undefined;
+  return risk === undefined ? specText(g) : `${specText(g)} (WARNING: covers ${risk})`;
+}
+
 /**
  * The spellings pi matches its `mcp` rules against for a tool named `mcp__<server>__<tool>` (docs/permissions.md "MCP asks",
  * verified against pi-permission-system's createPiMcpToolTargets): `<server>_<tool>`, `<server>:<tool>`, `<server>`, `<tool>`,
@@ -463,9 +476,10 @@ export function handlePermissionPreset(ctx: DaemonContext, cmd: Cmd<"permission_
     return;
   }
   if (cmd.action === "reload") {
-    // the user's reload: what the file says now becomes what every session on a preset has, and the reply says what changed
+    // the user's reload: what the file says now becomes what every session on a preset has, and the reply says what changed; an
+    // obviously wide file-path entry applies through the reload exactly as through a load, and says so on its line
     const { added, removed } = book.load();
-    const lines = (m: Map<string, PresetGrant[]>) => [...m.entries()].map(([name, gs]) => `${name}: ${gs.map(specText).join(", ")}`);
+    const lines = (m: Map<string, PresetGrant[]>) => [...m.entries()].map(([name, gs]) => `${name}: ${gs.map(specWithRisk).join(", ")}`);
     log(`permission presets reloaded from ${book.file}: ${added.size} preset(s) gained, ${removed.size} lost grants`);
     ctx.hub.broadcastSessions();
     res(true, undefined, { added: lines(added), removed: lines(removed), problem: book.problem });
@@ -531,14 +545,16 @@ export function presetLoadSummary(ctx: DaemonContext, name: string): PresetLoadS
   const denied = grants.filter((g) => deniedByPolicy(config, g)).map(specText);
   // a planted bare "*" is a stored blanket yes: the user typed the load, but the file sourced the grant
   const wildcards = grants.filter((g) => g.pattern === "*").map(specText);
-  const skipped = grants.filter((g) => isCappedSurface(g.surface)).map((g) => `${specText(g)} (a file-path grant comes only from answering a prompt)`);
-  return { name, added: grants.filter((g) => !isCappedSurface(g.surface)).map(specText), skipped, denied, ...(wildcards.length > 0 ? { wildcardWarning: wildcards.join(", ") } : {}) };
+  // a file-path entry applies like any other since ticket 400 (it applies with no prompt in this session); the obviously wide ones are named
+  const risky = grants.filter((g) => isCappedSurface(g.surface) && riskyPathPattern(g.pattern) !== undefined).map((g) => `${specText(g)} (${riskyPathPattern(g.pattern)})`);
+  return { name, added: grants.map(specText), skipped: [], denied, ...(wildcards.length > 0 ? { wildcardWarning: wildcards.join(", ") } : {}), ...(risky.length > 0 ? { riskyPaths: risky } : {}) };
 }
 
 /**
- * /permissions new NAME (tickets 364-367): a preset made from the session's lasting grants, which then move into it (the session
- * has them through the preset from now on, so they are not held twice); timed and file-path grants stay the session's own, each
- * said with why. An existing name is refused: a preset changes only by what you save into it.
+ * /permissions new NAME (tickets 364-367, with 400): a preset made from the session's lasting grants, which then move into it (the
+ * session has them through the preset from now on, so they are not held twice); timed grants, and file-path grants no prompt answer
+ * made, stay the session's own, each said with why. A file-path grant the prompt's answer made moves in too, and an obviously wide
+ * one is named in the reply. An existing name is refused: a preset changes only by what you save into it.
  */
 function newPreset(ctx: DaemonContext, res: Responder, uuid: string, name: string): void {
   if (ctx.presets.get(name)) {
@@ -554,6 +570,9 @@ function newPreset(ctx: DaemonContext, res: Responder, uuid: string, name: strin
   ctx.grants.presetSet(uuid, name);
   log(`permission preset ${name} made from session ${uuid}: ${keep.length} grant(s) moved in, ${skipped.length} kept as the session's own`);
   ctx.hub.broadcastSessions();
-  res(true, undefined, { name, kept: keep.map(specText), skipped: skipped.map((s) => `${specText(s.grant)} (${s.reason})`) });
+  const risky = keep
+    .filter((k) => isCappedSurface(k.surface) && riskyPathPattern(k.pattern) !== undefined)
+    .map((k) => `${specText(k)} (${riskyPathPattern(k.pattern) as string})`);
+  res(true, undefined, { name, kept: keep.map(specText), skipped: skipped.map((s) => `${specText(s.grant)} (${s.reason})`), ...(risky.length > 0 ? { riskyPaths: risky } : {}) });
 }
 

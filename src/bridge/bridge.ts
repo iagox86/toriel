@@ -1057,7 +1057,7 @@ export class Bridge {
     const asked = request as unknown as DialogRequest;
     const req = isPermissionPrompt(asked) ? withOwnLayout(asked, this.grantDurations) : asked;
     const notes = [
-      req.toriel?.protectedAsk ? "_This one is about toriel's or pi's own configuration: a permission for it is never kept, only this once._" : "",
+      req.toriel?.protectedAsk ? "_This one is about toriel's or pi's configuration, or a dot-entry of your home: a permission for it is never kept, only this once._" : "",
       typeof req.toriel?.denyAt === "number" ? `_Denied automatically at ${fmtClock(req.toriel.denyAt, new Date())} if nobody answers._` : "",
     ].filter(Boolean);
     const note = notes.length > 0 ? `\n\n${notes.join("\n")}` : "";

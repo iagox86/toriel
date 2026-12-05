@@ -53,8 +53,10 @@ export function presetEntryProblem(e: { surface: string; pattern: string; note?:
   if (hasControlCharacter(e.surface) || hasControlCharacter(e.pattern) || (note !== undefined && hasControlCharacter(note))) {
     return `has an entry with a control character in its surface, pattern or note`;
   }
-  if (!GRANT_SURFACES.includes(e.surface)) {
-    return `has an entry with an unknown surface "${e.surface}" (use one of: ${GRANT_SURFACES.join(", ")})`;
+  // a file-path surface is allowed (ticket 400): such an entry comes from a prompt's save row or from the file the user keeps by hand
+  // (trusted configuration; the load names an obviously wide one), and the covering check trusts it like a session's own prompt answer
+  if (!GRANT_SURFACES.includes(e.surface) && !isCappedSurface(e.surface)) {
+    return `has an entry with an unknown surface "${e.surface}" (use one of: ${GRANT_SURFACES.join(", ")}, or a file-path surface such as path_write or external_directory_write)`;
   }
   return undefined;
 }
@@ -136,15 +138,12 @@ export function writePresets(presets: ReadonlyMap<string, readonly PresetGrant[]
       return `${stringify(name).trim()}:${lines.length > 0 ? `\n${lines.join("\n")}` : " []"}`;
     })
     .join("\n");
-  const head = "# toriel permission presets: /permissions new NAME makes one, /permissions load NAME grants it to a session, and a prompt's \"save it to preset\" row adds to it.\n# Each entry is a grant: surface (bash, mcp, tool, skill) and pattern (a glob; MCP tools are mcp__<server>__<tool>).\n";
+  const head = "# toriel permission presets: /permissions new NAME makes one, /permissions load NAME grants it to a session, and a prompt's \"save it to preset\" row adds to it.\n# Each entry is a grant: surface (bash, mcp, tool, skill, or a file-path surface such as path_write) and pattern (a glob; MCP tools are mcp__<server>__<tool>).\n";
   writeFileAtomic(file, `${head}${body}${body ? "\n" : ""}`, 0o600);
 }
 
 /** Why a grant cannot go into a preset, or undefined when it can (tickets 357, 364). `now` is for a timed grant's time left. */
 export function unsaveable(g: Pick<Grant, "surface" | "pattern" | "note" | "expiresAt">, now: number): string | undefined {
-  if (isCappedSurface(g.surface)) {
-    return "a file-path grant comes only from answering a prompt";
-  }
   if (g.expiresAt !== null) {
     // a preset grants until revoked: saving a timed grant would turn a capped yes into a permanent one (ticket 364)
     return `timed grant, ${fmtDuration(Math.max(0, g.expiresAt - now))} left: a preset grants until revoked`;
@@ -155,7 +154,7 @@ export function unsaveable(g: Pick<Grant, "surface" | "pattern" | "note" | "expi
 
 /**
  * What a new preset keeps of a session's grants: surface, pattern and a note of the user's own. Left out, each with the reason:
- * file-path grants (pi allows them only as a prompt answer), timed grants (a preset grants until revoked, ticket 364), and the ones
+ * file-path grants that no prompt answer made (ticket 400), timed grants (a preset grants until revoked, ticket 364), and the ones
  * a preset file could not hold (unknown surface or a control character) - the same test `readPresets` applies, so nothing is
  * written that a load would reject.
  */
@@ -164,7 +163,8 @@ export function presetFromGrants(grants: readonly Grant[], now: number = Date.no
   const skipped: Array<{ grant: Grant; reason: string }> = [];
   const seen = new Set<string>();
   for (const g of grants) {
-    const reason = unsaveable(g, now);
+    // a file-path grant counts only when a prompt answer made it (ticket 400): the same test `covers` applies to a session's own
+    const reason = unsaveable(g, now) ?? (isCappedSurface(g.surface) && g.source !== "dialog" ? "a file-path grant is kept only when a prompt answer made it" : undefined);
     if (reason !== undefined) {
       skipped.push({ grant: g, reason });
       continue;

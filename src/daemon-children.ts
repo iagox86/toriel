@@ -6,7 +6,7 @@ import { mcpYamlFile } from "./config-dir.ts";
 import { scopeForSession } from "./scope-root.ts";
 import { DIALOG_METHODS, FILE_HISTORY_DIR, MCP_EXPLORE_RECORDS_FILE, MCP_SUMMARIES_FILE, PLAN_DIR, SANDBOX_TMP_DIR, SHARED_DIR, SOCK } from "./config.ts";
 import { answerablePrompt, exemptPaths, hiddenFromSandbox, protectedPaths, touchesProtected } from "./daemon-permissions.ts";
-import { type GrantStore, isCappedSurface, ruleFor, withSuggestion } from "./permissions.ts";
+import { type GrantStore, ruleFor, withSuggestion } from "./permissions.ts";
 import { type BridgeTracker, INJECT_COMMAND, injectedId, mergedQueueTexts, parseBridgeReport } from "./daemon-bridge.ts";
 import type { ClientHub } from "./daemon-hub.ts";
 import { autoOn, heldQueueTexts, type DaemonSession } from "./daemon-session.ts";
@@ -24,11 +24,12 @@ import { lineageArgs, loadLineage, parentMap, subagentDepth } from "./lineage.ts
 import { sessionIdOfFile } from "./session-file.ts";
 import { mayDelegate, type SubagentLimits } from "./subagents.ts";
 import { profileOfSession, saveSessionAgent } from "./session-agents.ts";
+import { coveringProfiles } from "./profile-suggest.ts";
 import { log } from "./log.ts";
 import { getTiming } from "./timing.ts";
 
 const timing = getTiming("daemon");
-import { type AskRule, AUTO_ANSWERED_NOTICE, AUTO_DENIED_NOTICE, AUTO_DISMISSED_NOTICE, encodeLine, GRANT_ANSWERED_NOTICE, SKILL_LOADED_NOTICE, type UsageReport } from "./shared.ts";
+import { type AskRule, AUTO_ANSWERED_NOTICE, AUTO_DENIED_NOTICE, AUTO_DISMISSED_NOTICE, type CoveringProfile, encodeLine, GRANT_ANSWERED_NOTICE, SKILL_LOADED_NOTICE, type UsageReport } from "./shared.ts";
 import { floorReason, isPermissionPrompt, promptSubject } from "./auto-mode.ts";
 import { type ChildConfig, loadSettings, resolveChildConfig, settingsMtime } from "./settings.ts";
 import { fmtDuration, parseDurationText } from "./when.ts";
@@ -856,13 +857,13 @@ export class ChildManager {
       // a select dialog may carry the grant the toriel-grants link saw for it
       const asked = s.suggestion?.value;
       const suggested = DIALOG_METHODS.has(event.method as string) ? withSuggestion(event, s.suggestion, Date.now()) : event;
-      // an ask about the grants file or pi's config is always asked: say so instead of offering rows that could only be refused.
+      // an ask about the grants file, a configuration file or a dot-entry of the home is always asked: say so instead of offering rows that could only be refused.
       // the ticket 246 carve-out (the agent-maintained memory subtrees) applies only when the dialog's surfaces are known and
       // non-bash: without surface info stay strict, since if this disagrees with the grant gates the dialog offers rows that get refused - the bug it exists to prevent
       const surfaces = ((suggested.toriel as { grants?: Array<{ surface: string }> } | undefined)?.grants ?? []).map((g) => g.surface);
       const exempt = surfaces.length > 0 && !surfaces.includes("bash") ? exemptPaths() : [];
       const guarded = event.method === "select" && touchesProtected(typeof event.title === "string" ? event.title : "", protectedPaths(), exempt) ? { ...suggested, toriel: { protectedAsk: true } } : suggested;
-      const request = this.withPreset(s, guarded);
+      const request = this.withProfiles(s, this.withPreset(s, guarded));
       let shown: Record<string, unknown> = request;
       if (DIALOG_METHODS.has(event.method as string)) {
         // the reason for the ask (ticket 213) is read before the suggestion is used up below: most asks carry a grant to suggest, so it is cleared for them
@@ -969,17 +970,45 @@ export class ChildManager {
 
   /**
    * A prompt whose suggested grants could go into the session's current permission preset carries its name, so the prompt offers
-   * "save it to preset P" (tickets 364-367): not for a protected file (no row at all) and not for a file-path grant (pi allows those
-   * only as a prompt answer, so a preset never holds one).
+   * "save it to preset P" (tickets 364-367): not for a protected file (no row at all). A file-path grant gets the row too (ticket 400):
+   * the save is the user's own click on this prompt, and a preset's file-path entry then covers later asks like a prompt answer does.
    */
   private withPreset(s: DaemonSession, request: Record<string, unknown>): Record<string, unknown> {
     const toriel = request.toriel as { grants?: Array<{ surface: string }>; protectedAsk?: boolean } | undefined;
     const grants = toriel?.grants ?? [];
     const preset = s.sessionId ? this.grants?.preset(s.sessionId)?.name : undefined;
-    if (!preset || toriel?.protectedAsk || grants.length === 0 || grants.some((g) => isCappedSurface(g.surface))) {
+    if (!preset || toriel?.protectedAsk || grants.length === 0) {
       return request;
     }
     return { ...request, toriel: { ...toriel, preset } };
+  }
+
+  /**
+   * A prompt for an MCP tool in a plain session carries the profiles that already cover it (ticket 396), so the prompt can offer
+   * "restart this session as profile X". Only a session with no profile (one with a profile gets "save to profile" instead, a
+   * separate ticket) and a file to restart on, and never for a protected ask: those carry no grant rows at all.
+   */
+  private withProfiles(s: DaemonSession, request: Record<string, unknown>): Record<string, unknown> {
+    const toriel = request.toriel as { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean } | undefined;
+    const grants = toriel?.grants ?? [];
+    // cheap checks first: this runs for every permission prompt, and reading the agent files is only worth it for an MCP-only ask
+    if (toriel?.protectedAsk || grants.length === 0 || !grants.every((g) => g.surface === "mcp") || s.agent || profileOfSession(s.sessionId) || !s.sessionFile || !fs.existsSync(s.sessionFile)) {
+      return request;
+    }
+    let profiles: CoveringProfile[];
+    try {
+      profiles = coveringProfiles(loadAgents(s.cwd).agents, grants, (file) => {
+        try {
+          return fs.statSync(file).mtimeMs;
+        } catch {
+          return 0;
+        }
+      });
+    } catch (err) {
+      log(`session ${s.id}: could not look for profiles covering a prompt: ${errText(err)}`);
+      return request;
+    }
+    return profiles.length === 0 ? request : { ...request, toriel: { ...toriel, profiles } };
   }
 
   /** Tell controllers how many messages pi holds so one that drifted can ask for a resync. */

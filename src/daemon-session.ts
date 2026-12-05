@@ -61,6 +61,8 @@ export interface DaemonSession {
   localCommand?: AbortController;
   /** The agent profile this session launches with (its tools, prompt, model); undefined = a plain session. */
   agent?: AgentProfile;
+  /** A restart under another profile (ticket 396) is in flight: a second load_profile for it is refused (in memory only). */
+  restartingProfile?: boolean;
   /** Whether the current model takes images (from pi's model entry); undefined = unknown. */
   acceptsImages?: boolean;
   /** Auto mode (ticket 213): undefined = off, null = on until switched off, a number = on until then (epoch ms). In memory only, never stored. */

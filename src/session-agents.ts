@@ -21,3 +21,12 @@ export function saveSessionAgent(sessionId: string, profile: AgentProfile, file 
   data[sessionId] = profile;
   writeJsonAtomic(file, data);
 }
+
+/** Forget a session's saved profile (a restart as a profile that did not start puts the session back as it was). */
+export function clearSessionAgent(sessionId: string, file = SESSION_AGENTS_FILE): void {
+  const data = loadSessionAgents(file);
+  if (sessionId in data) {
+    delete data[sessionId];
+    writeJsonAtomic(file, data);
+  }
+}

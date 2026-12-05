@@ -333,6 +333,28 @@ describe("answerablePrompt: a file-path prompt the daemon may answer itself", ()
     assert.equal(answerablePrompt(store(), A, request("bash"), "ls x", PROTECTED), undefined);
   });
 
+  it("answers from a preset's file-path entry, and a preset holding `/*` still never answers for a dot-entry of the home (ticket 400)", () => {
+    const s = make();
+    s.setPresetSource((name) => (name === "wide" ? [{ surface: "path_write", pattern: "/*" }] : undefined));
+    s.presetSet(A, "wide");
+    const ask = (title: string) => ({ ...request("path_write", title), toriel: { grants: [{ surface: "path_write", pattern: "/*" }] } });
+    assert.equal(answerablePrompt(s, A, ask("write /p/deep/docs/a.md"), "/p/deep/docs/a.md")?.length, 1, "the preset's entry covers an ordinary path, with no grant of the session's own");
+    const home = os.homedir();
+    for (const asked of [path.join(home, ".ssh", "id_ed25519"), path.join(home, ".zshrc"), path.join(home, ".local", "share", "x")]) {
+      assert.equal(answerablePrompt(s, A, ask(`write ${asked}`), asked), undefined, asked);
+    }
+    assert.equal(answerablePrompt(s, B, ask("write /p/x"), "/p/x"), undefined, "a session not on the preset has nothing");
+  });
+
+  it("counts only a preset's file-path entry or a prompt answer, never a plain command grant, as covering a file-path ask (ticket 400)", () => {
+    const s = make();
+    s.setPresetSource(() => [{ surface: "path_write", pattern: "/proj/*" }]);
+    s.presetSet(A, "p");
+    assert.equal(s.covers(A, [{ surface: "path_write", pattern: "/proj/a" }], true)?.length, 1);
+    assert.equal(s.covers(A, [{ surface: "path_write", pattern: "/other/a" }], true), undefined);
+    assert.equal(s.covers(A, [{ surface: "path_write", pattern: "/proj/a" }]), undefined, "not without the daemon's own file-path answer");
+  });
+
   it("never answers for the grants file or pi's own configuration, whatever pattern a grant has", () => {
     const s = make();
     s.add({ session: A, surface: "path_write", pattern: "/home/me/*", source: "dialog" }, true);

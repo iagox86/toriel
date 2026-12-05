@@ -395,18 +395,31 @@ export class GrantStore {
       this.grants.set(copy.id, copy);
       copies.push(copy);
     }
-    // the copy works on the same preset, so its "save to" answers go into that preset (ticket 357); its preset grants apply if the original's do
-    const preset = this.presets.get(from);
-    if (preset) {
-      this.presets.set(to, { name: preset.name });
-      if (this.presetOn.has(from)) {
-        this.presetOn.add(to);
-      }
-    }
+    const preset = this.copyPreset(from, to, false);
     if (copies.length > 0 || preset) {
       this.save();
     }
     return copies;
+  }
+
+  /**
+   * Put `to` on the preset `from` works on (a /fork copy: ticket 399, every fork, with or without --keep-permissions): its "save to"
+   * answers go into that preset (ticket 357) and its preset grants apply if the original's do. The session's own grants are not
+   * touched. Returns whether there was a preset to copy.
+   */
+  copyPreset(from: string, to: string, save = true): boolean {
+    const preset = this.presets.get(from);
+    if (!preset) {
+      return false;
+    }
+    this.presets.set(to, { name: preset.name });
+    if (this.presetOn.has(from)) {
+      this.presetOn.add(to);
+    }
+    if (save) {
+      this.save();
+    }
+    return true;
   }
 
   revoke(id: number): Grant | undefined {
@@ -453,10 +466,12 @@ export class GrantStore {
       if (isCappedSurface(a.surface) && !withPaths) {
         return undefined;
       }
-      // a file-path grant counts only when it came from a prompt answer, whatever else a store file might hold
+      // a file-path grant counts only when it came from a prompt answer, whatever else a store file might hold - or from the session's
+      // preset (ticket 400): the daemon's book holds it, written only by user commands, and a preset's entry came from a prompt answer's
+      // save or from the preset file itself, trusted configuration whose obviously wide entries are named on load
       // a grant the user narrowed (`/etc/passwd` where pi suggested `/etc/*`) is not wider than the suggestion but covers the path itself
       const hit = live.find(
-        (g) => g.surface === a.surface && (g.source === "dialog" || !isCappedSurface(g.surface)) && (coversPattern(g.pattern, a.pattern) || (withPaths && isCappedSurface(g.surface) && isPathLike(value) && coversPattern(g.pattern, value))),
+        (g) => g.surface === a.surface && (g.source === "dialog" || g.preset !== undefined || !isCappedSurface(g.surface)) && (coversPattern(g.pattern, a.pattern) || (withPaths && isCappedSurface(g.surface) && isPathLike(value) && coversPattern(g.pattern, value))),
       );
       if (!hit) {
         return undefined;

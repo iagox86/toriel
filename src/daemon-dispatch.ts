@@ -36,6 +36,7 @@ import {
   handleModel,
   handleCd,
   handleReload,
+  handleLoadProfile,
   handleRestoreClear,
   handleRestoreCode,
   handleRewind,
@@ -165,6 +166,8 @@ export async function dispatch(ctx: DaemonContext, cmd: ClientCommand, socket: n
       return handleThink(ctx, cmd, res);
     case "compact":
       return handleCompact(ctx, cmd, socket, res);
+    case "load_profile":
+      return handleLoadProfile(ctx, cmd, socket, res);
     case "reload":
       return handleReload(ctx, cmd, socket, res);
     case "cd":

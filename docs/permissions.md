@@ -134,7 +134,7 @@ matching); a project config overlay (above).
     misses only brings the prompt back (ticket 249). The daemon judges such a prompt against
     the path asked about too (`toriel.value` on the dialog, `GrantStore.covers`'s `value`),
     so the narrowed grant answers the next ask for that file;
-  - only grants from a prompt answer ever cover a file-path ask, in the stored file too
+  - only grants from a prompt answer, or a preset's file-path entries (ticket 400), ever cover a file-path ask, in the stored file too
     (dormant until `/permissions restore`, like all grants);
   - the grants file and pi's own config (`~/.pi/agent`) are never answered from a grant,
     however wide the pattern: those prompts always reach the user, and answering one with a
@@ -317,6 +317,7 @@ neither, so a new file is a decision, not an accident. The protections:
 | `~/.config/toriel/` (settings.yaml, agents/, mcp.yaml, checks.yaml, presets) | yes | no | settings switch off the sandbox, codemode, the bundled permission gate; a user profile sets scope and extensions; mcp.yaml holds commands. The doctor's `settings-path-rule` adds a `path` rule for settings.yaml |
 | `checks.yaml` (wherever `TORIEL_CHECKS` puts it) | yes | no | each check is a command the daemon runs unsandboxed after a run that changed files (ticket 314). The doctor's `checks-path-rule` adds a `path` rule for it |
 | `~/.pi/agent/` | yes | no | pi's configuration, extensions and policy (the memory subtrees are exempt) |
+| every dot-entry of the home (`~/.ssh`, `~/.zshrc`, `~/.config`, ...) | yes | no | keys, tokens, shell startup files (a persistence route) and every tool's configuration (ticket 400): no grant, however wide, answers an ask about them, so a preset holding `~/*` still leaves them asking. The credential and shell-startup names are protected before they exist (`.zshenv`, `.npmrc`, `.git-credentials`, ...). `~/.cache` and `~/.npm` are left open (sessions write them). A dot-entry that is a symlink also protects the path it points to - dangling ones included, spelled out - so writing the real file of a linked dotfile counts; reading is as free as pi makes it. Computed from the home directory each time (`homeDotfiles`) |
 | pi's `auth.json`, `models.json` | yes | yes | API keys and OAuth tokens; pi reads them itself, no command needs them |
 | MCP summaries, explore records | yes | no | prompt injection that persists; a fake sighting |
 | `schedules.json` | yes | no | prompts run later as if sent |
@@ -385,7 +386,7 @@ Declared once in `src/commands.ts` with help and completion like the other famil
   grants, then `presetGrants()` (id 0, marked `preset`) while its preset grants are on.
 - **Explicit, always.** A grant reaches a preset only when you say so as you grant it: the
   prompt row `Yes, allow "P" and save it to preset NAME` (shown while the session works on a
-  preset; not for a protected file or a file-path grant), `add --save`, or `new`, which
+  preset; not for a protected file; a file-path grant gets the row too, ticket 400), `add --save`, or `new`, which
   moves the session's until-revoked grants into the new preset. Timed grants never go in
   (ticket 364: a preset grants until revoked); they stay the session's own.
 - **Revoke (Ron's pick (b)).** A preset grant cannot be revoked from one session alone (that
@@ -406,8 +407,8 @@ Declared once in `src/commands.ts` with help and completion like the other famil
   Load and new turn them on at once (the user asked). `/permissions restore` is the
   boundary; it holds because a session's own processes cannot send `permission_restore` (or
   any grant change) over the daemon socket: the peer check of ticket 375, Threat model item 3.
-- **Inheritance (Ron's pick).** `/fork --keep-permissions` and subagents stay bound to the
-  parent's preset, on if the parent's is on.
+- **Inheritance (Ron's pick).** Every `/fork` (with or without `--keep-permissions`, ticket 399) and subagents stay bound to the
+  parent's preset, on if the parent's is on. Since ticket 400 a preset's file-path entries (directory grants) are inherited the same way, so a subagent answers its own `external_directory` asks from the parent's preset with no prompt; the sandbox and the scope guard are what bound a scoped subagent, not these asks.
 - The save row's target is checked when you answer: still the session's current preset (a
   prompt shown before an unload or another load would write elsewhere), a grant a preset
   can hold, a file the book may write, a preset that exists; otherwise nothing is granted
@@ -452,13 +453,13 @@ Durations come from a setting (`permissionGrantDurations`, default `["1h", "sess
 
 pi's own "Yes, allow X for this session" row is never shown, because pi keeps that answer in
 memory where toriel can neither list nor limit it, and it would cover files toriel refuses to
-grant (the grants file, pi's config). Only when there is no grant to offer (the grants link is
+grant (the grants file, toriel's or pi's configuration, a dot-entry of the home). Only when there is no grant to offer (the grants link is
 not set up, or the daemon could not match the prompt) does it stand in for the session row,
 labelled "Yes, and allow for this session (pi's own: lost on restart)", so the layout stays
 the same and nothing is lost. The allow-for-an-hour row needs a suggestion and is absent
 without one; a row pi did not offer (no reason option) is absent too.
 
-**Protected asks (ticket 197).** When a prompt is about the grants file or pi's own config, the
+**Protected asks (ticket 197, with 400).** When a prompt is about the grants file, toriel's or pi's configuration, or a dot-entry of the home, the
 daemon marks it (`toriel: {protectedAsk: true}`, decided from the title alone, so it holds
 even with no suggestion) and the layout is once / No / No with a reason, plus a dim note that
 grants never cover these. No allow row of any kind exists on it: not a toriel grant (the daemon

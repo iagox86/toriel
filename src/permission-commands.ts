@@ -281,10 +281,11 @@ async function showPresets(h: Host, session: number | undefined): Promise<void> 
 }
 
 /** The notice after /permissions new: what went in, and what stayed out and why. */
-export function newText(r: { name: string; kept: string[]; skipped: string[] }): string {
+export function newText(r: { name: string; kept: string[]; skipped: string[]; riskyPaths?: string[] }): string {
   const kept = r.kept.length === 0 ? "no grants yet" : `${r.kept.length} grant${r.kept.length === 1 ? "" : "s"} (${r.kept.join(", ")})`;
   const skipped = r.skipped.length > 0 ? `; kept as this session's own: ${r.skipped.join(", ")}` : "";
-  return `made preset ${r.name} with ${kept}, and this session works on it: a prompt's "save it to preset ${r.name}" row adds to it, for every session on it${skipped}`;
+  const risky = r.riskyPaths && r.riskyPaths.length > 0 ? `; ${riskyWarning(r.riskyPaths, "in every session working on this preset")}` : "";
+  return `made preset ${r.name} with ${kept}, and this session works on it: a prompt's "save it to preset ${r.name}" row adds to it, for every session on it${skipped}${risky}`;
 }
 
 async function newPreset(h: Host, name: string | undefined, session: number | undefined): Promise<void> {
@@ -319,8 +320,13 @@ async function unloadPreset(h: Host, name: string | undefined, session: number |
   }
 }
 
+/** The warning about a preset's obviously wide file-path entries, and who now has them (ticket 400). */
+function riskyWarning(riskyPaths: string[], appliesTo: string): string {
+  return `WARNING: the preset grants file access that is obviously wide: ${riskyPaths.join(", ")}; it applies with no prompt ${appliesTo}`;
+}
+
 /** The notice after a load: what it granted and what it did not. */
-export function loadedText(r: { name: string; added: string[]; skipped: string[]; denied?: string[]; wildcardWarning?: string }): string {
+export function loadedText(r: { name: string; added: string[]; skipped: string[]; denied?: string[]; wildcardWarning?: string; riskyPaths?: string[] }): string {
   const parts = [`this session works on preset ${r.name}: ${r.added.length === 0 ? "it grants nothing yet" : `it grants ${r.added.join(", ")}`}`];
   if (r.skipped.length > 0) {
     parts.push(`skipped ${r.skipped.join(", ")}`);
@@ -330,6 +336,9 @@ export function loadedText(r: { name: string; added: string[]; skipped: string[]
   }
   if (r.wildcardWarning) {
     parts.push(`WARNING: the preset grants ${r.wildcardWarning}, allowing everything on that surface: this grant came from the preset file, not a prompt answer`);
+  }
+  if (r.riskyPaths && r.riskyPaths.length > 0) {
+    parts.push(riskyWarning(r.riskyPaths, "in this session"));
   }
   return parts.join("; ");
 }

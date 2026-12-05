@@ -4,7 +4,8 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { Key, matchesKey } from "@earendil-works/pi-tui";
 import { isCappedSurface } from "./permissions.ts";
-import { answerValue, type DialogRequest, dialogAnswer, editablePattern, grantGuarded, grantRowFor, isTextDialog, isTypingKey, optionTakesReason } from "./dialogs.ts";
+import { answerValue, type DialogRequest, dialogAnswer, editablePattern, expandProfiles, grantGuarded, grantRowFor, isMoreRow, profileRowFor, isTextDialog, isTypingKey, optionTakesReason } from "./dialogs.ts";
+import { restartCostWarning } from "./profile-suggest.ts";
 import { isPlainLeft } from "./editor.ts";
 import { firstMessageLabel, fmtAge } from "./format.ts";
 import { TRASH_DIR } from "./config.ts";
@@ -21,6 +22,8 @@ import type { SessionView } from "./transcript.ts";
 import { errText } from "./util.ts";
 
 const DOUBLE_ESC_MS = 600;
+/** How long after "More profiles..." opened a profile pick is refused once: the press that opened it would otherwise land on the first row it opened (ticket 396). */
+const EXPAND_PICK_GUARD_MS = 300;
 
 /** A prompt as it goes to the daemon. */
 interface Outgoing {
@@ -478,6 +481,22 @@ export class SessionActions {
       this.refused(dialog, "arrival guard", "answers that allow something are held for a moment after a prompt appears: press again");
       return true;
     }
+    if (isMoreRow(dialog, fields.value)) {
+      // the rest of the covering profiles take the row's place; the prompt itself stays open and unanswered
+      view.dialog = this.expandedProfiles(dialog);
+      this.h.renderChrome();
+      return true;
+    }
+    const profileRow = profileRowFor(dialog, fields.value);
+    if (profileRow) {
+      const expandedAt = this.expandedAt.get(dialog);
+      if (expandedAt !== undefined && Date.now() - expandedAt < EXPAND_PICK_GUARD_MS) {
+        this.refused(dialog, "just expanded", "the More row opened the other profiles: press again");
+        return true;
+      }
+      this.restartAsProfile(meta.id, dialog, profileRow.profile, meta.ctxTokens ?? undefined);
+      return true;
+    }
     const row = grantRowFor(dialog, fields.value);
     if (row) {
       this.answerWithGrant(meta.id, view, dialog, row.for, undefined, row.preset);
@@ -485,6 +504,55 @@ export class SessionActions {
     }
     this.answerDialog(meta.id, view, dialog, { ...fields, ...("value" in fields ? { value: answerValue(dialog, fields.value) } : {}) });
     return true;
+  }
+
+  /** The profile row a big session has picked once and been warned about (ticket 396): a second pick of the same row goes ahead. */
+  private warnedProfile: { dialogId: string; profile: string } | undefined;
+  /** Dialogs whose restart is already on its way: the prompt stays open meanwhile, and a second press must not send a second request. */
+  private readonly restarting = new Set<string>();
+  /** The dialogs whose "More profiles..." row was just opened, and when: for the next moment a profile pick is refused, since the same press lands on the first row it opened (ticket 396). */
+  private readonly expandedAt = new WeakMap<DialogRequest, number>();
+
+  /** `expandProfiles`, carrying any answer already sent or being stored for the un-expanded copy (identity-keyed state), and remembering when it happened. */
+  private expandedProfiles(dialog: DialogRequest): DialogRequest {
+    const opened = expandProfiles(dialog);
+    if (this.answersSent.has(dialog)) {
+      this.answersSent.add(opened);
+    }
+    if (this.storing.has(dialog)) {
+      this.storing.add(opened);
+    }
+    this.expandedAt.set(opened, Date.now());
+    return opened;
+  }
+
+  /**
+   * "Restart this session as profile X" (ticket 396): the daemon aborts the run that raised the prompt and starts the same file again
+   * under the profile, so the prompt goes with it and the message is sent again. A big session is warned first, because the restart
+   * sends its whole history again uncached: the same row picked a second time goes ahead. A refusal leaves the prompt open.
+   */
+  private restartAsProfile(session: number, dialog: DialogRequest, profile: string, ctxTokens: number | undefined): void {
+    if (this.restarting.has(dialog.id)) {
+      this.h.notify("still restarting as a profile: one moment");
+      return;
+    }
+    const warning = restartCostWarning(ctxTokens, profile);
+    if (warning !== undefined && !(this.warnedProfile?.dialogId === dialog.id && this.warnedProfile.profile === profile)) {
+      this.warnedProfile = { dialogId: dialog.id, profile };
+      this.h.notify(warning, 12_000);
+      return;
+    }
+    this.warnedProfile = undefined;
+    this.restarting.add(dialog.id);
+    this.h.notify(`restarting this session as profile ${profile}...`);
+    void this.h
+      .request({ type: "load_profile", session, profile })
+      .then(() => this.h.notify(`this session now runs as profile ${profile}: the call that was waiting was dropped, so send your message again`, 12_000))
+      .catch((err: unknown) => {
+        log(`controller: load_profile ${profile} failed: ${errText(err)}`);
+        this.h.notify(`could not restart as profile ${profile}: ${errText(err)}`, 10_000);
+      })
+      .finally(() => this.restarting.delete(dialog.id));
   }
 
   /**

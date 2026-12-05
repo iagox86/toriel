@@ -3,6 +3,9 @@
 // input box (pi-permission-system uses one for the optional deny reason).
 import type { Component } from "@earendil-works/pi-tui";
 import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { isCappedSurface } from "./permissions.ts";
+import { riskyPathPattern } from "./path-grant-risk.ts";
+import type { CoveringProfile } from "./shared.ts";
 import { durationWords } from "./permission-format.ts";
 import { attention, dim, panel, panelInnerWidth, selected } from "./theme.ts";
 import { fmtClock } from "./when.ts";
@@ -40,14 +43,31 @@ export interface DialogRequest {
   shownAt?: number;
   /**
    * What the daemon knows about this ask (docs/permissions.md): the grants pi would record for it, or `protectedAsk` when
-   * it is about the grants file or pi's own configuration, which no grant ever covers.
+   * it is about the grants file, toriel's or pi's configuration, or a dot-entry of the home, which no grant ever covers.
    */
   /** `preset`: the session's current permission preset, when the grants could go into it (tickets 364-367): the prompt then offers a "save to" row. */
-  toriel?: { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean; denyAt?: number; value?: string; preset?: string };
+  /** `profiles`: the agent profiles that already cover an MCP ask in a plain session, newest first (ticket 396): the prompt then offers "restart as profile" rows. */
+  toriel?: { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean; denyAt?: number; value?: string; preset?: string; profiles?: CoveringProfile[] };
   /** toriel's own "allow for ..." rows, among `options` (see withOwnLayout). */
   extraRows?: GrantRow[];
+  /** "Restart this session as profile X" rows, among `options` (ticket 396). */
+  profileRows?: ProfileRow[];
+  /** The "More profiles..." row and the rows it opens. */
+  more?: MoreProfiles;
   /** When toriel relabelled the options: what pi is told for each label, since pi only understands its own wording. */
   answers?: Record<string, string>;
+}
+
+/** A row that restarts the session as the profile `profile` (ticket 396). It answers nobody: the restart ends the run that asked. */
+export interface ProfileRow {
+  label: string;
+  profile: string;
+}
+
+/** The "More profiles..." row, with the profile rows it opens when picked. */
+export interface MoreProfiles {
+  label: string;
+  rows: ProfileRow[];
 }
 
 /** A row that answers "Yes" to pi and stores a grant lasting `for`. */
@@ -109,7 +129,9 @@ export function withOwnLayout(d: DialogRequest, durations: readonly string[]): D
       answers[row.label] = "Yes";
     }
     if (preset) {
-      const row = { label: `Yes, allow ${what} and save it to preset ${preset}`, for: "session", preset };
+      // a standing directory grant that is obviously wide says so on the row itself (ticket 400): picking it is the confirmation
+      const risk = grants.flatMap((g) => (isCappedSurface(g.surface) ? [riskyPathPattern(g.pattern)] : [])).find((r) => r !== undefined);
+      const row = { label: `Yes, allow ${what} and save it to preset ${preset}${risk ? ` (WIDE: covers ${risk}, for every session on it)` : ""}`, for: "session", preset };
       rows.push(row);
       labels.push(row.label);
       answers[row.label] = "Yes";
@@ -117,11 +139,71 @@ export function withOwnLayout(d: DialogRequest, durations: readonly string[]): D
   } else if (piSession !== undefined) {
     add("Yes, and allow for this session (pi's own: lost on restart)", piSession);
   }
+  // profiles that already cover an MCP ask (ticket 396): a couple of rows, newest first, then one that opens the rest. Every row keeps a digit.
+  const profiles = protectedAsk ? [] : (d.toriel?.profiles ?? []);
+  const room = 9 - labels.length - (reason !== undefined ? 2 : 1);
+  let shownCount = Math.max(0, Math.min(2, room - (profiles.length > 2 ? 1 : 0)));
+  // a rest that the opener row has no room beside trades one shown row for the opener, so no profile is silently out of reach
+  if (profiles.length > shownCount && room - shownCount < 1 && shownCount > 0) {
+    shownCount -= 1;
+  }
+  const profileRows: ProfileRow[] = profiles.slice(0, shownCount).map(profileRow);
+  for (const r of profileRows) {
+    add(r.label, "No");
+  }
+  // the rest open in place when asked; however many there are, rows past the ninth are reached with the arrow keys
+  const rest = profiles.slice(shownCount, shownCount + MAX_MORE_PROFILES).map(profileRow);
+  let more: MoreProfiles | undefined;
+  if (rest.length > 0 && room - shownCount >= 1) {
+    more = { label: `More profiles (${profiles.length - shownCount})...`, rows: rest };
+    add(more.label, "No");
+  }
   add("No", "No");
   if (reason !== undefined) {
     add("No, with a reason", reason);
   }
-  return { ...d, options: labels, extraRows: rows, answers };
+  return { ...d, options: labels, extraRows: rows, answers, ...(profileRows.length > 0 ? { profileRows } : {}), ...(more ? { more } : {}) };
+}
+
+/** The most profile rows "More profiles..." opens; the label still counts them all. */
+const MAX_MORE_PROFILES = 8;
+
+/** One "restart as profile" row; a profile that comes from the project (a directory the session itself can write) says so. */
+function profileRow(p: CoveringProfile): ProfileRow {
+  return { label: `Restart this session as profile ${p.name}${p.source === "project" ? " (from this project)" : ""}`, profile: p.name };
+}
+
+/** The profile a "restart as profile" row stands for, if `value` is one. */
+export function profileRowFor(d: DialogRequest, value: unknown): ProfileRow | undefined {
+  return d.profileRows?.find((r) => r.label === value);
+}
+
+/** Whether `value` is the "More profiles..." row. */
+export function isMoreRow(d: DialogRequest, value: unknown): boolean {
+  return d.more !== undefined && d.more.label === value;
+}
+
+/** The dialog with its "More profiles..." row replaced by the profiles it stood for (the controller redraws it in place). */
+export function expandProfiles(d: DialogRequest): DialogRequest {
+  const more = d.more;
+  if (!more) {
+    return d;
+  }
+  const options: string[] = [];
+  const answers = { ...(d.answers ?? {}) };
+  delete answers[more.label];
+  for (const o of d.options ?? []) {
+    if (o !== more.label) {
+      options.push(o);
+      continue;
+    }
+    for (const r of more.rows) {
+      options.push(r.label);
+      answers[r.label] = "No";
+    }
+  }
+  const { more: _gone, ...rest } = d;
+  return { ...rest, options, answers, profileRows: [...(d.profileRows ?? []), ...more.rows] };
 }
 
 /** What pi is told when `label` is picked: its own wording for a relabelled row, else the label itself. */
@@ -323,7 +405,7 @@ function dialogFooter(d: DialogRequest, index: number, width: number, reason: st
     out.push(...wrapRows(`toriel: ${what} automatically at ${fmtClock(d.toriel.denyAt, new Date())} if nobody answers (deny-after)`, width, " -- ", "    ").map(dim));
   }
   if (d.toriel?.protectedAsk) {
-    out.push(...wrapRows("toriel: grants never cover the permission grants file or pi's own configuration, so this is always asked", width, " -- ", "    ").map(dim));
+    out.push(...wrapRows("toriel: grants never cover the permission grants file, pi's or toriel's own configuration, or a dot-entry of your home (~/.ssh, ~/.zshrc, ...), so this is always asked", width, " -- ", "    ").map(dim));
   }
   return out;
 }

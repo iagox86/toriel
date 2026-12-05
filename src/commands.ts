@@ -57,7 +57,7 @@ Actions:
   add <surface> <pattern>    grant something; surfaces: bash, mcp, tool, skill. The pattern is what pi's prompt offers, e.g. bash "git status"; a glob, so * widens it. MCP tools are named mcp__<server>__<tool> (github:* never matches). --save also keeps it in the session's preset
   revoke [id|pattern|glob]   take grants away: an id, an exact pattern, or a glob that takes every grant it covers (* is all of them); with no argument, pick from a list. --from-preset also takes them out of the session's preset
   restore                    turn on what was saved before the daemon restarted, the session's own grants and its preset's (they stay off until you do), and list it
-  new NAME                   make a preset from this session's lasting grants (they move into it; timed and file-path grants stay the session's own) and work on it
+  new NAME                   make a preset from this session's lasting grants (they move into it; timed grants, and file-path grants no prompt answer made, stay the session's own) and work on it
   load [NAME]                work on a preset: its grants apply to this session, live (no NAME: pick from a list)
   unload                     stop working on the session's preset: its grants no longer apply, the session's own stay
   presets [reload]           list the presets; reload reads the file again after you edited it by hand
@@ -629,7 +629,7 @@ export const SESSION_COMMANDS = [
   {
     name: "fork",
     description: "continue in a copy of this session, listed right below it",
-    help: "Makes a copy of this session's file and continues in the copy; the original is untouched. The copy knows it is a fork, but is an ordinary session in the list (not nested). With a prompt the copy starts working on it at once.\n\nA session that is busy can be forked too: the copy has everything up to the last finished step (a tool call still running is left out), and the original carries on untouched. The copy starts with no permission grants unless you pass --keep-permissions, which copies the ones that are active now (with their expiry times).\n\nExamples:\n  /fork\n  /fork --keep-permissions\n  /fork -n \"Try the other approach\" --no-switch\n  /fork -- -v is the flag I meant",
+    help: "Makes a copy of this session's file and continues in the copy; the original is untouched. The copy knows it is a fork, but is an ordinary session in the list (not nested). With a prompt the copy starts working on it at once.\n\nA session that is busy can be forked too: the copy has everything up to the last finished step (a tool call still running is left out), and the original carries on untouched. The copy stays on the same permission preset as the original (if it works on one) and starts with none of the original's own grants unless you pass --keep-permissions, which copies the ones that are active now (with their expiry times).\n\nExamples:\n  /fork\n  /fork --keep-permissions\n  /fork -n \"Try the other approach\" --no-switch\n  /fork -- -v is the flag I meant",
     build: (cmd) => {
       cmd
         // options only before the prompt (ticket 328), as for /new

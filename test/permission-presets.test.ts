@@ -66,10 +66,11 @@ describe("the permission preset file (ticket 357)", () => {
     fs.writeFileSync(file, "review:\n  - surface: bash\n    pattern: make test\n  - surface: workflow\n    pattern: npm test\n");
     const r = readPresets(file);
     assert.deepEqual(r.presets.get("review"), [{ surface: "bash", pattern: "make test" }], "the valid entry is kept");
-    assert.match(r.problem ?? "", /"review" has an entry with an unknown surface "workflow" \(use one of: bash, mcp, tool, skill\)/);
-    // a file-path surface is refused as unknown: presets only hold what /permissions add could grant
-    fs.writeFileSync(file, "review:\n  - surface: path_write\n    pattern: /etc/*\n");
-    assert.match(readPresets(file).problem ?? "", /unknown surface "path_write"/);
+    assert.match(r.problem ?? "", /"review" has an entry with an unknown surface "workflow" \(use one of: bash, mcp, tool, skill, or a file-path surface/);
+    // a file-path surface is a preset entry since ticket 400
+    fs.writeFileSync(file, "review:\n  - surface: path_write\n    pattern: /home/u/code/*\n");
+    assert.equal(readPresets(file).problem, undefined);
+    assert.deepEqual(readPresets(file).presets.get("review"), [{ surface: "path_write", pattern: "/home/u/code/*" }]);
   });
 
   it("rejects an entry hiding a control character in its surface, pattern or note", () => {
@@ -95,20 +96,25 @@ describe("the permission preset file (ticket 357)", () => {
 });
 
 describe("what a new preset captures (tickets 357, 364)", () => {
-  it("keeps surface, pattern and the user's own note; leaves out timed and file-path grants, with why, and drops ids, session and the load note", () => {
+  it("keeps surface, pattern and the user's own note; leaves out timed grants and file-path grants no prompt answer made, with why, and drops ids, session and the load note", () => {
     const { keep, skipped } = presetFromGrants(
       [
         grant({ id: 1, expiresAt: 1000 + 27 * 60_000, note: "post it" }),
         grant({ id: 2, surface: "bash", pattern: "npm test", note: "preset github-review" }),
-        grant({ id: 3, surface: "path_write", pattern: "/etc/*" }),
+        grant({ id: 3, surface: "path_write", pattern: "/etc/*", source: "command" }),
         grant({ id: 4, note: "again" }),
+        grant({ id: 5, surface: "path_write", pattern: "/home/u/code/*", source: "dialog" }),
       ],
       1000,
     );
-    assert.deepEqual(keep, [{ surface: "bash", pattern: "npm test" }, { surface: "mcp", pattern: "mcp__github__add_issue_comment", note: "again" }]);
+    assert.deepEqual(keep, [
+      { surface: "bash", pattern: "npm test" },
+      { surface: "mcp", pattern: "mcp__github__add_issue_comment", note: "again" },
+      { surface: "path_write", pattern: "/home/u/code/*" },
+    ]);
     assert.deepEqual(skipped.map((s) => [s.grant.id, s.reason]), [
       [1, "timed grant, 27m left: a preset grants until revoked"],
-      [3, "a file-path grant comes only from answering a prompt"],
+      [3, "a file-path grant is kept only when a prompt answer made it"],
     ]);
   });
 
@@ -184,6 +190,19 @@ describe("a session's current preset (tickets 357, 367)", () => {
     s.removeSession(A);
     assert.equal(s.preset(A), undefined);
     assert.equal(s.preset(B)?.name, "review");
+  });
+
+  it("copyPreset puts a fork on the preset without copying the session's own grants (ticket 399)", () => {
+    const s = store(path.join(tmp(), "permissions.json"));
+    s.presetSet(A, "review");
+    s.add({ session: A, surface: "bash", pattern: "make", source: "command" });
+    assert.equal(s.copyPreset(A, B), true);
+    assert.deepEqual(s.preset(B), { name: "review" });
+    assert.equal(s.presetIsOn(B), true, "the preset's grants apply if the original's do");
+    assert.deepEqual(s.list(B), [], "the session's own grants stay behind");
+    assert.equal(s.copyPreset(B, "C"), true);
+    assert.equal(s.copyPreset("nobody", "D"), false);
+    assert.equal(s.preset("D"), undefined);
   });
 
   it("is gone from every session working on a preset that was deleted", () => {
