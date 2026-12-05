@@ -3,6 +3,8 @@
 // input box (pi-permission-system uses one for the optional deny reason).
 import type { Component } from "@earendil-works/pi-tui";
 import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { isCappedSurface } from "./permissions.ts";
+import { riskyPathPattern } from "./path-grant-risk.ts";
 import { durationWords } from "./permission-format.ts";
 import { attention, dim, panel, panelInnerWidth, selected } from "./theme.ts";
 import { fmtClock } from "./when.ts";
@@ -109,7 +111,9 @@ export function withOwnLayout(d: DialogRequest, durations: readonly string[]): D
       answers[row.label] = "Yes";
     }
     if (preset) {
-      const row = { label: `Yes, allow ${what} and save it to preset ${preset}`, for: "session", preset };
+      // a standing directory grant that is obviously wide says so on the row itself (ticket 400): picking it is the confirmation
+      const risk = grants.flatMap((g) => (isCappedSurface(g.surface) ? [riskyPathPattern(g.pattern)] : [])).find((r) => r !== undefined);
+      const row = { label: `Yes, allow ${what} and save it to preset ${preset}${risk ? ` (WIDE: covers ${risk}, for every session on it)` : ""}`, for: "session", preset };
       rows.push(row);
       labels.push(row.label);
       answers[row.label] = "Yes";
@@ -323,7 +327,7 @@ function dialogFooter(d: DialogRequest, index: number, width: number, reason: st
     out.push(...wrapRows(`toriel: ${what} automatically at ${fmtClock(d.toriel.denyAt, new Date())} if nobody answers (deny-after)`, width, " -- ", "    ").map(dim));
   }
   if (d.toriel?.protectedAsk) {
-    out.push(...wrapRows("toriel: grants never cover the permission grants file or pi's own configuration, so this is always asked", width, " -- ", "    ").map(dim));
+    out.push(...wrapRows("toriel: grants never cover the permission grants file, pi's or toriel's own configuration, or a key directory (~/.ssh, ~/.aws, ~/.gnupg, ~/.config), so this is always asked", width, " -- ", "    ").map(dim));
   }
   return out;
 }

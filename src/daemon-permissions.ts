@@ -7,6 +7,7 @@ import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
 import { scopeOf } from "./daemon-schedule.ts";
 import { log } from "./log.ts";
 import { coversPattern, type Grant, type GrantStore, isCappedSurface, mcpPatternHint, surfaceProblem } from "./permissions.ts";
+import { riskyPathPattern } from "./path-grant-risk.ts";
 import { didYouMean, type PresetGrant, presetFromGrants, presetNameProblem, unsaveable } from "./permission-presets.ts";
 import { piAgentDir } from "./pi-dir.ts";
 import { chatTokenFile, sensitiveFiles } from "./sensitive-files.ts";
@@ -171,7 +172,7 @@ function checkPromptFor(ctx: DaemonContext, uuid: string, cmd: Cmd<"permission_a
   }
   // such a prompt always reaches the user (see answerablePrompt), so a grant for it would sit in /permissions promising what never happens
   if (touchesProtected(typeof open.title === "string" ? open.title : "", protectedPaths(), exemptPaths())) {
-    throw new Error("this prompt is about the permission grants file or pi's own configuration; those are always asked about, so no grant is made for it");
+    throw new Error("this prompt is about the permission grants file, a configuration file or a key directory (~/.ssh, ~/.aws, ~/.gnupg, ~/.config); those are always asked about, so no grant is made for it");
   }
   const asked = ((open.toriel as { grants?: PermissionGrantSpec[] } | undefined)?.grants ?? []).filter((g) => g.surface === cmd.surface);
   // The pattern itself is the user's to choose, narrower than the suggestion included (`/etc/passwd` for a suggested `/etc/*`): a grant that
@@ -254,6 +255,11 @@ function saveToPreset(ctx: DaemonContext, uuid: string, cmd: Cmd<"permission_add
   if (why) {
     throw new Error(`cannot save to preset ${name}: ${why}`);
   }
+  // a file-path grant is the user's answer to the file-path prompt open for the session, here as for a grant of its own (ticket 400)
+  if (isCappedSurface(cmd.surface)) {
+    checkPromptFor(ctx, uuid, cmd);
+  }
+  const risk = isCappedSurface(cmd.surface) ? riskyPathPattern(cmd.pattern) : undefined;
   const entries = ctx.presets.get(name);
   if (!entries) {
     throw new Error(`preset ${name} is gone (deleted, or taken out of the file): nothing was granted; /permissions new ${name} makes it again`);
@@ -266,7 +272,8 @@ function saveToPreset(ctx: DaemonContext, uuid: string, cmd: Cmd<"permission_add
     ctx.hub.broadcastSessions();
   }
   const off = ctx.grants.presetIsOn(uuid) ? "" : "; this session's preset grants are off until /permissions restore";
-  res(true, undefined, { echo: had ? `${spec} is already in preset ${name}${off}` : `saved ${spec} to preset ${name}: every session on it has it now${off}` });
+  const warn = risk ? `; WARNING: this covers ${risk}, for every session on the preset` : "";
+  res(true, undefined, { echo: had ? `${spec} is already in preset ${name}${off}${warn}` : `saved ${spec} to preset ${name}: every session on it has it now${off}${warn}` });
 }
 
 /** The grants `ref` names within `scope`, preset ones included; throws on no match or an ambiguous pattern. */
@@ -531,8 +538,9 @@ export function presetLoadSummary(ctx: DaemonContext, name: string): PresetLoadS
   const denied = grants.filter((g) => deniedByPolicy(config, g)).map(specText);
   // a planted bare "*" is a stored blanket yes: the user typed the load, but the file sourced the grant
   const wildcards = grants.filter((g) => g.pattern === "*").map(specText);
-  const skipped = grants.filter((g) => isCappedSurface(g.surface)).map((g) => `${specText(g)} (a file-path grant comes only from answering a prompt)`);
-  return { name, added: grants.filter((g) => !isCappedSurface(g.surface)).map(specText), skipped, denied, ...(wildcards.length > 0 ? { wildcardWarning: wildcards.join(", ") } : {}) };
+  // a file-path entry applies like any other since ticket 400 (it applies with no prompt in this session); the obviously wide ones are named
+  const risky = grants.filter((g) => isCappedSurface(g.surface) && riskyPathPattern(g.pattern) !== undefined).map((g) => `${specText(g)} (${riskyPathPattern(g.pattern)})`);
+  return { name, added: grants.map(specText), skipped: [], denied, ...(wildcards.length > 0 ? { wildcardWarning: wildcards.join(", ") } : {}), ...(risky.length > 0 ? { riskyPaths: risky } : {}) };
 }
 
 /**

@@ -223,6 +223,15 @@ describe("toriel's own layout on a permission prompt", () => {
     assert.equal(rows(many).filter((r) => r.includes("save it to preset")).length, 1);
   });
 
+  it("offers the save row on a file-path prompt too, and a directory grant that is obviously wide says so on the row (ticket 400)", () => {
+    const path = (pattern: string) => withOwnLayout({ ...ask, toriel: { grants: [{ surface: "path_write", pattern }], preset: "work" } }, ["1h", "session"]);
+    assert.ok(rows(path("/home/u/code/*")).includes('Yes, allow "/home/u/code/*" and save it to preset work'), "a project directory: no warning");
+    const wide = rows(path("~/*")).find((r) => r.includes("save it to preset"));
+    assert.match(wide ?? "", /\(WIDE: covers your whole home directory, including its keys and configuration, for every session on it\)$/);
+    const mcp = withOwnLayout({ ...ask, toriel: { grants: [{ surface: "mcp", pattern: "*" }], preset: "work" } }, ["1h", "session"]);
+    assert.doesNotMatch(rows(mcp).join("\n"), /WIDE/, "only a file-path surface is judged");
+  });
+
   it("maps each row to what pi understands: once and the allow rows are Yes, the reason row is pi's own reason option", () => {
     const d = withOwnLayout(ask, ["1h", "session"]);
     assert.deepEqual(rows(d).map((o) => answerValue(d, o)), ["Yes", "Yes", "Yes", "No", "No, provide reason"]);
@@ -270,7 +279,7 @@ describe("toriel's own layout on a permission prompt", () => {
     assert.deepEqual(rows(d), ["Yes, this once", "No", "No, with a reason"]);
     assert.deepEqual(d.extraRows, []);
     const text = stripTerminalSequences(dialogLines(d, 0, 120).join("\n"));
-    assert.match(text, /grants never cover the permission grants file or pi's own configuration/);
+    assert.match(text, /grants never cover the permission grants file, pi's or toriel's own configuration, or a key directory/);
     assert.doesNotMatch(stripTerminalSequences(dialogLines(withOwnLayout(ask, ["1h"]), 0, 120).join("\n")), /grants never cover/);
   });
 

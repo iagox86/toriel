@@ -320,7 +320,7 @@ async function unloadPreset(h: Host, name: string | undefined, session: number |
 }
 
 /** The notice after a load: what it granted and what it did not. */
-export function loadedText(r: { name: string; added: string[]; skipped: string[]; denied?: string[]; wildcardWarning?: string }): string {
+export function loadedText(r: { name: string; added: string[]; skipped: string[]; denied?: string[]; wildcardWarning?: string; riskyPaths?: string[] }): string {
   const parts = [`this session works on preset ${r.name}: ${r.added.length === 0 ? "it grants nothing yet" : `it grants ${r.added.join(", ")}`}`];
   if (r.skipped.length > 0) {
     parts.push(`skipped ${r.skipped.join(", ")}`);
@@ -330,6 +330,9 @@ export function loadedText(r: { name: string; added: string[]; skipped: string[]
   }
   if (r.wildcardWarning) {
     parts.push(`WARNING: the preset grants ${r.wildcardWarning}, allowing everything on that surface: this grant came from the preset file, not a prompt answer`);
+  }
+  if (r.riskyPaths && r.riskyPaths.length > 0) {
+    parts.push(`WARNING: the preset grants file access that is obviously wide: ${r.riskyPaths.join(", ")}; it applies with no prompt in this session`);
   }
   return parts.join("; ");
 }

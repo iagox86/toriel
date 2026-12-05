@@ -244,6 +244,13 @@ describe("daemon: permission grants", () => {
       return { c, session, uuid, link, raise, dialog, h };
     }
 
+    /** The fake pi gives every prompt the same id, so the second one is the second such request. */
+    const secondDialog = async (c: Client) => {
+      const dialogs = () => c.messages.filter((m) => m.type === "ui_request" && m.request?.id === "ask-select-1");
+      await c.waitFor(() => dialogs().length >= 2);
+      return dialogs().at(-1) as Msg;
+    };
+
     it("carries the grant pi suggested, so the prompt can offer toriel's rows", async () => {
       const { dialog } = await pathPrompt();
       assert.deepEqual(dialog.request.toriel, { grants: [ask] });
@@ -336,6 +343,36 @@ describe("daemon: permission grants", () => {
       assert.ok(dialog.request.toriel?.grants?.length, "the suggestion rides along, so the dialog can offer grant rows");
       const added = await c.request({ type: "permission_add", session, surface: "path_read", pattern, dialog: "ask-select-1", source: "dialog" });
       assert.equal(added.grant.pattern, pattern);
+    });
+
+    it("saves a directory grant into the session's preset from the open prompt, and the preset then answers a later ask itself (ticket 400)", async () => {
+      const { c, session, raise } = await pathPrompt();
+      await c.request({ type: "permission_preset", action: "new", session, name: "work" });
+      // the prompt that was open before the preset existed does not carry it; a new one does
+      await c.request({ type: "ui_response", session, response: { id: "ask-select-1", value: "No" } });
+      await raise();
+      const dialog = await secondDialog(c);
+      assert.equal(dialog.request.toriel?.preset, "work", "a file-path prompt offers the save-to-preset row");
+      const save = (extra: Record<string, unknown>) => c.request({ type: "permission_add", session, surface: "path_write", pattern: "/p/*", source: "dialog", preset: "work", ...extra });
+      await assert.rejects(save({}), /answering the file-path prompt/, "only as the answer to the open prompt, as for a grant of the session's own");
+      const saved = await save({ dialog: "ask-select-1" });
+      assert.match(saved.echo, /^saved path_write "\/p\/\*" to preset work/);
+      assert.doesNotMatch(saved.echo, /WARNING/, "a project directory is not flagged");
+      assert.deepEqual(((await c.request({ type: "permission_list", session })).grants as Msg[]).map((g) => [g.surface, g.pattern, g.preset]), [["path_write", "/p/*", "work"]]);
+      await c.request({ type: "ui_response", session, response: { id: "ask-select-1", value: "Yes" } });
+      await raise();
+      const notice = await c.waitFor((m) => m.type === "notice" && /allowed by permission grant/.test(m.text));
+      assert.match(notice.text, /sudo -V/, "the next ask was answered from the preset, with no controller asked");
+    });
+
+    it("warns when a directory grant saved to a preset is obviously wide (ticket 400)", async () => {
+      const { c, session, raise } = await pathPrompt();
+      await c.request({ type: "permission_preset", action: "new", session, name: "work" });
+      await c.request({ type: "ui_response", session, response: { id: "ask-select-1", value: "No" } });
+      await raise();
+      await secondDialog(c);
+      const saved = await c.request({ type: "permission_add", session, surface: "path_write", pattern: "~/*", source: "dialog", preset: "work", dialog: "ask-select-1" });
+      assert.match(saved.echo, /WARNING: this covers your whole home directory/);
     });
 
     it("answers a later prompt the grant covers itself, before any controller sees it", async () => {

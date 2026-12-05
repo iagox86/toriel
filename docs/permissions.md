@@ -134,7 +134,7 @@ matching); a project config overlay (above).
     misses only brings the prompt back (ticket 249). The daemon judges such a prompt against
     the path asked about too (`toriel.value` on the dialog, `GrantStore.covers`'s `value`),
     so the narrowed grant answers the next ask for that file;
-  - only grants from a prompt answer ever cover a file-path ask, in the stored file too
+  - only grants from a prompt answer, or a preset's file-path entries (ticket 400), ever cover a file-path ask, in the stored file too
     (dormant until `/permissions restore`, like all grants);
   - the grants file and pi's own config (`~/.pi/agent`) are never answered from a grant,
     however wide the pattern: those prompts always reach the user, and answering one with a
@@ -317,6 +317,7 @@ neither, so a new file is a decision, not an accident. The protections:
 | `~/.config/toriel/` (settings.yaml, agents/, mcp.yaml, checks.yaml, presets) | yes | no | settings switch off the sandbox, codemode, the bundled permission gate; a user profile sets scope and extensions; mcp.yaml holds commands. The doctor's `settings-path-rule` adds a `path` rule for settings.yaml |
 | `checks.yaml` (wherever `TORIEL_CHECKS` puts it) | yes | no | each check is a command the daemon runs unsandboxed after a run that changed files (ticket 314). The doctor's `checks-path-rule` adds a `path` rule for it |
 | `~/.pi/agent/` | yes | no | pi's configuration, extensions and policy (the memory subtrees are exempt) |
+| `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.config` | yes | no | the places keys and credentials live (ticket 400): no grant, however wide, answers an ask about them, so a preset holding `~/*` still leaves them asking. `~/.config` is the broadest: its other subdirectories (nvim, git, fish) always reach you too |
 | pi's `auth.json`, `models.json` | yes | yes | API keys and OAuth tokens; pi reads them itself, no command needs them |
 | MCP summaries, explore records | yes | no | prompt injection that persists; a fake sighting |
 | `schedules.json` | yes | no | prompts run later as if sent |
@@ -385,7 +386,7 @@ Declared once in `src/commands.ts` with help and completion like the other famil
   grants, then `presetGrants()` (id 0, marked `preset`) while its preset grants are on.
 - **Explicit, always.** A grant reaches a preset only when you say so as you grant it: the
   prompt row `Yes, allow "P" and save it to preset NAME` (shown while the session works on a
-  preset; not for a protected file or a file-path grant), `add --save`, or `new`, which
+  preset; not for a protected file; a file-path grant gets the row too, ticket 400), `add --save`, or `new`, which
   moves the session's until-revoked grants into the new preset. Timed grants never go in
   (ticket 364: a preset grants until revoked); they stay the session's own.
 - **Revoke (Ron's pick (b)).** A preset grant cannot be revoked from one session alone (that

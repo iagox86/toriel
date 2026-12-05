@@ -6,7 +6,7 @@ import { mcpYamlFile } from "./config-dir.ts";
 import { scopeForSession } from "./scope-root.ts";
 import { DIALOG_METHODS, FILE_HISTORY_DIR, MCP_EXPLORE_RECORDS_FILE, MCP_SUMMARIES_FILE, PLAN_DIR, SANDBOX_TMP_DIR, SHARED_DIR, SOCK } from "./config.ts";
 import { answerablePrompt, exemptPaths, hiddenFromSandbox, protectedPaths, touchesProtected } from "./daemon-permissions.ts";
-import { type GrantStore, isCappedSurface, ruleFor, withSuggestion } from "./permissions.ts";
+import { type GrantStore, ruleFor, withSuggestion } from "./permissions.ts";
 import { type BridgeTracker, INJECT_COMMAND, injectedId, mergedQueueTexts, parseBridgeReport } from "./daemon-bridge.ts";
 import type { ClientHub } from "./daemon-hub.ts";
 import { autoOn, heldQueueTexts, type DaemonSession } from "./daemon-session.ts";
@@ -969,14 +969,14 @@ export class ChildManager {
 
   /**
    * A prompt whose suggested grants could go into the session's current permission preset carries its name, so the prompt offers
-   * "save it to preset P" (tickets 364-367): not for a protected file (no row at all) and not for a file-path grant (pi allows those
-   * only as a prompt answer, so a preset never holds one).
+   * "save it to preset P" (tickets 364-367): not for a protected file (no row at all). A file-path grant gets the row too (ticket 400):
+   * the save is the user's own click on this prompt, and a preset's file-path entry then covers later asks like a prompt answer does.
    */
   private withPreset(s: DaemonSession, request: Record<string, unknown>): Record<string, unknown> {
     const toriel = request.toriel as { grants?: Array<{ surface: string }>; protectedAsk?: boolean } | undefined;
     const grants = toriel?.grants ?? [];
     const preset = s.sessionId ? this.grants?.preset(s.sessionId)?.name : undefined;
-    if (!preset || toriel?.protectedAsk || grants.length === 0 || grants.some((g) => isCappedSurface(g.surface))) {
+    if (!preset || toriel?.protectedAsk || grants.length === 0) {
       return request;
     }
     return { ...request, toriel: { ...toriel, preset } };

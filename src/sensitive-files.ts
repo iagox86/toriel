@@ -51,6 +51,12 @@ export function chatTokenFile(): string | undefined {
   }
 }
 
+/** The places keys and credentials live (ticket 400), which are in `sensitiveFiles()` too: an ask about them is a credential ask, not one about toriel's own files. */
+export function keyDirectories(): string[] {
+  const home = os.homedir();
+  return [".ssh", ".aws", ".gnupg", ".config"].map((d) => path.join(home, d));
+}
+
 /** Every file or directory that gets a protection, with why. */
 export function sensitiveFiles(env: NodeJS.ProcessEnv = process.env): SensitiveFile[] {
   const pi = piAgentDir(env);
@@ -80,6 +86,13 @@ export function sensitiveFiles(env: NodeJS.ProcessEnv = process.env): SensitiveF
     { name: "SESSION_AGENTS_FILE", path: SESSION_AGENTS_FILE, protect: true, hide: false, why: "which profile a session respawns with" },
     { name: "LINEAGE_FILE", path: LINEAGE_FILE, protect: true, hide: false, why: "parent and subagent relations: spawn depth and budgets are counted from it" },
     { name: "PID_FILE", path: PID_FILE, protect: true, hide: false, why: "toriel kill-server signals the pid written there" },
+    // the places keys and credentials live (ticket 400): a grant, however wide, never answers an ask about them, so a preset holding a
+    // wide directory grant (`~/*`) still leaves these asking. "~/.config" is the broadest: its own subdirectories asked about
+    // by a session (nvim, git, fish) always reach the user too.
+    { name: "~/.ssh", path: path.join(os.homedir(), ".ssh"), protect: true, hide: false, why: "ssh private keys and config" },
+    { name: "~/.aws", path: path.join(os.homedir(), ".aws"), protect: true, hide: false, why: "cloud credentials" },
+    { name: "~/.gnupg", path: path.join(os.homedir(), ".gnupg"), protect: true, hide: false, why: "gpg private keys" },
+    { name: "~/.config", path: path.join(os.homedir(), ".config"), protect: true, hide: false, why: "application configuration and tokens of every tool (a grant never covers it; ticket 400)" },
     { name: "HISTORY_FILE", path: HISTORY_FILE, protect: false, hide: true, why: "every prompt the user typed, pasted secrets included" },
     ...(KEY_LOG ? [{ name: "KEY_LOG", path: KEY_LOG, protect: false, hide: true, why: "a keystroke debug log: what the user typed" }] : []),
   ];

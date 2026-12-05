@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { hiddenFromSandbox, protectedPaths } from "../src/daemon-permissions.ts";
+import * as os from "node:os";
+import { hiddenFromSandbox, protectedPaths, touchesProtected } from "../src/daemon-permissions.ts";
 import { OPEN, sensitiveFiles } from "../src/sensitive-files.ts";
 
 describe("toriel's sensitive files (ticket 376)", () => {
@@ -26,6 +27,20 @@ describe("toriel's sensitive files (ticket 376)", () => {
       const f = sensitiveFiles().find((x) => x.name === name);
       assert.ok(f?.path !== undefined && hidden.includes(f.path), name);
     }
+    for (const f of sensitiveFiles()) {
+      assert.ok(f.protect || f.hide, `${f.name} is in the table but gets no protection`);
+      assert.ok(f.why.length > 0);
+    }
+  });
+
+  it("protects the places keys live, so no grant, however wide, answers an ask about them (ticket 400)", () => {
+    const home = os.homedir();
+    for (const dir of [".ssh", ".aws", ".gnupg", ".config"]) {
+      assert.ok(protectedPaths().includes(path.join(home, dir)), dir);
+      assert.equal(touchesProtected(`Permission Required: write ${path.join(home, dir, "x", "file")}`), true, `an ask naming a file in ~/${dir}`);
+      assert.equal(touchesProtected(`write ~/${dir}/x/file`), true, `the ~ spelling of ${dir}`);
+    }
+    assert.equal(touchesProtected(`write ${path.join(home, "code", "toriel", "src", "a.ts")}`), false, "a project directory stays grantable");
     for (const f of sensitiveFiles()) {
       assert.ok(f.protect || f.hide, `${f.name} is in the table but gets no protection`);
       assert.ok(f.why.length > 0);
