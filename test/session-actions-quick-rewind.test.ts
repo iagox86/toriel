@@ -9,19 +9,22 @@ import { QUICK_REWIND_MS, SessionActions } from "../src/session-actions.ts";
 const ESC = "\x1b";
 const UP = "\x1b[A";
 
+type Entry = { id: string; role: "user" | "assistant"; text: string };
+const line = (e: Entry) => JSON.stringify({ type: "message", id: e.id, parentId: null, timestamp: new Date().toISOString(), message: { role: e.role, content: e.text } });
+
 /** A session file holding `entries` as user (text) and assistant messages. */
-function sessionFile(entries: Array<{ id: string; role: "user" | "assistant"; text: string }>): string {
+function sessionFile(entries: Entry[]): string {
   const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "toriel-quick-")), "s.jsonl");
-  const lines = [{ type: "session", id: "sid", version: 3 }, ...entries.map((e) => ({ type: "message", id: e.id, parentId: null, message: { role: e.role, content: e.text } }))];
-  fs.writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+  fs.writeFileSync(file, `${[JSON.stringify({ type: "session", id: "sid", version: 3 }), ...entries.map(line)].join("\n")}\n`);
   return file;
 }
 
 /** A host whose daemon answers clear_queue with `queued`, and records everything it is asked, in order. */
-function setup(file: string, opts: { queued?: string[]; failAbort?: boolean; typed?: string } = {}) {
+function setup(file: string, opts: { queued?: string[]; failAbort?: boolean; busyRewinds?: number; failRewind?: boolean; typed?: string } = {}) {
   const order: string[] = [];
   const notices: string[] = [];
   let text = opts.typed ?? "";
+  let busy = opts.busyRewinds ?? 0;
   const meta = { id: 7, streaming: false, attachedToYou: true };
   const view = { echoes: [] as Array<{ text: string }>, queue: [] as string[] };
   const host = {
@@ -49,28 +52,39 @@ function setup(file: string, opts: { queued?: string[]; failAbort?: boolean; typ
       if (cmd.type === "abort" && opts.failAbort) {
         return Promise.reject(new Error("daemon went away"));
       }
+      if (cmd.type === "rewind" && busy > 0) {
+        busy--;
+        return Promise.reject(new Error("session is working; abort it first"));
+      }
+      if (cmd.type === "rewind" && opts.failRewind) {
+        return Promise.reject(new Error("disk full"));
+      }
       return Promise.resolve(cmd.type === "clear_queue" ? { steering: opts.queued ?? [], followUp: [] } : {});
     },
   };
   const sa = new SessionActions(host as unknown as Host);
+  /** Send `message` to the idle session; the run starts. */
   const send = async (message: string) => {
     assert.equal(await sa.prompt(message), true);
-    meta.streaming = true; // the run starts
+    meta.streaming = true;
     order.length = 0; // what follows is what the key does, not the send
   };
+  /** pi writes these to the file after the send, the way it does once it has the message. */
+  const wrote = (...entries: Entry[]) => fs.appendFileSync(file, `${entries.map(line).join("\n")}\n`);
   const settle = () => new Promise((r) => setTimeout(r, 15));
-  return { sa, order, notices, send, settle, meta, text: () => text };
+  return { sa, order, notices, send, wrote, settle, meta, text: () => text };
 }
 
 describe("esc or up soon after sending takes the message back (ticket 404)", () => {
   it("esc cuts the message out of the file and puts it in the box", async () => {
-    const file = sessionFile([
-      { id: "u1", role: "user", text: "earlier" },
-      { id: "a1", role: "assistant", text: "ok" },
-      { id: "u2", role: "user", text: "fix the bug" },
-    ]);
-    const t = setup(file);
+    const t = setup(
+      sessionFile([
+        { id: "u1", role: "user", text: "earlier" },
+        { id: "a1", role: "assistant", text: "ok" },
+      ]),
+    );
     await t.send("fix the bug");
+    t.wrote({ id: "u2", role: "user", text: "fix the bug" });
     assert.equal(t.sa.keys(ESC), true);
     await t.settle();
     assert.deepEqual(t.order.slice(-4), ["clear_queue", "abort", "rewind:u2", "reload"]);
@@ -78,10 +92,30 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     assert.match(t.notices.at(-1) ?? "", /^unsent/);
   });
 
+  it("cuts the first message the file gained, whatever text pi wrote for it (an image-only send, a rewritten message)", async () => {
+    const t = setup(sessionFile([{ id: "u1", role: "user", text: "earlier" }]));
+    await t.send("fix the bug");
+    t.wrote({ id: "u2", role: "user", text: "[pi's version of it]" }, { id: "a2", role: "assistant", text: "ok" });
+    t.sa.keys(ESC);
+    await t.settle();
+    assert.ok(t.order.includes("rewind:u2"), "by position, not by text");
+    assert.equal(t.text(), "fix the bug");
+  });
+
+  it("brings back a steering message pi delivered after it, which the cut removes too", async () => {
+    const t = setup(sessionFile([{ id: "u1", role: "user", text: "earlier" }]));
+    await t.send("first");
+    t.wrote({ id: "u2", role: "user", text: "first" }, { id: "a2", role: "assistant", text: "ok" }, { id: "u3", role: "user", text: "second thought" });
+    t.sa.keys(ESC);
+    await t.settle();
+    assert.ok(t.order.includes("rewind:u2"));
+    assert.equal(t.text(), "first\n\nsecond thought");
+  });
+
   it("up does the same when the box is empty", async () => {
-    const file = sessionFile([{ id: "u1", role: "user", text: "hello there" }]);
-    const t = setup(file);
+    const t = setup(sessionFile([]));
     await t.send("hello there");
+    t.wrote({ id: "u1", role: "user", text: "hello there" });
     assert.equal(t.sa.keys(UP), true);
     await t.settle();
     assert.ok(t.order.includes("rewind:u1"));
@@ -89,21 +123,19 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
   });
 
   it("leaves up to the history when the box has text, so only an empty box takes the message back", async () => {
-    const file = sessionFile([{ id: "u1", role: "user", text: "hello there" }]);
-    const t = setup(file, { typed: "typing" });
+    const t = setup(sessionFile([]), { typed: "typing" });
     await t.send("hello there");
     assert.equal(t.sa.keys(UP), false);
     assert.ok(!t.order.includes("abort"));
   });
 
   it("restarts the child instead when pi never wrote the message to the file, and starts the view over when there is no file", async () => {
-    const file = sessionFile([{ id: "u1", role: "user", text: "earlier" }]);
-    const t = setup(file);
+    const t = setup(sessionFile([{ id: "u1", role: "user", text: "earlier" }]));
     await t.send("brand new");
     t.sa.keys(ESC);
     await t.settle();
     assert.ok(t.order.includes("deactivate"), "the in-memory message goes with the process");
-    assert.ok(!t.order.some((o) => o.startsWith("rewind")), "the file is left as it was");
+    assert.ok(!t.order.some((o) => o.startsWith("rewind")), "the file is left as it was: 'earlier' is not touched");
     assert.equal(t.text(), "brand new");
     const none = setup(path.join(os.tmpdir(), "toriel-quick-no-such-file.jsonl"));
     await none.send("first ever");
@@ -114,18 +146,38 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
   });
 
   it("brings the messages queued behind it back too", async () => {
-    const file = sessionFile([{ id: "u1", role: "user", text: "one" }]);
-    const t = setup(file, { queued: ["and two"] });
+    const t = setup(sessionFile([]), { queued: ["and two"] });
     await t.send("one");
+    t.wrote({ id: "u1", role: "user", text: "one" });
     t.sa.keys(ESC);
     await t.settle();
     assert.equal(t.text(), "one\n\nand two");
-    assert.match(t.notices.at(-1) ?? "", /it and 1 queued message are back/);
+    assert.match(t.notices.at(-1) ?? "", /it and 1 more message are back/);
+  });
+
+  it("waits out an abort that answered a moment before the run settled, then cuts", async () => {
+    const t = setup(sessionFile([]), { busyRewinds: 2 });
+    await t.send("one");
+    t.wrote({ id: "u1", role: "user", text: "one" });
+    t.sa.keys(ESC);
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(t.order.filter((o) => o === "rewind:u1").length, 3, "two refusals, then the cut");
+    assert.equal(t.text(), "one");
+    assert.match(t.notices.at(-1) ?? "", /^unsent/);
+  });
+
+  it("keeps the message and the queued ones in the box, and says the transcript still holds it, when the cut fails", async () => {
+    const t = setup(sessionFile([]), { failRewind: true, queued: ["queued one"] });
+    await t.send("one");
+    t.wrote({ id: "u1", role: "user", text: "one" });
+    t.sa.keys(ESC);
+    await t.settle();
+    assert.equal(t.text(), "one\n\nqueued one");
+    assert.match(t.notices.at(-1) ?? "", /could not take the message back: disk full.*transcript still holds it/);
   });
 
   it("is only a plain abort once the window is over, and history gets up back", async () => {
-    const file = sessionFile([{ id: "u1", role: "user", text: "one" }]);
-    const t = setup(file);
+    const t = setup(sessionFile([]));
     await t.send("one");
     const realNow = Date.now;
     Date.now = () => realNow() + QUICK_REWIND_MS + 1;
@@ -141,15 +193,14 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
   });
 
   it("does not take back a message queued behind a run, or a slash line: both have no echo", async () => {
-    const file = sessionFile([{ id: "u1", role: "user", text: "one" }]);
-    const t = setup(file);
+    const t = setup(sessionFile([]));
     t.meta.streaming = true; // a run is going: the send is queued, with no echo
     assert.equal(await t.sa.prompt("queued thought"), true);
     t.order.length = 0;
     t.sa.keys(ESC);
     await t.settle();
     assert.deepEqual(t.order, ["clear_queue", "send:abort"]);
-    const slash = setup(file);
+    const slash = setup(sessionFile([]));
     assert.equal(await slash.sa.prompt("/compact"), true);
     slash.meta.streaming = true;
     slash.order.length = 0;
@@ -158,10 +209,23 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     assert.deepEqual(slash.order, ["clear_queue", "send:abort"]);
   });
 
+  it("forgets an older send when a run with no echo (a slash command) starts inside its window, so esc stops that run and nothing else", async () => {
+    const t = setup(sessionFile([]));
+    await t.send("answered quickly");
+    t.meta.streaming = false; // that run ended
+    assert.equal(await t.sa.prompt("/init"), true);
+    t.meta.streaming = true; // the command's run
+    t.order.length = 0;
+    t.sa.keys(ESC);
+    await t.settle();
+    assert.deepEqual(t.order, ["clear_queue", "send:abort"]);
+    assert.equal(t.text(), "", "the older message is not put back to be sent twice");
+  });
+
   it("takes a message back once: a second esc is an ordinary abort", async () => {
-    const file = sessionFile([{ id: "u1", role: "user", text: "one" }]);
-    const t = setup(file);
+    const t = setup(sessionFile([]));
     await t.send("one");
+    t.wrote({ id: "u1", role: "user", text: "one" });
     t.sa.keys(ESC);
     await t.settle();
     t.order.length = 0;
@@ -170,13 +234,42 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     assert.deepEqual(t.order, ["clear_queue", "send:abort"]);
   });
 
-  it("leaves the file and the message alone when the run cannot be stopped", async () => {
-    const file = sessionFile([{ id: "u1", role: "user", text: "one" }]);
-    const t = setup(file, { failAbort: true });
+  it("leaves esc to a running !command inside the window", async () => {
+    const file = sessionFile([]);
+    const t = setup(file);
     await t.send("one");
+    (t.sa as unknown as { bangSession: number }).bangSession = 7;
+    t.meta.streaming = false;
+    (t.sa as unknown as { h: Host }).h.views.get(file)?.echoes.splice(0); // pi adopted the message
+    t.sa.keys(ESC);
+    assert.deepEqual(t.order, ["send:abort_bash"]);
+  });
+
+  it("leaves the file and the message alone when the run cannot be stopped", async () => {
+    const t = setup(sessionFile([]), { failAbort: true });
+    await t.send("one");
+    t.wrote({ id: "u1", role: "user", text: "one" });
     t.sa.keys(ESC);
     await t.settle();
     assert.ok(!t.order.includes("rewind:u1") && !t.order.includes("deactivate"));
     assert.match(t.notices.at(-1) ?? "", /could not stop the run/);
+  });
+
+  it("does not clear the refilled box when the send's own answer arrives after the take-back", async () => {
+    const file = sessionFile([]);
+    const t = setup(file);
+    let release: () => void = () => undefined;
+    const slowHost = (t.sa as unknown as { h: { request: (c: { type: string }) => Promise<unknown> } }).h;
+    const real = slowHost.request;
+    slowHost.request = (c) => (c.type === "prompt" ? new Promise((r) => (release = () => r({}))) : real(c));
+    const sending = t.sa.prompt("one");
+    await t.settle();
+    t.meta.streaming = true;
+    t.sa.keys(ESC);
+    await t.settle();
+    assert.equal(t.text(), "one");
+    release();
+    await sending;
+    assert.equal(t.text(), "one", "the late answer leaves the restored text");
   });
 });
