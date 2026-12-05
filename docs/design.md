@@ -1735,7 +1735,7 @@ Parked:
 - Hand edits (comments, formatting) in `permission-presets.yaml` are lost on save (`writePresets` rewrites the file); either preserve them through the YAML Document, like the mcp-exposure fix does, or say so in the save notice.
 - A grant the user saved with the note "preset NAME" is treated as made-by-load and dropped by the next save; provenance should be a field, not note text.
 - A grant whose note carries a control character is skipped whole, where dropping just the note would do; only matters if notes hold newlines.
-- Test gaps: no YAML round-trips for `*`-leading, `#`, quoted or multi-line patterns; no daemon tests for `load` hitting the per-session cap or skipping a file-path grant; fork/subagent preset inheritance is only unit-tested at `copySession`.
+- Test gaps: no YAML round-trips for `*`-leading, `#`, quoted or multi-line patterns; no daemon test for `load` hitting the per-session cap; a preset's file-path entries load like any other since ticket 400 (nothing is skipped any more); fork and subagent preset inheritance is tested at `copyPreset` and for a plain `/fork` (ticket 399).
 - Wording nits: the save skip reason reuses the reader's "has an entry with" phrasing (daemon-permissions.ts); the delete notice says sessions "now have none" though they keep their loaded history; the switcher help describes save/load, which refuse there.
 - test/permission-daemon.test.ts starts one more session than one delete test uses (slows it only).
 - The doctor's `audit` test helper still sets `process.env.HOME`, because `~`-expansion in `shownPath` reads the process home (pre-existing).

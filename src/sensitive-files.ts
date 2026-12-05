@@ -87,14 +87,23 @@ export function homeDotfiles(home: string = os.homedir()): SensitiveFile[] {
       out.push({ name, path: p, protect: true, hide: false, why });
     }
   };
+  // the home may itself be reached through a link (/home -> /var/home): a target is judged against both spellings
+  let realHome = home;
+  try {
+    realHome = fs.realpathSync(home);
+  } catch {
+    // the home as given is all there is
+  }
+  const isHomeOrAbove = (p: string): boolean => [home, realHome].some((h) => p === h || h.startsWith(`${p}${path.sep}`));
   for (const n of [...found].sort()) {
     const p = path.join(home, n);
     add(`~/${n}`, p, "a dot-entry of the home: keys, tokens, shell startup files and tool configuration (ticket 400)");
     try {
       if (fs.lstatSync(p).isSymbolicLink()) {
         const real = fs.realpathSync(p);
-        // a link to the home itself, to a parent of it, or to the root would protect everything
-        if (real !== home && real !== path.parse(real).root && !home.startsWith(`${real}${path.sep}`)) {
+        // a link to the home itself or above it protects everything, and a target of fewer than three segments (`/usr`, `/opt/venv`)
+        // would be matched by its last two segments inside any ask that merely mentions them: neither is worth the noise
+        if (!isHomeOrAbove(real) && real.split(path.sep).filter(Boolean).length >= 3) {
           add(`~/${n} (target)`, real, "where a dot-entry of the home links to: writing there is writing the dot-entry");
         }
       }

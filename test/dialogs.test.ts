@@ -255,6 +255,13 @@ describe("toriel's own layout on a permission prompt", () => {
       assert.deepEqual(rows(open).slice(-2), ["No", "No, with a reason"], "No stays last");
     });
 
+    it("says where a project's profile comes from, and counts every profile the More row stands for while opening at most eight", () => {
+      const d = withOwnLayout({ ...ask, toriel: { ...ask.toriel, profiles: [prof("a"), { ...prof("b"), source: "project" }, ...Array.from({ length: 12 }, (_, i) => prof(`p${i}`))] } }, ["1h", "session"]);
+      assert.ok(rows(d).includes("Restart this session as profile b (from this project)"));
+      assert.ok(rows(d).includes("More profiles (12)..."));
+      assert.equal(rows(expandProfiles(d)).filter((r) => r.startsWith("Restart this session as profile")).length, 2 + 8);
+    });
+
     it("keeps every row within nine, with the save row and five lifetimes", () => {
       const crowded = withOwnLayout({ ...ask, toriel: { ...ask.toriel, preset: "work", profiles: ["a", "b", "c", "d"].map(prof) } }, ["1m", "5m", "10m", "1h", "8h"]);
       assert.ok(rows(crowded).length <= 9, String(rows(crowded).length));

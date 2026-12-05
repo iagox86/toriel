@@ -243,7 +243,7 @@ export function handlePermissionAdd(ctx: DaemonContext, cmd: Cmd<"permission_add
 /**
  * Save a grant into the session's preset (tickets 364-367, by reference). Every check comes before the write: the preset must still be
  * the session's current one (a prompt shown before a load or an unload names one the session no longer works on), the grant one a
- * preset can hold (no file-path grant, no expiry), and the file one the daemon may write (it parsed, and nobody changed it outside).
+ * preset can hold (no expiry; a file-path grant needs the open prompt, ticket 400), and the file one the daemon may write (it parsed, and nobody changed it outside).
  */
 function saveToPreset(ctx: DaemonContext, uuid: string, cmd: Cmd<"permission_add">, expiresIn: number | null, res: Responder): void {
   const name = cmd.preset?.trim() ?? "";

@@ -46,7 +46,8 @@ export interface DialogRequest {
    * it is about the grants file or pi's own configuration, which no grant ever covers.
    */
   /** `preset`: the session's current permission preset, when the grants could go into it (tickets 364-367): the prompt then offers a "save to" row. */
-  toriel?: { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean; denyAt?: number; value?: string; preset?: string; /** Profiles that already cover an MCP ask in a plain session, newest first (ticket 396). */ profiles?: CoveringProfile[] };
+  /** `profiles`: the agent profiles that already cover an MCP ask in a plain session, newest first (ticket 396): the prompt then offers "restart as profile" rows. */
+  toriel?: { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean; denyAt?: number; value?: string; preset?: string; profiles?: CoveringProfile[] };
   /** toriel's own "allow for ..." rows, among `options` (see withOwnLayout). */
   extraRows?: GrantRow[];
   /** "Restart this session as profile X" rows, among `options` (ticket 396). */
@@ -142,14 +143,15 @@ export function withOwnLayout(d: DialogRequest, durations: readonly string[]): D
   const profiles = protectedAsk ? [] : (d.toriel?.profiles ?? []);
   const room = 9 - labels.length - (reason !== undefined ? 2 : 1);
   const shown = profiles.slice(0, Math.max(0, Math.min(2, room - (profiles.length > 2 ? 1 : 0))));
-  const profileRows: ProfileRow[] = shown.map((p) => ({ label: `Restart this session as profile ${p.name}`, profile: p.name }));
+  const profileRows: ProfileRow[] = shown.map(profileRow);
   for (const r of profileRows) {
     add(r.label, "No");
   }
-  const rest = profiles.slice(shown.length).map((p) => ({ label: `Restart this session as profile ${p.name}`, profile: p.name }));
+  // the rest open in place when asked; however many there are, rows past the ninth are reached with the arrow keys
+  const rest = profiles.slice(shown.length, shown.length + MAX_MORE_PROFILES).map(profileRow);
   let more: MoreProfiles | undefined;
   if (rest.length > 0 && room - shown.length >= 1) {
-    more = { label: `More profiles (${rest.length})...`, rows: rest };
+    more = { label: `More profiles (${profiles.length - shown.length})...`, rows: rest };
     add(more.label, "No");
   }
   add("No", "No");
@@ -157,6 +159,14 @@ export function withOwnLayout(d: DialogRequest, durations: readonly string[]): D
     add("No, with a reason", reason);
   }
   return { ...d, options: labels, extraRows: rows, answers, ...(profileRows.length > 0 ? { profileRows } : {}), ...(more ? { more } : {}) };
+}
+
+/** The most profile rows "More profiles..." opens; the label still counts them all. */
+const MAX_MORE_PROFILES = 8;
+
+/** One "restart as profile" row; a profile that comes from the project (a directory the session itself can write) says so. */
+function profileRow(p: CoveringProfile): ProfileRow {
+  return { label: `Restart this session as profile ${p.name}${p.source === "project" ? " (from this project)" : ""}`, profile: p.name };
 }
 
 /** The profile a "restart as profile" row stands for, if `value` is one. */

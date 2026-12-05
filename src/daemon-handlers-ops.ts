@@ -26,7 +26,8 @@ import { encodeLine } from "./shared.ts";
 import { fmtClock, fmtDuration, parseDurationText } from "./when.ts";
 import { MAX_DENY_MS, minDenyMs } from "./settings.ts";
 import { cleanSource, errText, oneLine, stripAnsi } from "./util.ts";
-import { findAgent, profileHasMcp } from "./agents.ts";
+import { findAgent, profileHasMcp, projectProfileWidens } from "./agents.ts";
+import { loadLineage, parentMap, subagentDepth } from "./lineage.ts";
 import { clearSessionAgent, profileOfSession, saveSessionAgent } from "./session-agents.ts";
 
 /** The longest one stretch of timed auto mode (a forgotten one should not outlive the day). */
@@ -529,6 +530,10 @@ export async function handleLoadProfile(ctx: DaemonContext, cmd: Cmd<"load_profi
   const s = ctx.registry.live(cmd.session);
   const name = cmd.profile.trim();
   const profile = findAgent(name, s.cwd);
+  const widens = projectProfileWidens(profile);
+  if (widens) {
+    throw new Error(widens);
+  }
   if (!profileHasMcp(profile)) {
     throw new Error(`profile ${profile.name} cannot reach MCP servers (its tool list names none, or extensions are off)`);
   }
@@ -541,6 +546,10 @@ export async function handleLoadProfile(ctx: DaemonContext, cmd: Cmd<"load_profi
   }
   if (s.held) {
     throw new Error("session is compacting; wait for it to finish");
+  }
+  // a subagent's loadout is its parent's to choose, and the parent may be waiting on it
+  if (subagentDepth(s.sessionId, parentMap(loadLineage())) > 0) {
+    throw new Error("this session is a subagent: its parent chose its profile");
   }
   if (s.streaming && s.child) {
     try {
@@ -559,7 +568,7 @@ export async function handleLoadProfile(ctx: DaemonContext, cmd: Cmd<"load_profi
     clearSessionAgent(s.sessionId);
     s.agent = undefined;
     ctx.hub.broadcastSessions();
-    throw err;
+    throw new Error(`pi would not start as profile ${profile.name}: ${errText(err)}. The session is stopped as it was, with no profile; send a message to wake it`);
   }
   log(`session ${s.id} restarted as profile ${profile.name}`);
   ctx.hub.broadcastSessions();

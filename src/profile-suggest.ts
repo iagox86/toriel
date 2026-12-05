@@ -1,7 +1,7 @@
 // Which agent profiles already cover an MCP request a plain session is asking about (ticket 396). The permission prompt for an MCP
 // tool offers "restart this session as profile X" for each profile whose tool list covers it, most recently modified first: a profile
 // is a deliberate grant (tools, model, scope, prompt), where "allow" hands the raw server to whatever session asked.
-import type { AgentProfile } from "./agents.ts";
+import { type AgentProfile, projectProfileWidens } from "./agents.ts";
 import { coversPattern } from "./permissions.ts";
 import type { CoveringProfile } from "./shared.ts";
 
@@ -16,6 +16,8 @@ export function coveringProfiles(agents: readonly AgentProfile[], asked: Readonl
     return [];
   }
   return agents
+    // a project profile lives under the session's own write root, so an agent could plant one: never offer one that loosens its limits (ticket 376)
+    .filter((p) => projectProfileWidens(p) === undefined)
     .filter((p) => p.extensions && p.tools !== undefined && asked.every((a) => p.tools?.some((t) => coversPattern(t, a.pattern))))
     .map((p) => ({ name: p.name, description: p.description, source: p.source, modified: modified(p.file) }))
     .sort((a, b) => b.modified - a.modified || a.name.localeCompare(b.name));

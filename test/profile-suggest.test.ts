@@ -44,6 +44,22 @@ describe("coveringProfiles (ticket 396)", () => {
     assert.deepEqual(coveringProfiles([profile("g", ["mcp__ghidra__*"]), profile("both", ["mcp__ghidra__*", "mcp__docs__*"])], two, () => 0).map((p) => p.name), ["both"]);
   });
 
+  it("never offers a project profile that loosens its limits (a session could have planted it), but a plain one comes with its source (ticket 376)", () => {
+    const agents = [
+      profile("planted", ["mcp__ghidra__*"], { source: "project", scope: "none" }),
+      profile("no-gate", ["mcp__ghidra__*"], { source: "project", extensions: false }),
+      profile("mine", ["mcp__ghidra__*"], { source: "project" }),
+      profile("user-wide", ["mcp__ghidra__*"], { source: "user", scope: "none" }),
+    ];
+    assert.deepEqual(
+      coveringProfiles(agents, ask, () => 0).map((p) => [p.name, p.source]),
+      [
+        ["mine", "project"],
+        ["user-wide", "user"],
+      ],
+    );
+  });
+
   it("breaks a tie in age by name", () => {
     const agents = [profile("b", ["mcp__ghidra__*"]), profile("a", ["mcp__ghidra__*"])];
     assert.deepEqual(coveringProfiles(agents, ask, () => 5).map((p) => p.name), ["a", "b"]);

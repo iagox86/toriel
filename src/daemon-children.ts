@@ -29,7 +29,7 @@ import { log } from "./log.ts";
 import { getTiming } from "./timing.ts";
 
 const timing = getTiming("daemon");
-import { type AskRule, AUTO_ANSWERED_NOTICE, type CoveringProfile, AUTO_DENIED_NOTICE, AUTO_DISMISSED_NOTICE, encodeLine, GRANT_ANSWERED_NOTICE, SKILL_LOADED_NOTICE, type UsageReport } from "./shared.ts";
+import { type AskRule, AUTO_ANSWERED_NOTICE, AUTO_DENIED_NOTICE, AUTO_DISMISSED_NOTICE, type CoveringProfile, encodeLine, GRANT_ANSWERED_NOTICE, SKILL_LOADED_NOTICE, type UsageReport } from "./shared.ts";
 import { floorReason, isPermissionPrompt, promptSubject } from "./auto-mode.ts";
 import { type ChildConfig, loadSettings, resolveChildConfig, settingsMtime } from "./settings.ts";
 import { fmtDuration, parseDurationText } from "./when.ts";
@@ -991,7 +991,8 @@ export class ChildManager {
   private withProfiles(s: DaemonSession, request: Record<string, unknown>): Record<string, unknown> {
     const toriel = request.toriel as { grants?: Array<{ surface: string; pattern: string }>; protectedAsk?: boolean } | undefined;
     const grants = toriel?.grants ?? [];
-    if (toriel?.protectedAsk || grants.length === 0 || s.agent || profileOfSession(s.sessionId) || !s.sessionFile || !fs.existsSync(s.sessionFile)) {
+    // cheap checks first: this runs for every permission prompt, and reading the agent files is only worth it for an MCP-only ask
+    if (toriel?.protectedAsk || grants.length === 0 || !grants.every((g) => g.surface === "mcp") || s.agent || profileOfSession(s.sessionId) || !s.sessionFile || !fs.existsSync(s.sessionFile)) {
       return request;
     }
     let profiles: CoveringProfile[];

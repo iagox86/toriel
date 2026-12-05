@@ -59,6 +59,20 @@ describe("toriel's sensitive files (ticket 376)", () => {
       }
     });
 
+    it("leaves out a link target too short to name safely (/tmp, /usr) and a link to a home that is itself reached through a link", () => {
+      const home = fakeHome();
+      fs.symlinkSync(os.tmpdir(), path.join(home, ".short"));
+      const base = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-via-"));
+      fs.mkdirSync(path.join(base, "real", "me"), { recursive: true });
+      fs.symlinkSync(path.join(base, "real"), path.join(base, "link"));
+      const viaLink = path.join(base, "link", "me");
+      fs.symlinkSync(path.join(base, "real", "me"), path.join(viaLink, ".home-again"));
+      const names = (h: string) => homeDotfiles(h).map((f) => f.name);
+      assert.ok(!names(home).includes("~/.short (target)"), "a one-segment target would match every ask that mentions it");
+      assert.ok(names(home).includes("~/.short"), "the dot-entry itself is still protected");
+      assert.ok(!names(viaLink).includes("~/.home-again (target)"), "a link back to the home, spelled the other way, is not a target");
+    });
+
     it("also protects where a dot-entry links to, so writing the real file is writing the dot-entry, but never a link to the home itself", () => {
       const home = fakeHome();
       const paths = homeDotfiles(home).flatMap((f) => (f.path === undefined ? [] : [f.path]));

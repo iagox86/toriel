@@ -408,7 +408,7 @@ Declared once in `src/commands.ts` with help and completion like the other famil
   boundary; it holds because a session's own processes cannot send `permission_restore` (or
   any grant change) over the daemon socket: the peer check of ticket 375, Threat model item 3.
 - **Inheritance (Ron's pick).** Every `/fork` (with or without `--keep-permissions`, ticket 399) and subagents stay bound to the
-  parent's preset, on if the parent's is on.
+  parent's preset, on if the parent's is on. Since ticket 400 a preset's file-path entries (directory grants) are inherited the same way, so a subagent answers its own `external_directory` asks from the parent's preset with no prompt; the sandbox and the scope guard are what bound a scoped subagent, not these asks.
 - The save row's target is checked when you answer: still the session's current preset (a
   prompt shown before an unload or another load would write elsewhere), a grant a preset
   can hold, a file the book may write, a preset that exists; otherwise nothing is granted
