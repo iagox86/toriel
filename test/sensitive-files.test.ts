@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import * as os from "node:os";
 import { hiddenFromSandbox, protectedPaths, touchesProtected } from "../src/daemon-permissions.ts";
-import { OPEN, sensitiveFiles } from "../src/sensitive-files.ts";
+import { homeDotfiles, OPEN, sensitiveFiles } from "../src/sensitive-files.ts";
 
 describe("toriel's sensitive files (ticket 376)", () => {
   it("classifies every file constant in config.ts: protected or hidden, or open with a reason", () => {
@@ -31,6 +31,42 @@ describe("toriel's sensitive files (ticket 376)", () => {
       assert.ok(f.protect || f.hide, `${f.name} is in the table but gets no protection`);
       assert.ok(f.why.length > 0);
     }
+  });
+
+  describe("every dot-entry of the home (ticket 400)", () => {
+    function fakeHome(): string {
+      const home = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-home-"));
+      fs.mkdirSync(path.join(home, ".cache"));
+      fs.mkdirSync(path.join(home, ".npm"));
+      fs.mkdirSync(path.join(home, ".foo"));
+      fs.writeFileSync(path.join(home, ".npmrc"), "token");
+      fs.mkdirSync(path.join(home, "stuff", "dotfiles"), { recursive: true });
+      fs.writeFileSync(path.join(home, "stuff", "dotfiles", "zshrc"), "alias");
+      fs.symlinkSync(path.join(home, "stuff", "dotfiles", "zshrc"), path.join(home, ".zshrc"));
+      fs.symlinkSync(home, path.join(home, ".self"));
+      fs.mkdirSync(path.join(home, "code"));
+      return fs.realpathSync(home);
+    }
+
+    it("protects whatever is dotted under the home, except the caches sessions write, and the named key directories even when absent", () => {
+      const home = fakeHome();
+      const paths = homeDotfiles(home).flatMap((f) => (f.path === undefined ? [] : [f.path]));
+      for (const p of [".foo", ".npmrc", ".zshrc", ".ssh", ".aws", ".gnupg", ".config"]) {
+        assert.ok(paths.includes(path.join(home, p)), p);
+      }
+      for (const p of [".cache", ".npm", "code", "stuff"]) {
+        assert.ok(!paths.includes(path.join(home, p)), `${p} stays open`);
+      }
+    });
+
+    it("also protects where a dot-entry links to, so writing the real file is writing the dot-entry, but never a link to the home itself", () => {
+      const home = fakeHome();
+      const paths = homeDotfiles(home).flatMap((f) => (f.path === undefined ? [] : [f.path]));
+      assert.ok(paths.includes(path.join(home, "stuff", "dotfiles", "zshrc")));
+      assert.ok(!paths.includes(home), "a link to the home would protect everything");
+      assert.equal(touchesProtected(`write ${path.join(home, "stuff", "dotfiles", "zshrc")}`, paths), true);
+      assert.equal(touchesProtected(`write ${path.join(home, "code", "toriel", "a.ts")}`, paths), false);
+    });
   });
 
   it("protects the places keys live, so no grant, however wide, answers an ask about them (ticket 400)", () => {

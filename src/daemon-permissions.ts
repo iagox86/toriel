@@ -172,7 +172,7 @@ function checkPromptFor(ctx: DaemonContext, uuid: string, cmd: Cmd<"permission_a
   }
   // such a prompt always reaches the user (see answerablePrompt), so a grant for it would sit in /permissions promising what never happens
   if (touchesProtected(typeof open.title === "string" ? open.title : "", protectedPaths(), exemptPaths())) {
-    throw new Error("this prompt is about the permission grants file, a configuration file or a key directory (~/.ssh, ~/.aws, ~/.gnupg, ~/.config); those are always asked about, so no grant is made for it");
+    throw new Error("this prompt is about the permission grants file, a configuration file or a dot-entry of your home (~/.ssh, ~/.zshrc, ~/.config, and where they link to); those are always asked about, so no grant is made for it");
   }
   const asked = ((open.toriel as { grants?: PermissionGrantSpec[] } | undefined)?.grants ?? []).filter((g) => g.surface === cmd.surface);
   // The pattern itself is the user's to choose, narrower than the suggestion included (`/etc/passwd` for a suggested `/etc/*`): a grant that

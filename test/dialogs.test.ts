@@ -315,7 +315,8 @@ describe("toriel's own layout on a permission prompt", () => {
     assert.deepEqual(rows(d), ["Yes, this once", "No", "No, with a reason"]);
     assert.deepEqual(d.extraRows, []);
     const text = stripTerminalSequences(dialogLines(d, 0, 120).join("\n"));
-    assert.match(text, /grants never cover the permission grants file, pi's or toriel's own configuration, or a key directory/);
+    assert.match(text, /grants never cover the permission grants file/);
+    assert.match(text.replace(/\s+/g, " "), /or a dot-entry of your home/);
     assert.doesNotMatch(stripTerminalSequences(dialogLines(withOwnLayout(ask, ["1h"]), 0, 120).join("\n")), /grants never cover/);
   });
 

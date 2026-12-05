@@ -8,6 +8,7 @@
 //   the doctor's path rules are what make one ask.
 // - hide: a sandboxed command sees the file as empty (`/dev/null` bound over it). Unsandboxed bash reads are not gated by anything
 //   toriel controls (pi-permission-system's bash path gate does not fire for a `cat`, ticket 377).
+import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
@@ -57,6 +58,53 @@ export function keyDirectories(): string[] {
   return [".ssh", ".aws", ".gnupg", ".config"].map((d) => path.join(home, d));
 }
 
+/** The dot-entries of a home that sessions are meant to write (the default `sandboxWritable` caches): the rest of `~/.*` is sensitive. */
+export const OPEN_DOT_ENTRIES: readonly string[] = [".cache", ".npm"];
+
+/** Always protected, whether or not they exist yet: the places keys and credentials live. */
+const KEY_DOT_ENTRIES: readonly string[] = [".ssh", ".aws", ".gnupg", ".config"];
+
+/**
+ * Everything dotted directly under the home (ticket 400), protected like toriel's own files: shell startup files (a persistence
+ * route), tokens (.npmrc, .netrc, .git-credentials), keys, and every tool's configuration. No grant answers an ask about them and auto
+ * mode never does, however wide a grant is, so a preset holding `~/*` still leaves them asking. A dot-entry that is a symlink also
+ * protects the path it points to, because a write to `~/stuff/dotfiles/zshrc` is a write to `~/.zshrc`; reading stays as free as pi
+ * makes it (protecting only decides what an ask that pi raises can be answered by). `~/.cache` and `~/.npm` are left open.
+ */
+export function homeDotfiles(home: string = os.homedir()): SensitiveFile[] {
+  let names: string[];
+  try {
+    names = fs.readdirSync(home).filter((n) => n.startsWith(".") && n !== "." && n !== "..");
+  } catch {
+    names = [];
+  }
+  const found = new Set([...KEY_DOT_ENTRIES, ...names].filter((n) => !OPEN_DOT_ENTRIES.includes(n)));
+  const out: SensitiveFile[] = [];
+  const seen = new Set<string>();
+  const add = (name: string, p: string, why: string): void => {
+    if (!seen.has(p)) {
+      seen.add(p);
+      out.push({ name, path: p, protect: true, hide: false, why });
+    }
+  };
+  for (const n of [...found].sort()) {
+    const p = path.join(home, n);
+    add(`~/${n}`, p, "a dot-entry of the home: keys, tokens, shell startup files and tool configuration (ticket 400)");
+    try {
+      if (fs.lstatSync(p).isSymbolicLink()) {
+        const real = fs.realpathSync(p);
+        // a link to the home itself, to a parent of it, or to the root would protect everything
+        if (real !== home && real !== path.parse(real).root && !home.startsWith(`${real}${path.sep}`)) {
+          add(`~/${n} (target)`, real, "where a dot-entry of the home links to: writing there is writing the dot-entry");
+        }
+      }
+    } catch {
+      // a link that does not resolve points nowhere to protect
+    }
+  }
+  return out;
+}
+
 /** Every file or directory that gets a protection, with why. */
 export function sensitiveFiles(env: NodeJS.ProcessEnv = process.env): SensitiveFile[] {
   const pi = piAgentDir(env);
@@ -86,13 +134,7 @@ export function sensitiveFiles(env: NodeJS.ProcessEnv = process.env): SensitiveF
     { name: "SESSION_AGENTS_FILE", path: SESSION_AGENTS_FILE, protect: true, hide: false, why: "which profile a session respawns with" },
     { name: "LINEAGE_FILE", path: LINEAGE_FILE, protect: true, hide: false, why: "parent and subagent relations: spawn depth and budgets are counted from it" },
     { name: "PID_FILE", path: PID_FILE, protect: true, hide: false, why: "toriel kill-server signals the pid written there" },
-    // the places keys and credentials live (ticket 400): a grant, however wide, never answers an ask about them, so a preset holding a
-    // wide directory grant (`~/*`) still leaves these asking. "~/.config" is the broadest: its own subdirectories asked about
-    // by a session (nvim, git, fish) always reach the user too.
-    { name: "~/.ssh", path: path.join(os.homedir(), ".ssh"), protect: true, hide: false, why: "ssh private keys and config" },
-    { name: "~/.aws", path: path.join(os.homedir(), ".aws"), protect: true, hide: false, why: "cloud credentials" },
-    { name: "~/.gnupg", path: path.join(os.homedir(), ".gnupg"), protect: true, hide: false, why: "gpg private keys" },
-    { name: "~/.config", path: path.join(os.homedir(), ".config"), protect: true, hide: false, why: "application configuration and tokens of every tool (a grant never covers it; ticket 400)" },
+    ...homeDotfiles(),
     { name: "HISTORY_FILE", path: HISTORY_FILE, protect: false, hide: true, why: "every prompt the user typed, pasted secrets included" },
     ...(KEY_LOG ? [{ name: "KEY_LOG", path: KEY_LOG, protect: false, hide: true, why: "a keystroke debug log: what the user typed" }] : []),
   ];

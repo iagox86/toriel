@@ -391,7 +391,7 @@ function dialogFooter(d: DialogRequest, index: number, width: number, reason: st
     out.push(...wrapRows(`toriel: ${what} automatically at ${fmtClock(d.toriel.denyAt, new Date())} if nobody answers (deny-after)`, width, " -- ", "    ").map(dim));
   }
   if (d.toriel?.protectedAsk) {
-    out.push(...wrapRows("toriel: grants never cover the permission grants file, pi's or toriel's own configuration, or a key directory (~/.ssh, ~/.aws, ~/.gnupg, ~/.config), so this is always asked", width, " -- ", "    ").map(dim));
+    out.push(...wrapRows("toriel: grants never cover the permission grants file, pi's or toriel's own configuration, or a dot-entry of your home (~/.ssh, ~/.zshrc, ...), so this is always asked", width, " -- ", "    ").map(dim));
   }
   return out;
 }
