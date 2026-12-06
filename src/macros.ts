@@ -5,7 +5,7 @@
 // is looked up: text a built-in takes as its prompt (`/in 10m /mymacro`) is not expanded. This module is the file's parser, the
 // expansion, and the lookup that the two command boxes share.
 import * as fs from "node:fs";
-import { type Command, Option } from "commander";
+import { Command, Option } from "commander";
 import { parseDocument } from "yaml";
 import {
   type CommandSpec,
@@ -43,6 +43,8 @@ export interface Macro {
   rest?: { help: string; required: boolean };
   /** The prompt the target command gets, after `--`, so a value that starts with a dash can never be read as an option. */
   prompt?: string;
+  /** The target command's flags that take a value (e.g. `--model`), set when the file loads: an omitted value for one takes the flag back out. */
+  valueFlags?: ReadonlySet<string>;
 }
 
 export interface LoadedMacros {
@@ -283,6 +285,11 @@ function checkTargets(macros: Map<string, Macro>, builtins: BuiltinCommands, pro
       if (m.scope !== scope) {
         continue;
       }
+      const t = m.target[0] as string;
+      // every surviving macro's target resolves to a spec here (pruneTargets kept only builtins of the box and sibling macros), so
+      // expandCall learns at load which flags of the target take a value
+      const targetSpec = builtins[scope].find((c) => c.name === t) ?? (macros.has(t) ? macroSpec(macros.get(t) as Macro) : undefined);
+      m.valueFlags = targetSpec === undefined ? undefined : valueFlagsOf(targetSpec);
       const opts = Object.fromEntries(m.params.map((p) => [optionKey(p.name), p.choices?.[0] ?? p.default ?? "x"]));
       const x = expandCall(m, { args: ["x"], opts });
       const r = x.ok ? parseCommandWords(specs, x.name, x.words) : undefined;
@@ -301,17 +308,43 @@ function checkTargets(macros: Map<string, Macro>, builtins: BuiltinCommands, pro
   }
 }
 
+/**
+ * The flags of a command spec's options that take a value: `--model <name>` needs one, `--turn [n]` takes an optional one, and a
+ * boolean flag takes none. That is what lets expandCall take a flag back out of an expansion whose value was left out.
+ */
+function valueFlagsOf(spec: CommandSpec): ReadonlySet<string> {
+  const cmd = new Command();
+  spec.build?.(cmd);
+  const flags = new Set<string>();
+  for (const o of cmd.options) {
+    if (o.required || o.optional) {
+      if (o.long !== undefined) {
+        flags.add(o.long);
+      }
+      if (o.short !== undefined) {
+        flags.add(o.short);
+      }
+    }
+  }
+  return flags;
+}
+
 /** Reads macros.yaml's text: a mapping of name to macro. A bad entry is reported and left out; the rest still apply. */
 export function parseMacros(text: string, builtins: BuiltinCommands): LoadedMacros {
   const problems: string[] = [];
   let raw: unknown;
+  // the entries that must be refused, by macro name: the bare decimals they hold, whether any node in them has an anchor or is an alias,
+  // and whether the mapping's own name is an alias (then the whole file is refused)
+  let tainted: TaintedFile = { entries: new Map(), keyAlias: false, rootNames: new Set() };
   try {
-    const doc = parseDocument(text);
+    const doc = parseDocument(text, { keepSourceTokens: true });
     if (doc.errors.length > 0) {
       return { macros: new Map(), problems: [`not valid YAML: ${(doc.errors[0]?.message ?? "").split("\n")[0]}`] };
     }
     // toJS throws on a document built to explode (aliases of aliases)
     raw = doc.toJS();
+    // the parsed value says 1 for a written 1.0, and an anchor or alias is gone by then, so what the file says is only visible in the document's nodes
+    tainted = taintedEntries(doc.contents);
   } catch (err) {
     return { macros: new Map(), problems: [`not valid YAML: ${errText(err)}`] };
   }
@@ -321,8 +354,27 @@ export function parseMacros(text: string, builtins: BuiltinCommands): LoadedMacr
   if (!isObject(raw)) {
     return { macros: new Map(), problems: ["the file must be a mapping of macro name to its definition"] };
   }
+  for (const [name, entry] of tainted.entries) {
+    for (const source of entry.decimals) {
+      problems.push(`macro ${name}: ${source} is not a whole number; write it quoted ("${source}") or as a plain integer`);
+    }
+    if (entry.anchorsOrAliases) {
+      problems.push(`macro ${name}: an anchor or alias (&name, *name) may not be used in macros.yaml; write the values out`);
+    }
+  }
+  if (tainted.keyAlias) {
+    problems.push("macros.yaml may not use an anchor or alias (&name, *name) as a name; write the names out");
+  }
   const macros = new Map<string, Macro>();
   for (const [name, entry] of Object.entries(raw)) {
+    if (tainted.keyAlias || tainted.entries.has(name)) {
+      continue;
+    }
+    if (!tainted.rootNames.has(name)) {
+      // a %YAML 1.1 merge key (<<) can pull a name in that no key line writes
+      problems.push(`macro ${name}: the mapping merges it in (a merge key, <<); write every macro's name out`);
+      continue;
+    }
     const m = parseEntry(name, entry, builtins, problems);
     if (m) {
       macros.set(name, m);
@@ -331,6 +383,86 @@ export function parseMacros(text: string, builtins: BuiltinCommands): LoadedMacr
   pruneTargets(macros, builtins, problems);
   checkTargets(macros, builtins, problems);
   return { macros, problems };
+}
+
+/** What one entry of the macros file gets refused for, read from the document's nodes. */
+interface TaintedEntry {
+  /** The bare decimals it holds (1.0), which yaml would have read as the number 1. */
+  decimals: string[];
+  /** Any node in it has an anchor, or is an alias. */
+  anchorsOrAliases: boolean;
+}
+
+/** The entries to refuse, and whether the mapping's name itself is an alias (nothing to refuse it under, so the file is refused whole). */
+interface TaintedFile {
+  entries: ReadonlyMap<string, TaintedEntry>;
+  keyAlias: boolean;
+  /** What the root mapping's keys are written as; any macro name in the loaded yaml outside it comes from a merge key (<<) and is refused. */
+  rootNames: ReadonlySet<string>;
+}
+
+/**
+ * The entries to refuse, by macro name, read from the yaml document's nodes: a scalar is a bare decimal when its value is a number
+ * that the file did not write as a plain integer, and an entry is tainted when any node in it - a key included - has an anchor or is
+ * an alias. A collection's items are walked, each pair contributing its key and its value. A root key that is an alias resolves
+ * before the walk (toJS would name the macro after it), so it is reported per file instead: there is no name to refuse it under, and
+ * the alias could resolve to a name the walk otherwise accepts.
+ */
+function taintedEntries(contents: unknown): TaintedFile {
+  const found = new Map<string, TaintedEntry>();
+  const record = (name: string): TaintedEntry => {
+    let e = found.get(name);
+    if (!e) {
+      e = { decimals: [], anchorsOrAliases: false };
+      found.set(name, e);
+    }
+    return e;
+  };
+  const walk = (node: unknown, name: string): void => {
+    if (!isObject(node)) {
+      return;
+    }
+    // an anchor of any kind, or an alias node (no value of its own, a written name as its source)
+    if (node.anchor !== undefined || (node.value === undefined && typeof node.source === "string")) {
+      record(name).anchorsOrAliases = true;
+    }
+    if (typeof node.value === "number" && typeof node.source === "string" && !/^-?[0-9]+$/.test(node.source)) {
+      record(name).decimals.push(node.source);
+      return;
+    }
+    if (Array.isArray(node.items)) {
+      for (const item of node.items) {
+        if (isObject(item) && "key" in item) {
+          walk(item.key, name);
+          walk(item.value, name);
+        }
+        else {
+          walk(item, name);
+        }
+      }
+    }
+  };
+  const rootItems = isObject(contents) && Array.isArray(contents.items) ? contents.items : [];
+  const rootNames = new Set<string>();
+  let keyAlias = false;
+  for (const item of rootItems) {
+    const key = isObject(item) ? item.key : undefined;
+    if (isObject(key) && key.value === undefined && typeof key.source === "string") {
+      keyAlias = true;
+      continue;
+    }
+    // the name toJS gives the entry, exactly as it will appear in the loaded map: a null key names "", the 1.1 merge key is no name at
+    // all, anything else is String()'d the way toJS does it
+    const name = isObject(key) && key.value !== undefined && typeof key.value !== "symbol" ? (key.value === null ? "" : String(key.value)) : undefined;
+    if (name === undefined) {
+      continue;
+    }
+    rootNames.add(name);
+    // the root's pairs are (macro name, entry): the key and the entry subtree are what the macro is made of
+    walk(key, name);
+    walk(item.value, name);
+  }
+  return { entries: found, keyAlias, rootNames };
 }
 
 /** How a macro reads in --help: what it runs. */
@@ -403,17 +535,20 @@ export function expandCall(m: Macro, call: Invocation): Expansion {
   }
   values.set("rest", call.args.join(" ").trim());
   const words: string[] = [];
-  // whether the last word pushed is a bare flag in the template (`--model`), which a value omitted after it must take back out
-  let afterFlag = false;
+  // the last bare flag in the template (`--model`), whose option is what decides whether an omitted value after it takes it back out
+  let bareFlag: string | undefined;
   for (const token of m.target.slice(1)) {
     const word = render(token, values);
     const lone = /^(-[^=\s]*=)?(\$\{[^}]+\})$/.exec(token);
     if (lone && render(lone[2] as string, values) === "") {
-      // an omitted optional value is no argument at all, not an empty one (`--model ""` is refused by the daemon)
-      if (afterFlag && lone[1] === undefined) {
+      // an omitted optional value is no argument at all, not an empty one (`--model ""` is refused by the daemon). The flag before it
+      // is taken back out only when the target's options treat it as one that takes a value (valueFlags, read from the target when
+      // the file loads), so a boolean flag or `--` stays. checkTargets fills every param with a stand-in, so only a real call sees
+      // an omitted value
+      if (bareFlag !== undefined && lone[1] === undefined && (m.valueFlags?.has(bareFlag) ?? false)) {
         words.pop();
       }
-      afterFlag = false;
+      bareFlag = undefined;
       continue;
     }
     // a value that begins with a dash would be read as an option of the target command
@@ -421,7 +556,7 @@ export function expandCall(m: Macro, call: Invocation): Expansion {
       return { ok: false, message: `a value would be read as an option of /${m.target[0]}: ${JSON.stringify(word)}` };
     }
     words.push(word);
-    afterFlag = token.startsWith("-") && !token.includes("=") && !token.includes("$");
+    bareFlag = token.startsWith("-") && !token.includes("=") && !token.includes("$") ? token : undefined;
   }
   const prompt = m.prompt === undefined ? "" : render(m.prompt, values).trim();
   if (prompt !== "") {

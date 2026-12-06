@@ -34,7 +34,7 @@ import { SESSION_COMMANDS, SWITCHER_COMMANDS } from "./commands.ts";
 import { parseMacros } from "./macros.ts";
 import type { ChatProbe } from "./bridge/probe-sync.ts";
 import { chatClientInstalled, readToken } from "./bridge/token.ts";
-import { onPathDirs as onPath, readJsonOr, writeFileAtomic } from "./util.ts";
+import { errText, onPathDirs as onPath, readJsonOr, writeFileAtomic } from "./util.ts";
 
 import { type BundledPackage, BUNDLED_PACKAGES, NODE_MODULES_DIR, packageState } from "./bundled-packages.ts";
 import { BUNDLED_SERVERS, bundledServerEntry, bundledServerFile, bundledServerInstalled, entryProblems } from "./bundled-servers.ts";
@@ -1020,7 +1020,7 @@ export function macrosFindings(file: string): Finding[] {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") {
       return [];
     }
-    return [{ id: "macros-yaml", level: "feature", message: `${file} could not be read: ${err instanceof Error ? err.message : String(err)}; none of your macros are available`, manual }];
+    return [{ id: "macros-yaml", level: "feature", message: `${file} could not be read: ${errText(err)}; none of your macros are available`, manual }];
   }
   const loaded = parseMacros(text, { switcher: SWITCHER_COMMANDS, session: SESSION_COMMANDS });
   return loaded.problems.map((p) => ({ id: "macros-yaml", level: "feature" as const, message: `${file}: ${p}; that macro is not available`, manual }));
