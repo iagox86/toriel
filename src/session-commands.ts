@@ -62,12 +62,14 @@ export function performanceReviewName(now: Date = new Date()): string {
 /**
  * The opening message of the review session /performance opens. The report
  * itself follows as a delivered message once the analysis completes, so the
- * seed only frames the session and asks for a brief hold.
+ * seed frames the session, asks for a brief hold, and sets the working
+ * contract: plan from the findings and hold changes until the user
+ * authorizes them (prompting only; the session keeps its tools).
  * Lives here (not controller.ts) so tests can import it - controller.ts runs
  * main() on import and cannot be loaded by a test.
  */
 export function performanceReviewSeed(): string {
-  return `Performance review of a toriel session (created by /performance). The analysis is running; the report will be delivered to this session as a message when it completes. Treat it as this session's starting context: when you act on it, work from the findings rather than re-running the analysis. Until it arrives, just acknowledge briefly that you are waiting for it.`;
+  return `Performance review of a toriel session (created by /performance). The analysis is running; the report will be delivered to this session as a message when it completes. Treat it as this session's starting context: when it arrives, work from its findings rather than re-running the analysis, and plan before you change anything: propose what to do about each finding, present the plan to the user, and wait for the user's authorization. Reading to check a finding is fine, but do not edit, write or run anything that changes state until the user approves the plan or that step. Until the report arrives, just acknowledge briefly that you are waiting for it.`;
 }
 
 export class SessionCommands {
