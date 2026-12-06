@@ -86,7 +86,7 @@ export class SessionCommands {
 
   /** Run a "/name args" line; false when it is not one of ours (send it to pi). */
   run(text: string): boolean {
-    const parsed = parseCommandLine(SESSION_COMMANDS, text);
+    const parsed = this.h.macros?.parse(SESSION_COMMANDS, "session", text) ?? parseCommandLine(SESSION_COMMANDS, text);
     switch (parsed.kind) {
       case "unknown":
         return false;
@@ -129,6 +129,11 @@ export class SessionCommands {
       performance: (c) => this.performance(c.opts.model as string | undefined),
       comment: (c) => this.comment(c.args.join(" "), c.opts.clear === true),
       info: () => this.info(),
+      // reads only macros.yaml: a sleeping session stays asleep
+      macros: () => {
+        this.h.infoPanel.show(this.h.macros ? this.h.macros.listing() : "Macros are not available here.");
+        this.h.tui.requestRender();
+      },
       diff: (c) => this.diff(c),
       // only asks the daemon: a sleeping session is not woken
       tip: () => showTip(this.h),

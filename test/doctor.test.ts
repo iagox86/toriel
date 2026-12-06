@@ -310,6 +310,12 @@ describe("doctor checks", () => {
         fs.writeFileSync(checksFile, "- dir: relative\n  checks: [{ run: x }]\n");
         return { ...s.opts, checksFile, startup: [] };
       })(),
+      (() => {
+        const s = setup({});
+        const macrosFile = path.join(s.agentDir, "macros.yaml");
+        fs.writeFileSync(macrosFile, "lost:\n  target: [nowhere]\n");
+        return { ...s.opts, macrosFile, startup: [] };
+      })(),
       setup({ mcpExtra: { broken: { exposure: "direct" } } }).opts,
       setup({ noBundledServers: true }).opts,
       { ...setup({ mcpExtra: { busy: { command: "x" } } }).opts, mcpUsage: () => ({ sessions: 20, byServer: { busy: 10 }, declared: {} }) },
@@ -547,6 +553,20 @@ describe("doctor checks", () => {
     assert.match(found.join("\n"), /\/no\/such\/dir does not exist/);
     assert.match(found.join("\n"), /check tests runs no-such-tool, which is not on PATH/);
     assert.ok(find().every((f) => f.manual !== undefined), "checks.yaml is the user's: no automatic fix");
+  });
+
+  it("macros-yaml: each broken macro is named with a manual resolution; a missing or good file says nothing (ticket 405)", () => {
+    const s = setup({});
+    const macrosFile = path.join(s.agentDir, "macros.yaml");
+    const find = () => collectFindings({ ...s.opts, macrosFile, startup: [] }).filter((f) => f.id === "macros-yaml");
+    assert.deepEqual(find(), [], "no macros.yaml: no macros, nothing to say");
+    fs.writeFileSync(macrosFile, "ok:\n  target: [new]\n");
+    assert.deepEqual(find(), []);
+    fs.writeFileSync(macrosFile, "ok:\n  target: [new]\nnew:\n  target: [init]\nlost:\n  target: [nowhere]\n");
+    const found = find();
+    assert.equal(found.length, 2, found.map((f) => f.message).join(" | "));
+    assert.match(found.map((f) => f.message).join("\n"), /\/new is one of toriel's own/);
+    assert.ok(found.every((f) => f.manual !== undefined && f.level === "feature"));
   });
 
   it("tips-refill: a note once the cheap lane has failed to write tips three times in a row, and nothing before (ticket 300)", () => {
@@ -1036,7 +1056,7 @@ describe("doctor report", () => {
     assert.match(text, /Required: all 5 ok/);
     assert.match(text, /Recommended: all 7 ok/);
     assert.doesNotMatch(text, / ok {7}/);
-    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(22 ok\)/);
+    assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(23 ok\)/);
   });
 });
 
@@ -1065,7 +1085,7 @@ describe("doctor report colours", () => {
   it("colours the compact report too, with the passing checks' count dim", () => {
     const coloured = renderDoctor(checks(), { compact: true, style: ANSI_STYLE });
     assert.match(coloured, /Required\x1b\[22m: \x1b\[32mall 5 ok\x1b\[39m/);
-    assert.match(coloured, /\x1b\[2m {2}\(22 ok\)\x1b\[22m/);
+    assert.match(coloured, /\x1b\[2m {2}\(23 ok\)\x1b\[22m/);
   });
 });
 

@@ -444,7 +444,7 @@ export class SwitcherActions {
   }
 
   async runCommand(cmd: string, target: SwitcherSession | undefined): Promise<void> {
-    const parsed = parseCommandLine(SWITCHER_COMMANDS, cmd);
+    const parsed = this.h.macros?.parse(SWITCHER_COMMANDS, "switcher", cmd) ?? parseCommandLine(SWITCHER_COMMANDS, cmd);
     switch (parsed.kind) {
       case "unknown":
         this.h.switcher.hint = `unknown command: /${parsed.name} (/help)`;
@@ -545,7 +545,8 @@ export class SwitcherActions {
           const agent = call.opts.agent as string | undefined;
           const model = call.opts.model as string | undefined;
           const preset = call.opts.permissions as string | undefined;
-          await this.newSession(prompt || undefined, name, dir.cwd, agent, model, this.restoreNewLine(call.args, name, dir.cwd, agent, model, preset), { preset });
+          // a macro's failed spawn puts the macro line back, not the /new it expanded into
+          await this.newSession(prompt || undefined, name, dir.cwd, agent, model, call.typed ?? this.restoreNewLine(call.args, name, dir.cwd, agent, model, preset), { preset });
         }
       },
       // a fresh session whose first message is the init prompt: /init is usually the first thing done in a project
@@ -750,7 +751,7 @@ export class SwitcherActions {
   }
 
   /** The rest: help, listings, feedback, leaving, stopping the daemon. */
-  private miscCommands(): Pick<Record<SwitcherCommandName, CommandHandler>, "agents" | "feedback" | "mouse" | "help" | "exit" | "quit" | "kill-daemon" | "schedules" | "cancel" | "pause" | "resume" | "permissions" | "doctor" | "cd" | "tip" | "diff"> {
+  private miscCommands(): Pick<Record<SwitcherCommandName, CommandHandler>, "agents" | "feedback" | "mouse" | "help" | "exit" | "quit" | "kill-daemon" | "schedules" | "cancel" | "pause" | "resume" | "permissions" | "doctor" | "cd" | "tip" | "diff" | "macros"> {
     const leave = async () => {
       this.h.dispose();
     };
@@ -774,6 +775,9 @@ export class SwitcherActions {
         this.h.infoPanel.show(agentListing(agents, problems));
       },
       feedback: async (call, target) => runFeedback(this.h, call, target?.key),
+      macros: async () => {
+        this.h.infoPanel.show(this.h.macros ? this.h.macros.listing() : "Macros are not available here.");
+      },
       schedules: async () => showSchedules(this.h, undefined),
       cancel: async (call) => operateSchedule(this.h, "cancel", call, undefined),
       pause: async (call) => operateSchedule(this.h, "pause", call, undefined),

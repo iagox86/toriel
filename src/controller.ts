@@ -23,6 +23,8 @@ import {
 import { loadLineage, type Lineage } from "./lineage.ts";
 import { bannerText, childCost, relationOf } from "./session-tree.ts";
 import { uniqueName } from "./session-id.ts";
+import { SESSION_COMMANDS, SWITCHER_COMMANDS } from "./commands.ts";
+import { MacroLibrary } from "./macros.ts";
 import { loadAgents } from "./agents.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { buildInfo } from "./build-id.ts";
@@ -234,6 +236,7 @@ class Controller {
   private resourceNotice = "";
   /** This controller's own code and the daemon's, as last compared (on every connect). */
   private readonly build = buildInfo();
+  readonly macros = new MacroLibrary({ switcher: SWITCHER_COMMANDS.map((c) => c.name), session: SESSION_COMMANDS.map((c) => c.name) });
   private daemonVerdict: DaemonVerdict = { level: "ok" };
   /** The startup tip (ticket 300) is asked for once, at the first daemon that checks out; a reconnect shows none. */
   private tipAsked = false;
@@ -303,6 +306,7 @@ class Controller {
         switcher: this.switching.isOpen,
         headerSelected: this.switching.isOpen && this.switcher.currentIsHeader(),
         piCommands: this.piCommands,
+        macros: this.macros.specs(this.switching.isOpen ? "switcher" : "session"),
         cwd: (this.viewing && (this.metaForPath(this.viewing)?.cwd ?? this.local.get(this.viewing)?.cwd)) || process.cwd(),
         sources: {
           models: () => this.completions.models(),
