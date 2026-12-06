@@ -257,7 +257,7 @@ describe("daemon: lifecycle (3/3)", () => {
       "toriel-veto.ts",
     ]);
     assert.ok(flagged(argv, "-e").every((f) => path.isAbsolute(f) && fs.existsSync(f)));
-    assert.deepEqual(flagged(argv, "--skill").map((f) => path.basename(f)), ["messaging", "scheduling", "delegating", "toriel", "pi-permission-system", "wire-up-an-mcp"]);
+    assert.deepEqual(flagged(argv, "--skill").map((f) => path.basename(f)), ["messaging", "scheduling", "delegating", "toriel", "pi-permission-system", "wire-up-an-mcp", "write-a-macro"]);
 
     // explore is a profile with extension discovery off and no skills (minimal)
     const explore = await c.request({ type: "spawn", cwd: harness.dir, agent: "explore" });

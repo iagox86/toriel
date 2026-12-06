@@ -99,6 +99,7 @@ export const RESOURCES: readonly Resource[] = [
   { kind: "skill", path: "skills/toriel", why: "agents are not told which /commands the user has (they suggest the pi CLI instead)" },
   { kind: "skill", path: "skills/pi-permission-system", why: "agents are not told how to add a permission rule for an MCP server or tool (ticket 391)" },
   { kind: "skill", path: "skills/wire-up-an-mcp", why: "agents are not given the sequence for adding a new MCP server (ticket 391)" },
+  { kind: "skill", path: "skills/write-a-macro", why: "agents are not told how to write a macros.yaml command for the user (ticket 406)" },
   { kind: "theme", path: "themes/solarized-dark.json", why: "the controller reads the theme at startup: without it toriel does not start" },
 ];
 
