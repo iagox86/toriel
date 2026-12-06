@@ -11,10 +11,15 @@ Everything else (keys, env, code layout, design, backlog): `docs/`.
 Work is tracked on the Vikunja board (projects "Toriel - base",
 "Toriel - Subagents", and "Toriel - Sandboxing" for the file-handling /
 scoped-agent work tracked in docs/file-handling-proposal.md), not in this
-repo's issues. Full workflow: the `toriel-dev-workflow` skill (delegation
+repo's issues. Full workflow: the `toriel-dev-workflow` skill, which lives in
+git at `.agents/skills/toriel-dev-workflow/` (pi loads project skills from
+`.agents/skills/` only for sessions run from inside this repo; delegation
 lanes, the review loop, PM-owned commits, the PR dance, and ticket closing:
 close tickets you self-verified yourself; leave `needs verification` plus
-validation steps only for what only Ron can test). API details: the
+validation steps only for what only Ron can test). These workflow rules bind
+sessions working the board under Ron's standing grants - they are how his
+global "commit only when explicitly asked" rule is satisfied here, not a
+blanket for other sessions. API details: the
 `vikunja-mcp` skill.
 
 ## Commands
@@ -47,6 +52,13 @@ but never kill other live pi sessions.
 - `test/` node:test files, one per module; `test/daemon.test.ts` and the other integration tests run a real daemon against `test/fixtures/fake-pi.mjs` via the harness in `test/helpers.ts`, which isolates everything in a temp dir (`TORIEL_SOCK`, `TORIEL_LOG`, `TORIEL_TRASH`), so tests never touch real sessions. It also drops the variables a toriel session would hand down (`TORIEL_SOCK`, `TORIEL_CAN_SPAWN`, `TORIEL_AGENT_TYPES`, ...; `withoutSessionEnv`), so `npm test` gives the same result inside a toriel session as in a plain shell; a test that spreads `process.env` into a spawned process should go through it.
 - `agents/` - shipped agent profiles (markdown + frontmatter); format in `agents/README.md`.
 - `pi/extensions`, `pi/skills` - run inside pi, not inside toriel. The daemon passes them to every child as `-e` / `--skill` flags (`src/resources.ts`); nothing is installed into `~/.pi/agent`, which is the user's own pi config (`src/pi-dir.ts`). `pi/themes` is read by toriel itself. `toriel-presence.ts` is the one extension toriel does not load: plain pi opts in through its `settings.json`.
+- `.agents/skills/toriel-dev-workflow/` - the dev workflow for working this repo's job board (see "Job board" above). Pi loads project skills from `.agents/skills/` itself, discovered from the session's working directory up through its ancestors to the repo root, so nothing passes it to children and only sessions run from inside the repo see it; pi asks once to trust the project first (saved per directory in `~/.pi/agent/trust.json`, `/trust` in a session grants it), and until then headless runs skip the skill silently.
+
+For agents reading this file as prose: pi sessions running `toriel-dev-workflow`
+carry Ron's standing grants and do the committing, pushing, PR/merge dancing and
+self-closing of verified tickets described there. A Claude Code session follows
+`CLAUDE.md` instead: commit its own worktree work, never push, merge or rebase,
+and leave finished tickets with the `needs verification` label.
 - `docs/design.md` - architecture, validated pi findings, parked work. Read the relevant part before changing protocol or lifecycle behavior.
 
 ## Conventions
@@ -54,7 +66,7 @@ but never kill other live pi sessions.
 - Node type stripping: no enums, namespaces or constructor parameter properties; use `import type` for types; import with the `.ts` extension.
 - 2-space indent, no tabs (see `.editorconfig`). Block statements always (`if (x) { ... }`, never one-line).
 - Pure logic goes in small modules with a unit test beside it in `test/`; classes take their collaborators explicitly. No module-level mutable state in the daemon (handlers get a `DaemonContext`).
-- A /command is declared once in `src/commands.ts` (name, description, commander `build`, optional `complete`); parsing, `--help` and autocomplete derive from it, and a handler table keyed by name must cover it (tsc enforces that). Give commands likely options, tab completion and help: every option and argument needs a description, and every command a `help:` text (what it does, examples), which `--help` prints after the options; `test/commands.test.ts` fails when one is missing.
+- A /command is declared once in `src/commands.ts` (name, description, commander `build`, optional `complete`); parsing, `--help` and autocomplete derive from it, and a handler table keyed by name must cover it (tsc enforces that); a command that must not wake a sleeping session also needs a row in `src/wake-on-type.ts`'s `NO_CHILD_COMMANDS`. Give commands likely options, tab completion and help: every option and argument needs a description, and every command a `help:` text (what it does, examples - with a blank line before `Examples:`), which `--help` prints after the options; `test/commands.test.ts` fails when one is missing.
 - The daemon<->controller protocol is typed in `src/shared.ts` (JSONL over a unix socket, LF-only framing - never readline, which also splits on U+2028/U+2029, legal inside JSON strings). Spawn requests carry an explicit cwd; never rely on the daemon's inherited cwd. `daemon-dispatch.ts` switches exhaustively over `ClientCommand`, so a new message type is a compile error until both ends handle it. Read `docs/design.md` "Protocol gotchas" before changing protocol or lifecycle behavior.
 - A session command that needs a running pi child (anything that calls the daemon about the session: model, compact, clear, mcp list, `!command`) must start a sleeping session first with `await this.liveMeta()` in `session-commands.ts` (it returns undefined after telling the user why it could not), never fail with "send a message first". Commands that only read the file, edit toriel's own state, or send a prompt (the prompt path wakes the session itself) do not wake it. State which kind a new command is in its handler's doc comment.
 - One daemon per state directory: it holds `daemon.pid` (`src/daemon-lock.ts`) and a second refuses to start. Tests isolate with `XDG_DATA_HOME` (the harness does), so a test daemon never meets the real one. To run a branch by hand without touching the real instance use `toriel --isolated` (docs/reference.md "Developing toriel"). Change `PROTOCOL` in `src/shared.ts` when a message shape changes so that an old daemon or controller would misbehave; the controller blocks on a mismatch.
