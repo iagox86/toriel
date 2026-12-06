@@ -5,9 +5,9 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { parseCommandLine } from "../src/cli.ts";
 import { SESSION_COMMANDS, SWITCHER_COMMANDS } from "../src/commands.ts";
-import { type BuiltinNames, MacroLibrary, macroListing, MAX_MACRO_DEPTH, macroSpec, parseMacros } from "../src/macros.ts";
+import { type BuiltinCommands, MacroLibrary, macroListing, MAX_MACRO_DEPTH, macroSpec, parseMacros } from "../src/macros.ts";
 
-const BUILTINS: BuiltinNames = { switcher: SWITCHER_COMMANDS.map((c) => c.name), session: SESSION_COMMANDS.map((c) => c.name) };
+const BUILTINS: BuiltinCommands = { switcher: SWITCHER_COMMANDS, session: SESSION_COMMANDS };
 
 const REVIEW = `
 review:

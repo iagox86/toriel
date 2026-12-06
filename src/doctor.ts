@@ -109,7 +109,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "kitty-shift-enter", level: "feature", title: "kitty sends Shift+Enter distinctly under tmux (kitty.conf mapping)" },
   { id: "truecolor", level: "feature", title: "the terminal shows toriel's theme as intended (truecolor)" },
   { id: "checks-config", level: "feature", title: "the checks after edits in checks.yaml can run (the file reads, each dir exists, each command is on PATH)" },
-  { id: "macros-yaml", level: "feature", title: "the macros in macros.yaml (your own slash commands) all load: each has a valid target, params and placeholders" },
+  { id: "macros-yaml", level: "feature", title: "the macros in macros.yaml (your own slash commands) all load: each has a valid target (a command that exists and takes those options), params and placeholders" },
   { id: "tips-refill", level: "feature", title: "the cheap lane can write startup tips (the tips backlog refills without failing)" },
   { id: "feedback-size", level: "feature", title: "the /feedback bundles do not take much disk (toriel feedback prune clears them)" },
   { id: "grants-path-rule", level: "hardening", title: "an agent cannot read or edit the permission grants file with the file tools unasked (a path rule; bash reads need the sandbox hide)", needsPermissionPackage: true },
@@ -1012,13 +1012,16 @@ export function commandProgram(run: string): string | undefined {
  * a command, a placeholder no param declares, a name taken by a built-in. A missing file is no macros, so nothing to say.
  */
 export function macrosFindings(file: string): Finding[] {
+  const manual = "macros.yaml is yours: what each macro should run is not something doctor can guess, and an edit could clobber what you wrote";
   let text: string;
   try {
     text = readFileSync(file, "utf8");
-  } catch {
-    return [];
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
+    }
+    return [{ id: "macros-yaml", level: "feature", message: `${file} could not be read: ${err instanceof Error ? err.message : String(err)}; none of your macros are available`, manual }];
   }
-  const manual = "macros.yaml is yours: what each macro should run is not something doctor can guess, and an edit could clobber what you wrote";
-  const loaded = parseMacros(text, { switcher: SWITCHER_COMMANDS.map((c) => c.name), session: SESSION_COMMANDS.map((c) => c.name) });
+  const loaded = parseMacros(text, { switcher: SWITCHER_COMMANDS, session: SESSION_COMMANDS });
   return loaded.problems.map((p) => ({ id: "macros-yaml", level: "feature" as const, message: `${file}: ${p}; that macro is not available`, manual }));
 }

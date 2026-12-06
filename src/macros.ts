@@ -1,8 +1,9 @@
 // User-defined slash commands (ticket 405): ~/.config/toriel/macros.yaml names commands that expand into an existing toriel
 // command with templated arguments. The file is the user's own and never project-relative, and a template can only fill in
 // the arguments of another toriel command: there is no shell and no environment expansion. Expansion happens in the controller, at
-// the moment a line is submitted, so the daemon, the chat bridge and schedules never see a macro (a `/in 10m /mymacro` stores the
-// expanded text). This module is the file's parser, the expansion, and the lookup that the two command boxes share.
+// the moment a line is submitted, so the daemon, the chat bridge and schedules never see a macro. Only the command a line starts with
+// is looked up: text a built-in takes as its prompt (`/in 10m /mymacro`) is not expanded. This module is the file's parser, the
+// expansion, and the lookup that the two command boxes share.
 import * as fs from "node:fs";
 import { type Command, Option } from "commander";
 import { parseDocument } from "yaml";
@@ -47,14 +48,16 @@ export interface Macro {
 export interface LoadedMacros {
   macros: ReadonlyMap<string, Macro>;
   /** What is wrong with the file, one line each; the entries that were fine still apply. */
-  problems: string[];
+  problems: readonly string[];
 }
 
-/** The names a macro may not take, per command box: toriel's own commands. */
-export interface BuiltinNames {
-  switcher: readonly string[];
-  session: readonly string[];
+/** toriel's own commands per command box: the names a macro may not take, and what a macro's target is checked against. */
+export interface BuiltinCommands {
+  switcher: readonly CommandSpec[];
+  session: readonly CommandSpec[];
 }
+
+const hasCommand = (builtins: BuiltinCommands, scope: MacroScope, name: string): boolean => builtins[scope].some((c) => c.name === name);
 
 /** How many macros may expand into one another before the line is refused. */
 export const MAX_MACRO_DEPTH = 5;
@@ -67,7 +70,8 @@ const ENTRY_KEYS = new Set(["description", "scope", "target", "params", "rest", 
 const PLACEHOLDER = /\$\$|\$\{([^}]*)\}/g;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const isScalar = (v: unknown): v is string | number | boolean => ["string", "number", "boolean"].includes(typeof v);
+/** Text, a whole number or a boolean. A decimal such as 1.0 is refused: YAML reads it as the number 1 and the zero is gone. */
+const isScalar = (v: unknown): v is string | number | boolean => typeof v === "string" || typeof v === "boolean" || Number.isInteger(v);
 
 /** The placeholder names a template uses. */
 function placeholders(template: string): string[] {
@@ -115,14 +119,14 @@ function parseParam(name: string, raw: unknown, where: string, problems: string[
   }
   if (o.default !== undefined) {
     if (!isScalar(o.default)) {
-      problems.push(`${where}: param ${name}: default must be a single value`);
+      problems.push(`${where}: param ${name}: default must be text or a whole number (quote a decimal such as "1.0")`);
       return undefined;
     }
     param.default = String(o.default);
   }
   if (o.choices !== undefined) {
     if (!Array.isArray(o.choices) || o.choices.length === 0 || !o.choices.every(isScalar)) {
-      problems.push(`${where}: param ${name}: choices must be a list of values`);
+      problems.push(`${where}: param ${name}: choices must be a list of text or whole numbers (quote a decimal such as "1.0")`);
       return undefined;
     }
     param.choices = o.choices.map(String);
@@ -138,7 +142,7 @@ function parseParam(name: string, raw: unknown, where: string, problems: string[
   return param;
 }
 
-function parseEntry(name: string, raw: unknown, builtins: BuiltinNames, problems: string[]): Macro | undefined {
+function parseEntry(name: string, raw: unknown, builtins: BuiltinCommands, problems: string[]): Macro | undefined {
   const where = `macro ${name}`;
   if (!NAME.test(name)) {
     problems.push(`${where}: the name must be lowercase letters, digits and dashes, starting with a letter`);
@@ -158,12 +162,12 @@ function parseEntry(name: string, raw: unknown, builtins: BuiltinNames, problems
     problems.push(`${where}: scope must be switcher or session`);
     return undefined;
   }
-  if (builtins[scope].includes(name)) {
+  if (hasCommand(builtins, scope, name)) {
     problems.push(`${where}: /${name} is one of toriel's own ${scope} commands and cannot be replaced; pick another name`);
     return undefined;
   }
   if (!Array.isArray(raw.target) || raw.target.length === 0 || !raw.target.every(isScalar)) {
-    problems.push(`${where}: target must be a list: the command's name, then its arguments, one per item`);
+    problems.push(`${where}: target must be a list of text: the command's name, then its arguments, one per item (quote a decimal such as "1.0")`);
     return undefined;
   }
   const target = raw.target.map(String);
@@ -189,6 +193,13 @@ function parseEntry(name: string, raw: unknown, builtins: BuiltinNames, problems
       }
       params.push(p);
     }
+  }
+  // commander files `--a-1` and `--a1` under one key, so two such params would silently share a value
+  const keys = params.map((p) => optionKey(p.name));
+  const clash = params.find((p, i) => keys.indexOf(optionKey(p.name)) !== i);
+  if (clash) {
+    problems.push(`${where}: param ${clash.name} reads as the same option as an earlier param (--a-1 and --a1 do); rename one`);
+    return undefined;
   }
   let rest: Macro["rest"];
   if (raw.rest !== undefined && raw.rest !== false && raw.rest !== null) {
@@ -220,26 +231,30 @@ function parseEntry(name: string, raw: unknown, builtins: BuiltinNames, problems
 }
 
 /** Drops what cannot work: a target that is not a command, and macros that expand into each other forever. Reports each. */
-function pruneTargets(macros: Map<string, Macro>, builtins: BuiltinNames, problems: string[]): void {
+function pruneTargets(macros: Map<string, Macro>, builtins: BuiltinCommands, problems: string[]): void {
   for (let changed = true; changed; ) {
     changed = false;
     for (const m of [...macros.values()]) {
       const t = m.target[0] as string;
       const other = macros.get(t);
-      if (!builtins[m.scope].includes(t) && !(other && other.scope === m.scope)) {
+      if (!hasCommand(builtins, m.scope, t) && !(other && other.scope === m.scope)) {
         problems.push(`macro ${m.name}: target /${t} is not a ${m.scope} command or another ${m.scope} macro`);
         macros.delete(m.name);
         changed = true;
       }
     }
+    // a macro has one way on (its target), so one walk from each finds any loop; a macro already walked is not walked again
+    const done = new Set<string>();
     for (const start of macros.keys()) {
       const trail: string[] = [];
+      const onTrail = new Set<string>();
       let cur = macros.get(start);
-      while (cur && !trail.includes(cur.name)) {
+      while (cur && !done.has(cur.name) && !onTrail.has(cur.name)) {
         trail.push(cur.name);
+        onTrail.add(cur.name);
         cur = macros.get(cur.target[0] as string);
       }
-      if (cur) {
+      if (cur && onTrail.has(cur.name)) {
         const loop = trail.slice(trail.indexOf(cur.name));
         problems.push(`macros expand into each other forever: ${[...loop, cur.name].join(" -> ")}`);
         for (const n of loop) {
@@ -248,18 +263,58 @@ function pruneTargets(macros: Map<string, Macro>, builtins: BuiltinNames, proble
         changed = true;
         break;
       }
+      for (const n of trail) {
+        done.add(n);
+      }
     }
   }
 }
 
-/** Reads macros.yaml's text: a mapping of name to macro. A bad entry is reported and left out; the rest still apply. */
-export function parseMacros(text: string, builtins: BuiltinNames): LoadedMacros {
-  const problems: string[] = [];
-  const doc = parseDocument(text);
-  if (doc.errors.length > 0) {
-    return { macros: new Map(), problems: [`not valid YAML: ${(doc.errors[0]?.message ?? "").split("\n")[0]}`] };
+/**
+ * Parses each macro's target as the command it names, with stand-in values, so an option that command does not have shows when the
+ * file loads and not when the macro is first used. Only what is certainly wrong is reported (an unknown option, too many arguments):
+ * a stand-in value cannot satisfy a command's own value checks, and a missing argument may be the prompt.
+ */
+function checkTargets(macros: Map<string, Macro>, builtins: BuiltinCommands, problems: string[]): void {
+  const bad: string[] = [];
+  for (const scope of ["switcher", "session"] as const) {
+    const specs = [...builtins[scope], ...[...macros.values()].filter((o) => o.scope === scope).map(macroSpec)];
+    for (const m of macros.values()) {
+      if (m.scope !== scope) {
+        continue;
+      }
+      const opts = Object.fromEntries(m.params.map((p) => [optionKey(p.name), p.choices?.[0] ?? p.default ?? "x"]));
+      const x = expandCall(m, { args: ["x"], opts });
+      const r = x.ok ? parseCommandWords(specs, x.name, x.words) : undefined;
+      if (x.ok && r?.kind === "error" && /unknown option|too many arguments|excess arguments/i.test(r.message)) {
+        problems.push(`macro ${m.name}: /${x.name} would refuse its target: ${r.message}`);
+        bad.push(m.name);
+      }
+    }
   }
-  const raw: unknown = doc.toJS();
+  if (bad.length > 0) {
+    for (const n of bad) {
+      macros.delete(n);
+    }
+    // a macro that led into a dropped one has no target now
+    pruneTargets(macros, builtins, problems);
+  }
+}
+
+/** Reads macros.yaml's text: a mapping of name to macro. A bad entry is reported and left out; the rest still apply. */
+export function parseMacros(text: string, builtins: BuiltinCommands): LoadedMacros {
+  const problems: string[] = [];
+  let raw: unknown;
+  try {
+    const doc = parseDocument(text);
+    if (doc.errors.length > 0) {
+      return { macros: new Map(), problems: [`not valid YAML: ${(doc.errors[0]?.message ?? "").split("\n")[0]}`] };
+    }
+    // toJS throws on a document built to explode (aliases of aliases)
+    raw = doc.toJS();
+  } catch (err) {
+    return { macros: new Map(), problems: [`not valid YAML: ${errText(err)}`] };
+  }
   if (raw === null || raw === undefined) {
     return { macros: new Map(), problems };
   }
@@ -274,6 +329,7 @@ export function parseMacros(text: string, builtins: BuiltinNames): LoadedMacros 
     }
   }
   pruneTargets(macros, builtins, problems);
+  checkTargets(macros, builtins, problems);
   return { macros, problems };
 }
 
@@ -315,19 +371,24 @@ export function macroSpec(m: Macro): CommandSpec {
         cmd.allowExcessArguments(false);
       }
     },
-    complete: (typed) => {
-      const valued = m.params.map((p) => `--${p.name}`);
-      if (!inOptions(typed, valued)) {
-        return [];
-      }
-      for (const p of m.params) {
-        const at = p.choices ? flagValueAt(typed, `-${p.name}`, p.name) : undefined;
-        if (at && p.choices) {
-          return p.choices.filter((c) => c.toLowerCase().startsWith(at.prefix.toLowerCase())).map((c) => `${at.head}${c}`);
+    // only a macro with choices to offer takes Tab for itself; any other keeps file completion for its text
+    ...(m.params.some((p) => p.choices)
+      ? {
+          complete: (typed: string) => {
+            if (!inOptions(typed, m.params.map((p) => `--${p.name}`))) {
+              return [];
+            }
+            for (const p of m.params) {
+              // a param has no short flag: the "short" pattern is the long one again (as /new --permissions)
+              const at = p.choices ? flagValueAt(typed, `-${p.name}`, p.name) : undefined;
+              if (at && p.choices) {
+                return p.choices.filter((c) => c.toLowerCase().startsWith(at.prefix.toLowerCase())).map((c) => `${at.head}${c}`);
+              }
+            }
+            return [];
+          },
         }
-      }
-      return [];
-    },
+      : {}),
   };
 }
 
@@ -342,13 +403,25 @@ export function expandCall(m: Macro, call: Invocation): Expansion {
   }
   values.set("rest", call.args.join(" ").trim());
   const words: string[] = [];
+  // whether the last word pushed is a bare flag in the template (`--model`), which a value omitted after it must take back out
+  let afterFlag = false;
   for (const token of m.target.slice(1)) {
     const word = render(token, values);
+    const lone = /^(-[^=\s]*=)?(\$\{[^}]+\})$/.exec(token);
+    if (lone && render(lone[2] as string, values) === "") {
+      // an omitted optional value is no argument at all, not an empty one (`--model ""` is refused by the daemon)
+      if (afterFlag && lone[1] === undefined) {
+        words.pop();
+      }
+      afterFlag = false;
+      continue;
+    }
     // a value that begins with a dash would be read as an option of the target command
     if (word.startsWith("-") && !token.startsWith("-")) {
       return { ok: false, message: `a value would be read as an option of /${m.target[0]}: ${JSON.stringify(word)}` };
     }
     words.push(word);
+    afterFlag = token.startsWith("-") && !token.includes("=") && !token.includes("$");
   }
   const prompt = m.prompt === undefined ? "" : render(m.prompt, values).trim();
   if (prompt !== "") {
@@ -360,23 +433,27 @@ export function expandCall(m: Macro, call: Invocation): Expansion {
 /** The macros of a macros.yaml, read again only when the file changes. */
 export class MacroLibrary {
   readonly file: string;
-  private readonly builtins: BuiltinNames;
+  private readonly builtins: BuiltinCommands;
   private cache: { stamp: string; loaded: LoadedMacros } | undefined;
 
-  constructor(builtins: BuiltinNames, file: string = macrosYamlFile()) {
+  constructor(builtins: BuiltinCommands, file: string = macrosYamlFile()) {
     this.builtins = builtins;
     this.file = file;
   }
 
-  /** A missing file is no macros and no problems. */
+  /** A missing file is no macros and no problems; a file that cannot be read is a problem. */
   load(): LoadedMacros {
     let stamp: string;
     try {
       const st = fs.statSync(this.file);
-      stamp = `${st.mtimeMs}:${st.size}`;
-    } catch {
+      // ctime and inode too: an edit that keeps the size and lands in the same timestamp tick (or a file moved into place) is still seen
+      stamp = `${st.mtimeMs}:${st.ctimeMs}:${st.ino}:${st.size}`;
+    } catch (err) {
       this.cache = undefined;
-      return { macros: new Map(), problems: [] };
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+        return { macros: new Map(), problems: [] };
+      }
+      return { macros: new Map(), problems: [`${this.file} could not be read: ${errText(err)}`] };
     }
     if (this.cache?.stamp === stamp) {
       return this.cache.loaded;

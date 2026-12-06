@@ -236,7 +236,7 @@ class Controller {
   private resourceNotice = "";
   /** This controller's own code and the daemon's, as last compared (on every connect). */
   private readonly build = buildInfo();
-  readonly macros = new MacroLibrary({ switcher: SWITCHER_COMMANDS.map((c) => c.name), session: SESSION_COMMANDS.map((c) => c.name) });
+  readonly macros = new MacroLibrary({ switcher: SWITCHER_COMMANDS, session: SESSION_COMMANDS });
   private daemonVerdict: DaemonVerdict = { level: "ok" };
   /** The startup tip (ticket 300) is asked for once, at the first daemon that checks out; a reconnect shows none. */
   private tipAsked = false;

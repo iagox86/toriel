@@ -57,7 +57,7 @@ function setup(request: (cmd: Record<string, unknown>) => Promise<unknown>) {
     },
     uniqueSessionName: (n: string) => n,
     metaForPath: () => undefined,
-    macros: new MacroLibrary({ switcher: SWITCHER_COMMANDS.map((c) => c.name), session: SESSION_COMMANDS.map((c) => c.name) }, file),
+    macros: new MacroLibrary({ switcher: SWITCHER_COMMANDS, session: SESSION_COMMANDS }, file),
   };
   const actions = new SwitcherActions(host as never);
   (host as { switching?: unknown }).switching = actions;
