@@ -56,6 +56,13 @@ describe("performanceReviewSeed", () => {
     assert.match(seed, /starting context/);
     assert.match(seed, /will be delivered to this session as a message/);
   });
+
+  it("tells the session to plan from the report and wait for authorization", () => {
+    const seed = performanceReviewSeed();
+    assert.match(seed, /plan/i);
+    assert.match(seed, /authoriz/i);
+    assert.match(seed, /do not (edit|write)/i);
+  });
 });
 
 describe("/performance review session", () => {
