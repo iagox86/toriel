@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: macro placeholders are written ${name}; none of these strings is a template
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -57,9 +58,59 @@ describe("the write-a-macro skill (ticket 406)", () => {
     }
   });
 
-  it("mentions every key and place a macro author needs", () => {
-    for (const word of ["description", "scope", "target", "params", "rest", "prompt", "help", "default", "choices", "required", "TORIEL_MACROS", "/macros", "toriel doctor"]) {
-      assert.ok(text.includes(word), `the skill does not mention ${word}`);
+  it("fills the example prompt in, one example at a time", () => {
+    const one = (block: string) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "write-a-macro-"));
+      const file = path.join(dir, "macros.yaml");
+      fs.writeFileSync(file, block);
+      return new MacroLibrary(BUILTINS, file);
+    };
+    const r = one(blocks[0] as string).parse(SWITCHER_COMMANDS, "switcher", "/review --focus security the auth flow");
+    assert.equal(r.kind, "run");
+    if (r.kind === "run") {
+      assert.match(r.call.args.join(" "), /Focus: security\./);
+      assert.match(r.call.args.join(" "), /The review request is: the auth flow/);
+    }
+  });
+
+  it("leaves out an omitted option in both spellings the skill gives", () => {
+    for (const target of ["[new, --model, \"${model}\"]", "[new, \"--model=${model}\"]"]) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "write-a-macro-"));
+      const file = path.join(dir, "macros.yaml");
+      fs.writeFileSync(file, `m:\n  target: ${target}\n  params:\n    model: {}\n`);
+      const r = new MacroLibrary(BUILTINS, file).parse(SWITCHER_COMMANDS, "switcher", "/m");
+      assert.equal(r.kind, "run", target);
+      if (r.kind === "run") {
+        assert.equal(r.call.opts.model, undefined, target);
+      }
+    }
+  });
+
+  it("refuses the mistakes the skill lists", () => {
+    const bad = {
+      "a flag and its placeholder in one string": "m:\n  target: [new, \"--model ${model}\"]\n  params:\n    model: {}\n",
+      "a session command without scope: session": "m:\n  target: [in, 10m, hi]\n",
+      "a built-in name": "new:\n  target: [init]\n",
+      "a param nothing uses": "m:\n  target: [new]\n  params:\n    focus: {}\n",
+      "a bare decimal": "m:\n  target: [new, --name, 1.0]\n",
+      "a default outside the choices": "m:\n  target: [new, --name, \"${p}\"]\n  params:\n    p: { default: z, choices: [a, b] }\n",
+    };
+    for (const [what, text] of Object.entries(bad)) {
+      const { macros, problems } = parseMacros(text, BUILTINS);
+      assert.equal(problems.length, 1, `${what}: ${problems.join("; ")}`);
+      assert.equal(macros.size, 0, what);
+    }
+  });
+
+  it("loses every macro to a YAML syntax error, as the skill warns", () => {
+    const cases = [
+      "ok:\n  target: [new]\nbad:\n  description: spawn: a thing\n  target: [new]\n",
+      "ok:\n  target: [new]\nbad:\n  target: [new, --name, ${x}]\n  params:\n    x: {}\n",
+    ];
+    for (const text of cases) {
+      const { macros, problems } = parseMacros(text, BUILTINS);
+      assert.equal(macros.size, 0, text);
+      assert.ok(problems.length >= 1, text);
     }
   });
 });
