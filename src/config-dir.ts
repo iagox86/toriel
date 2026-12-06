@@ -16,3 +16,8 @@ export function yamlSettingsFile(env: NodeJS.ProcessEnv = process.env): string {
 export function mcpYamlFile(env: NodeJS.ProcessEnv = process.env): string {
   return env.TORIEL_MCP || path.join(path.dirname(yamlSettingsFile(env)), "mcp.yaml");
 }
+
+/** Where the macros (user-defined slash commands, ticket 405) are: macros.yaml beside the settings file; TORIEL_MACROS overrides it (tests). */
+export function macrosYamlFile(env: NodeJS.ProcessEnv = process.env): string {
+  return env.TORIEL_MACROS || path.join(path.dirname(yamlSettingsFile(env)), "macros.yaml");
+}

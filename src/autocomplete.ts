@@ -19,13 +19,15 @@ export interface AutocompleteContext {
   /** Commands pi reported for the viewed session. */
   piCommands: ReadonlyArray<{ name: string; description?: string }>;
   cwd: string;
+  /** The user's macros for this box (ticket 405): commands like toriel's own, and they win a name clash with pi's. */
+  macros?: readonly CommandSpec[];
   /** Live data for argument completion; without it commands complete by name only. */
   sources?: CompletionSources;
 }
 
 /** The slash commands that apply in `ctx`; toriel's own win a name clash with pi's. */
 export function commandsFor(ctx: AutocompleteContext): SlashCommand[] {
-  const own: readonly CommandSpec[] = ctx.switcher ? SWITCHER_COMMANDS : SESSION_COMMANDS;
+  const own: readonly CommandSpec[] = [...(ctx.switcher ? SWITCHER_COMMANDS : SESSION_COMMANDS), ...(ctx.macros ?? [])];
   const taken = new Set(own.map((c) => c.name));
   return [
     ...own.filter((c) => !(ctx.headerSelected && c.needsSession)).map((c) => ({
@@ -54,7 +56,7 @@ function completesItsArguments(ctx: AutocompleteContext, typed: string): boolean
   if (name === undefined || !ctx.sources) {
     return false;
   }
-  const own: readonly CommandSpec[] = ctx.switcher ? SWITCHER_COMMANDS : SESSION_COMMANDS;
+  const own: readonly CommandSpec[] = [...(ctx.switcher ? SWITCHER_COMMANDS : SESSION_COMMANDS), ...(ctx.macros ?? [])];
   return own.some((c) => c.name === name && c.complete !== undefined && !(ctx.headerSelected && c.needsSession));
 }
 

@@ -167,6 +167,13 @@ const doctorSpec = {
   },
 } satisfies CommandSpec;
 
+/** /macros is the same command in a session and in the switcher: it lists the user's macros (ticket 405). */
+const macrosSpec = {
+  name: "macros",
+  description: "list your macros (commands defined in macros.yaml) and any problems with the file",
+  help: "A macro is a command of your own that expands into one of toriel's: a name, the command it runs with its options, params that become flags, and a prompt template. They live in ~/.config/toriel/macros.yaml (TORIEL_MACROS overrides the path), are read again when the file changes, and tab-complete like any command. A broken entry is listed under Problems and the others still load. <macro> --help shows what one runs. Format and examples: docs/reference.md \"Macros\".\n\nExample:\n  /macros",
+} satisfies CommandSpec;
+
 /** Switcher command box. SwitcherActions must handle every name listed here. */
 export const SWITCHER_COMMANDS = [
   {
@@ -228,6 +235,7 @@ export const SWITCHER_COMMANDS = [
     help: "Resumes a paused schedule at its next slot. Also clears one that paused itself after failing to deliver.\n\nExample: /resume 3", build: refArgument("resume") },
   permissionsSpec("all"),
   goalSpec("switcher"),
+  macrosSpec,
   doctorSpec,
   diffSpec("switcher"),
   { name: "stop", needsSession: true, description: "stop the highlighted session's process (file kept; respawns on next prompt)",
@@ -384,6 +392,7 @@ export const SESSION_COMMANDS = [
       cmd.option("-c, --clear", "remove the comment").argument("[text...]", "the note (leave out to show the current one)");
     },
   },
+  macrosSpec,
   {
     name: "info",
     description: "print this session as a copy/pasteable markdown card: file, ids, model, context, settings, MCP server names",

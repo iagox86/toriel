@@ -15,6 +15,7 @@ import type { InfoPanel } from "./info-panel.ts";
 import type { SessionView } from "./transcript.ts";
 import type { SessionActions } from "./session-actions.ts";
 import type { SwitcherActions } from "./switcher-actions.ts";
+import type { MacroLibrary } from "./macros.ts";
 import type { TuiAltScreen, VStack } from "@earendil-works/pi-tui";
 
 export interface Host {
@@ -47,6 +48,8 @@ export interface Host {
   session: SessionActions;
   /** pi's slash commands for the viewed session (empty until pi has been asked). */
   piCommands: ReadonlyArray<{ name: string }>;
+  /** The user's macros (ticket 405); absent in a host that has none. */
+  macros?: MacroLibrary;
   request(cmd: DistributiveOmit<ClientCommand, "id">, timeoutMs?: number): Promise<unknown>;
   send(msg: Record<string, unknown>): void;
   keyFor(meta: SessionMeta): string;

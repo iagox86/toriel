@@ -30,9 +30,11 @@ import { loadExploreRecords } from "../pi/extensions/lib/mcp-config.ts";
 import { MCP_EXPLORE_RECORDS_FILE } from "./config.ts";
 import { convertLegacySettings, renderSettings } from "./settings-file.ts";
 import { mcpYamlFile } from "./config-dir.ts";
+import { SESSION_COMMANDS, SWITCHER_COMMANDS } from "./commands.ts";
+import { parseMacros } from "./macros.ts";
 import type { ChatProbe } from "./bridge/probe-sync.ts";
 import { chatClientInstalled, readToken } from "./bridge/token.ts";
-import { onPathDirs as onPath, readJsonOr, writeFileAtomic } from "./util.ts";
+import { errText, onPathDirs as onPath, readJsonOr, writeFileAtomic } from "./util.ts";
 
 import { type BundledPackage, BUNDLED_PACKAGES, NODE_MODULES_DIR, packageState } from "./bundled-packages.ts";
 import { BUNDLED_SERVERS, bundledServerEntry, bundledServerFile, bundledServerInstalled, entryProblems } from "./bundled-servers.ts";
@@ -107,6 +109,7 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "kitty-shift-enter", level: "feature", title: "kitty sends Shift+Enter distinctly under tmux (kitty.conf mapping)" },
   { id: "truecolor", level: "feature", title: "the terminal shows toriel's theme as intended (truecolor)" },
   { id: "checks-config", level: "feature", title: "the checks after edits in checks.yaml can run (the file reads, each dir exists, each command is on PATH)" },
+  { id: "macros-yaml", level: "feature", title: "the macros in macros.yaml (your own slash commands) all load: each has a valid target (a command that exists and takes those options), params and placeholders" },
   { id: "tips-refill", level: "feature", title: "the cheap lane can write startup tips (the tips backlog refills without failing)" },
   { id: "feedback-size", level: "feature", title: "the /feedback bundles do not take much disk (toriel feedback prune clears them)" },
   { id: "grants-path-rule", level: "hardening", title: "an agent cannot read or edit the permission grants file with the file tools unasked (a path rule; bash reads need the sandbox hide)", needsPermissionPackage: true },
@@ -165,6 +168,8 @@ export interface DoctorOptions extends AuditOptions {
   feedbackDir?: string;
   /** The tips backlog (ticket 300). Not set: nothing to report (the daemon, `toriel doctor` and /doctor pass the real one). */
   tipsFile?: string;
+  /** The macros file (ticket 405). Not set: not checked (the daemon, `toriel doctor` and /doctor pass the real one). */
+  macrosFile?: string;
   /** How much recent sessions used each MCP server (ticket 304; reads pi's session files, so only `toriel doctor` passes it). Not set: the exposure check is skipped. */
   mcpUsage?: () => McpUsage;
   /** Per model, the long recent sessions and the calls that reported a cache read (ticket 311; reads pi's session files, so only `toriel doctor` passes it). Not set: the check is skipped. */
@@ -674,6 +679,9 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
   if (opts.checksFile !== undefined) {
     out.push(...checksFindings(opts.checksFile, env, opts.pathDirs ?? (env.PATH ?? "").split(delimiter).filter(Boolean)));
   }
+  if (opts.macrosFile !== undefined) {
+    out.push(...macrosFindings(opts.macrosFile));
+  }
   if (opts.tipsFile !== undefined) {
     const tips = normalizeTipsState(readJsonOr<unknown>(opts.tipsFile, undefined));
     if (tips.failures >= TIP_FAILURE_ALERT) {
@@ -997,4 +1005,23 @@ export function commandProgram(run: string): string | undefined {
     return undefined;
   }
   return first;
+}
+
+/**
+ * macros-yaml (ticket 405): what keeps a macro in macros.yaml from loading - an entry the file cannot be read at, a target that is not
+ * a command, a placeholder no param declares, a name taken by a built-in. A missing file is no macros, so nothing to say.
+ */
+export function macrosFindings(file: string): Finding[] {
+  const manual = "macros.yaml is yours: what each macro should run is not something doctor can guess, and an edit could clobber what you wrote";
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+      return [];
+    }
+    return [{ id: "macros-yaml", level: "feature", message: `${file} could not be read: ${errText(err)}; none of your macros are available`, manual }];
+  }
+  const loaded = parseMacros(text, { switcher: SWITCHER_COMMANDS, session: SESSION_COMMANDS });
+  return loaded.problems.map((p) => ({ id: "macros-yaml", level: "feature" as const, message: `${file}: ${p}; that macro is not available`, manual }));
 }

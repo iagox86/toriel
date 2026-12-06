@@ -53,6 +53,8 @@ export interface Invocation {
   /** Positional arguments (a variadic argument contributes one entry per word). */
   args: string[];
   opts: Record<string, unknown>;
+  /** The line as the user typed it, when a macro expanded it into this call (so a failed spawn can put the macro line back). */
+  typed?: string;
 }
 
 export type ParseResult =
@@ -160,10 +162,19 @@ export function parseCommandLine(specs: readonly CommandSpec[], line: string): P
   } catch (err) {
     return { kind: "error", spec, message: errText(err) };
   }
+  return parseCommandWords(specs, name, words);
+}
+
+/** parseCommandLine for a command whose words are already split (a macro's expansion: no quoting to get wrong). */
+export function parseCommandWords(specs: readonly CommandSpec[], name: string, words: readonly string[]): ParseResult {
+  const spec = specs.find((c) => c.name === name);
+  if (!spec) {
+    return { kind: "unknown", name };
+  }
   const out: string[] = [];
   const cmd = commandFor(spec, out);
   try {
-    cmd.parse(words, { from: "user" });
+    cmd.parse([...words], { from: "user" });
   } catch (err) {
     if (err instanceof CommanderError) {
       if (err.code === "commander.helpDisplayed") {
