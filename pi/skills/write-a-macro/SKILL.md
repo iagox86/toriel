@@ -48,7 +48,7 @@ Entry keys: `description`, `scope`, `target` (required), `params`, `rest`, `prom
 
 - `$$` is a literal dollar. A bare `$HOME` or `$x` is left as written, so shell variables in a prompt survive.
 - Every placeholder must be declared (a param or `rest`), and every param and `rest` must be used somewhere: both are load problems.
-- An optional param with no default and no value is dropped from `target` together with the flag before it: `[new, --model, "${model}"]` or the one-item form `--model=${model}` leaves out the whole option, where an empty `--model ""` would be refused. In the prompt it is empty.
+- An optional param with no default and no value is dropped from `target` together with the flag before it (a flag that takes a value; a boolean flag stays): `[new, --model, "${model}"]` or the one-item form `--model=${model}` leaves out the whole option, where an empty `--model ""` would be refused. In the prompt it is empty.
 - A param value that would make a `target` item start with a dash is refused, so a value can never become an option.
 - YAML turns a bare number-like value into a number. A bare decimal (`1.0`) is caught as a load problem, but leading zeros (`007`, a time such as `0900`) and `~` are quietly rewritten or refused with a misleading message. Quote every value that is not plain text: versions, times, leading zeros, `~`.
 - The free text keeps single spaces between words, as `/new`'s prompt does.
@@ -73,7 +73,7 @@ A macro may target another macro of the same scope (the outer prompt becomes the
 
 A bad entry (an unknown key, a bad target, a placeholder nothing declares) is left out and the others still load. A YAML syntax error is not like that: it loses **every** macro in the file, the user's other ones included (see Mistakes for what causes it). So read the file back after you write it, then ask the user to type:
 
-1. `/macros` - lists every macro with its description and, under Problems, each one that did not load and why. The file is read again whenever it changes: no reload is needed.
+1. `/macros` - lists every macro with its description and, under Problems, each one that did not load and why (a YAML syntax error shows as a single line). The file is read again whenever it changes: no reload is needed.
 2. `toriel doctor` in a shell (or `/doctor`) - the `macros-yaml` check names the same problems, and also an unreadable file.
 3. The macro itself with `--help` (`/review --help`): usage, options and choices as the user will see them. Then one real run. For a macro that starts a session, say what to expect (the name, the agent, the first message), so they can tell if it is right.
 

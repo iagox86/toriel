@@ -15,13 +15,17 @@ const BUILTINS = { switcher: SWITCHER_COMMANDS, session: SESSION_COMMANDS };
 
 const blocks = [...text.matchAll(/```yaml\n([\s\S]*?)```/g)].map((m) => m[1] as string);
 
-function library(): MacroLibrary {
+const reviewBlock = blocks.find((b) => b.startsWith("review:"));
+
+// a MacroLibrary over a macros.yaml holding `content`
+function libraryFor(content: string): MacroLibrary {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "write-a-macro-"));
   const file = path.join(dir, "macros.yaml");
-  fs.writeFileSync(file, blocks.join("\n"));
+  fs.writeFileSync(file, content);
   return new MacroLibrary(BUILTINS, file);
 }
 
+// The loader behaviors the skill describes (nesting depth, $$ and $HOME, dash values, loop refusal, --help) are tested in test/macros.test.ts; this file pins the skill's own text: its examples and its Mistakes table.
 describe("the write-a-macro skill (ticket 406)", () => {
   it("is shipped to every toriel-hosted session, with a name and description for pi's skill index", () => {
     assert.ok(RESOURCES.some((r) => r.kind === "skill" && r.path === "skills/write-a-macro"));
@@ -38,7 +42,7 @@ describe("the write-a-macro skill (ticket 406)", () => {
   });
 
   it("expands the switcher example into the /new its text says", () => {
-    const r = library().parse(SWITCHER_COMMANDS, "switcher", "/review --focus security the auth flow");
+    const r = libraryFor(blocks.join("\n")).parse(SWITCHER_COMMANDS, "switcher", "/review --focus security the auth flow");
     assert.equal(r.kind, "run");
     if (r.kind === "run") {
       assert.equal(r.spec.name, "new");
@@ -49,7 +53,7 @@ describe("the write-a-macro skill (ticket 406)", () => {
   });
 
   it("expands the session example into the /in its text says", () => {
-    const r = library().parse(SESSION_COMMANDS, "session", "/nudge --delay 30m check the build");
+    const r = libraryFor(blocks.join("\n")).parse(SESSION_COMMANDS, "session", "/nudge --delay 30m check the build");
     assert.equal(r.kind, "run");
     if (r.kind === "run") {
       assert.equal(r.spec.name, "in");
@@ -58,14 +62,9 @@ describe("the write-a-macro skill (ticket 406)", () => {
     }
   });
 
-  it("fills the example prompt in, one example at a time", () => {
-    const one = (block: string) => {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "write-a-macro-"));
-      const file = path.join(dir, "macros.yaml");
-      fs.writeFileSync(file, block);
-      return new MacroLibrary(BUILTINS, file);
-    };
-    const r = one(blocks[0] as string).parse(SWITCHER_COMMANDS, "switcher", "/review --focus security the auth flow");
+  it("fills the switcher example's prompt in", () => {
+    assert.ok(reviewBlock);
+    const r = libraryFor(reviewBlock).parse(SWITCHER_COMMANDS, "switcher", "/review --focus security the auth flow");
     assert.equal(r.kind, "run");
     if (r.kind === "run") {
       assert.match(r.call.args.join(" "), /Focus: security\./);
@@ -75,10 +74,7 @@ describe("the write-a-macro skill (ticket 406)", () => {
 
   it("leaves out an omitted option in both spellings the skill gives", () => {
     for (const target of ["[new, --model, \"${model}\"]", "[new, \"--model=${model}\"]"]) {
-      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "write-a-macro-"));
-      const file = path.join(dir, "macros.yaml");
-      fs.writeFileSync(file, `m:\n  target: ${target}\n  params:\n    model: {}\n`);
-      const r = new MacroLibrary(BUILTINS, file).parse(SWITCHER_COMMANDS, "switcher", "/m");
+      const r = libraryFor(`m:\n  target: ${target}\n  params:\n    model: {}\n`).parse(SWITCHER_COMMANDS, "switcher", "/m");
       assert.equal(r.kind, "run", target);
       if (r.kind === "run") {
         assert.equal(r.call.opts.model, undefined, target);
@@ -86,11 +82,18 @@ describe("the write-a-macro skill (ticket 406)", () => {
     }
   });
 
+  it("keeps a name that is only a clash in the other box", () => {
+    const { macros, problems } = parseMacros("in:\n  target: [new]\n", BUILTINS);
+    assert.deepEqual(problems, []);
+    assert.equal(macros.size, 1);
+  });
+
   it("refuses the mistakes the skill lists", () => {
     const bad = {
       "a flag and its placeholder in one string": "m:\n  target: [new, \"--model ${model}\"]\n  params:\n    model: {}\n",
       "a session command without scope: session": "m:\n  target: [in, 10m, hi]\n",
       "a built-in name": "new:\n  target: [init]\n",
+      "a built-in name in its own box": "in:\n  scope: session\n  target: [model]\n",
       "a param nothing uses": "m:\n  target: [new]\n  params:\n    focus: {}\n",
       "a bare decimal": "m:\n  target: [new, --name, 1.0]\n",
       "a default outside the choices": "m:\n  target: [new, --name, \"${p}\"]\n  params:\n    p: { default: z, choices: [a, b] }\n",
