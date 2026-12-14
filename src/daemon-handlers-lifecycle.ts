@@ -80,12 +80,24 @@ export async function handlePrompt(
   // A spawn's staged context (toriel's MCP server) rides along with the first prompt to reach the session: one run, context first.
   // Merged before the held-queue check, so a prompt typed during a compaction carries the context when it is released.
   let message = cmd.message;
+  let mergedStaged: string | undefined;
   if (s.stagedContext !== undefined) {
-    message = `${s.stagedContext}\n\n${cmd.message}`;
+    mergedStaged = s.stagedContext;
+    message = `${mergedStaged}\n\n${cmd.message}`;
     s.stagedContext = undefined;
     log(`session ${s.id}: staged context delivered with the first prompt`);
     ctx.hub.broadcastSessions();
   }
+  // The context is only delivered once a run actually starts; a send that fails (a refused attach, a child that would not
+  // start) puts it back, so it still rides the next prompt (ticket 335).
+  const restoreStaged = (): void => {
+    if (mergedStaged === undefined) {
+      return;
+    }
+    s.stagedContext = mergedStaged;
+    log(`session ${s.id}: send failed - staged context restored`);
+    ctx.hub.broadcastSessions();
+  };
   if (s.held) {
     // a generated prompt held mid-compaction stays one (its images guard is the live path's: command refused with images)
     s.held.push({ text: message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}) });
@@ -133,7 +145,13 @@ export async function handlePrompt(
   if (cmd.command && !cmd.images?.length) {
     // a generated prompt (ticket 302): the model reads it, everything else shows the command; deliverToSession starts a turn or
     // waits for the running one's boundary, and falls back to the plain prompt below for a session without the bridge extension
-    const via = await deliverToSession(ctx, s, message, { type: COMMAND_PROMPT_TYPE, data: { command: cmd.command }, label: cmd.command });
+    let via: string;
+    try {
+      via = await deliverToSession(ctx, s, message, { type: COMMAND_PROMPT_TYPE, data: { command: cmd.command }, label: cmd.command });
+    } catch (err) {
+      restoreStaged();
+      throw err;
+    }
     acknowledgeGoal(ctx, s);
     // the reply's path is how the chat bridge records the echo waiting for pi's: `legacy` is the plain-prompt fallback,
     // whose echo is a user message; an absent field (an older daemon) reads the same to it
@@ -143,7 +161,12 @@ export async function handlePrompt(
   // "steer" covers both cases: executes immediately when idle, and is
   // queued as a steering message when a run is already in flight.
   s.promptSentAt = Date.now();
-  await s.child!.prompt(message, cmd.images, "steer");
+  try {
+    await s.child!.prompt(message, cmd.images, "steer");
+  } catch (err) {
+    restoreStaged();
+    throw err;
+  }
   acknowledgeGoal(ctx, s);
   res(true, undefined, { disposition: "started" });
 }

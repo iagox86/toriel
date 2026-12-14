@@ -75,6 +75,7 @@ describe("toriel mcp tools", () => {
       meta = watcher.sessions().find((s) => s.id === made.sessionId);
     }
     assert.equal(meta?.staged, true, "the session holds its context staged");
+    assert.equal(meta?.stagedContext, "CTX", "the meta carries the full staged text (the transcript banner, ticket 335)");
 
     await call("toriel_send_prompt", { session: made.sessionId, message: "hi" });
     const reply = await watcher.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && m.event.message?.role === "assistant");
