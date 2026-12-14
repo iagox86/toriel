@@ -14,6 +14,7 @@ import {
   handleRename,
   handleRestore,
   handleSpawn,
+  handleStageClear,
 } from "./daemon-handlers-lifecycle.ts";
 import {
   handleAbort,
@@ -58,6 +59,8 @@ export async function dispatch(ctx: DaemonContext, cmd: ClientCommand, socket: n
       return handlePrompt(ctx, cmd, socket, res);
     case "spawn":
       return handleSpawn(ctx, cmd, socket, res);
+    case "stage_clear":
+      return handleStageClear(ctx, cmd, res);
     case "adopt":
       return handleAdopt(ctx, cmd, socket, res);
     case "attach":

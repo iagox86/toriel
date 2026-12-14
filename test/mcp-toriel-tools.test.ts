@@ -1,0 +1,139 @@
+// toriel's own MCP server: the transport (src/mcp-rpc.ts) and the tools over
+// the daemon socket (src/mcp-toriel.ts), against a real daemon and fake-pi.
+import * as assert from "node:assert/strict";
+import { describe, it, after } from "node:test";
+import { handleRpcMessage, type RpcHandler } from "../src/mcp-rpc.ts";
+import { createTorielHandler } from "../src/mcp-toriel.ts";
+import { connectDaemon, type DaemonPort } from "../src/bridge/daemon-client.ts";
+import { loadGroups } from "../src/groups.ts";
+import { startDaemon, type Harness, type Msg } from "./helpers.ts";
+
+describe("mcp-rpc", () => {
+  const info = { name: "test", version: "0.0.0" };
+  const handler: RpcHandler = (method) => {
+    if (method === "tools/list") {
+      return { tools: [] };
+    }
+    if (method === "tools/call") {
+      return { ok: true };
+    }
+    throw new Error("not reached");
+  };
+
+  it("answers initialize with its protocol version and server info", async () => {
+    const res = await handleRpcMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }), handler, info) as Msg;
+    assert.equal(res.result.protocolVersion, "2025-06-18");
+    assert.equal(res.result.serverInfo.name, "test");
+  });
+
+  it("drops notifications quietly and answers unparseable lines with a parse error", async () => {
+    assert.equal(await handleRpcMessage(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), handler, info), null);
+    const res = await handleRpcMessage("{not json", handler, info) as Msg;
+    assert.equal(res.error.code, -32768);
+  });
+
+  it("routes tools/list and tools/call to the handler", async () => {
+    const list = await handleRpcMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), handler, info) as Msg;
+    assert.deepEqual(list.result, { tools: [] });
+    const call = await handleRpcMessage(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "x" } }), handler, info) as Msg;
+    assert.deepEqual(call.result, { ok: true });
+  });
+
+  it("answers an unknown method with method-not-found", async () => {
+    const res = await handleRpcMessage(JSON.stringify({ jsonrpc: "2.0", id: 3, method: "resources/list" }), handler, info) as Msg;
+    assert.equal(res.error.code, -32601);
+  });
+});
+
+describe("toriel mcp tools", () => {
+  let harness: Harness;
+  let port: DaemonPort;
+  let handler: (method: string, params: unknown) => Promise<unknown>;
+  const call = async (name: string, args: Record<string, unknown> = {}): Promise<Msg> => {
+    const result = await handler("tools/call", { name, arguments: args }) as Msg;
+    return result;
+  };
+
+  after(async () => {
+    port?.close();
+    if (harness) {
+      await harness.stop();
+    }
+  });
+
+  it("creates a session with staged context, delivers it with the first prompt, and clears it", async () => {
+    harness = await startDaemon();
+    port = await connectDaemon(harness.sock, 30_000);
+    handler = createTorielHandler(port);
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-test", context: "CTX" })).content[0].text);
+    assert.equal(made.staged, true);
+    const watcher = await harness.connect();
+    await watcher.request({ type: "list" });
+    let meta = watcher.sessions().find((s) => s.id === made.sessionId);
+    if (!meta?.staged) {
+      await watcher.waitFor((m) => m.type === "sessions" && m.sessions.some((s: Msg) => s.id === made.sessionId && s.staged === true));
+      meta = watcher.sessions().find((s) => s.id === made.sessionId);
+    }
+    assert.equal(meta?.staged, true, "the session holds its context staged");
+
+    await call("toriel_send_prompt", { session: made.sessionId, message: "hi" });
+    const reply = await watcher.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && m.event.message?.role === "assistant");
+    assert.equal(reply.event.message.content[0].text, "echo: CTX\n\nhi", "the first prompt carries the staged context");
+    await watcher.waitFor((m) => m.type === "sessions" && !m.sessions.some((s: Msg) => s.id === made.sessionId && s.staged === true));
+  });
+
+  it("runs the context at once with run: true", async () => {
+    const watcher = await harness.connect();
+    await watcher.request({ type: "list" });
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-run", context: "CTX", run: true })).content[0].text);
+    assert.equal(made.staged, false);
+    const reply = await watcher.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && m.event.message?.role === "assistant");
+    assert.equal(reply.event.message.content[0].text, "echo: CTX");
+    await watcher.waitFor((m) => m.type === "sessions" && m.sessions.some((s: Msg) => s.id === made.sessionId && !s.staged));
+  });
+
+  it("drops staged context on request", async () => {
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-clear", context: "CTX" })).content[0].text);
+    const dropped = await call("toriel_clear_staged_context", { session: made.sessionId });
+    assert.equal(dropped.content[0].text, "staged context dropped");
+    await call("toriel_send_prompt", { session: made.sessionId, message: "hi" });
+    const watcher = await harness.connect();
+    await watcher.request({ type: "list" });
+    const reply = await watcher.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && m.event.message?.role === "assistant");
+    assert.equal(reply.event.message.content[0].text, "echo: hi", "the dropped context never reached the session");
+  });
+
+  it("places the session in a group and lists it", async () => {
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-group", group: "MCPSandbox" })).content[0].text);
+    assert.equal(loadGroups().assignments[made.uuid], "MCPSandbox");
+    const groups = await call("toriel_list_groups");
+    assert.ok((groups.content[0].text as string).includes("MCPSandbox"));
+    const list = await call("toriel_list_sessions");
+    assert.ok((list.content[0].text as string).includes("group MCPSandbox"));
+  });
+
+  it("reports status and reads history", async () => {
+    const list = await call("toriel_list_sessions");
+    const id = Number(/#(\d+)/.exec(list.content[0].text as string)?.[1]);
+    const status = JSON.parse((await call("toriel_session_status", { session: id })).content[0].text);
+    assert.equal(status.id, id);
+    const history = await call("toriel_read_history", { session: id });
+    assert.ok((history.content[0].text as string).includes("[user]"), "the history has user turns");
+    assert.ok((history.content[0].text as string).includes("echo:"), "the history has assistant turns");
+  });
+
+  it("stops a session", async () => {
+    const list = await call("toriel_list_sessions");
+    const id = Number(/#(\d+)/.exec(list.content[0].text as string)?.[1]);
+    const stopped = await call("toriel_stop_session", { session: id });
+    assert.match(stopped.content[0].text as string, /stopped session/);
+  });
+
+  it("returns tool errors as isError results, not crashes", async () => {
+    const res = await call("toriel_session_status", { session: 999999 });
+    assert.equal(res.isError, true);
+    assert.match(res.content[0].text as string, /unknown session/);
+    const bad = await call("no_such_tool");
+    assert.equal(bad.isError, true);
+  });
+});
