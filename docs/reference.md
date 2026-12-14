@@ -487,6 +487,7 @@ Everything about the MCP servers toriel's sessions use - the `mcp.yaml` format (
 ## toriel's MCP server (ticket 3)
 
 External apps drive toriel over MCP: an MCP client runs `bin/toriel-mcp` as a stdio subprocess and gets tools that talk to the daemon over the unix socket, exactly like the chat bridge does - `toriel_create_session` with staged or run-at-once `context` (the "send to Toriel" button), plus list/status/prompt/history/abort/stop tools. The full tool table, a client config example and the staged-context flow are in [docs/mcp.md](mcp.md) "Part 2: toriel as an MCP server". Daemon side it is `spawn`'s optional `context`/`runContext`, the `stage_clear` command (`src/daemon-handlers-lifecycle.ts`) and `SessionMeta.staged`; the transport is the dependency-free JSON-RPC subset of `src/mcp-rpc.ts`. No token: it carries the socket's own trust, and external context is untrusted model input (docs/mcp.md says the same).
+
 ## Chat bridge (Chatto; tickets 269-274, board "Toriel - Remote")
 
 Shows sessions you choose in a Chatto server, so you can follow them, answer their questions and start new ones from a phone. Off unless the `chatto` setting exists; design of record: ticket 266, findings: ticket 265; docs/design.md has the build notes.
