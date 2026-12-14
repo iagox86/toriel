@@ -513,6 +513,19 @@ An entry holds `command` + `args` + `env` + `cwd`, or `url` + `headers` (exactly
 - **Protected.** `mcp.yaml` is a protected path like pi's own config and the grants file: an ask about it always reaches the user, and auto mode never answers it, because an entry there is a command the next session runs.
 - **What is not supported.** A project's `.pi/mcp.json` override (pi's own file is not read at all), `whenUp` for command servers (there is nothing to probe), and requests to pi: why toriel owns the file is in docs/design.md "MCP servers that are not always up".
 
+## toriel's MCP server (ticket 3)
+
+External apps drive toriel over MCP: an MCP client runs `bin/toriel-mcp` as a stdio subprocess (or `node toriel-mcp.ts`) and gets tools that talk to the daemon over the unix socket, exactly like the chat bridge does. There is nothing to configure and no token: whoever can run the server controls toriel, so treat it as the socket's own trust - do not hand it to an app you would not give the daemon to. Everything an external app writes into a session is model input from outside your trust boundary: a "send to Toriel" button is a prompt-injection road into every grant the session holds.
+
+The tools (TORIEL_TOOLS in `src/mcp-toriel.ts`):
+
+- `toriel_list_sessions` - id, name, group, state, model, cwd, staged-context marker per session.
+- `toriel_list_groups` - the switcher's groups, for picking a `group`.
+- `toriel_create_session` - spawn a session: `cwd` (required), optional `name`, `agent`, `model`, `preset`, and `group` (created when new, via the shared groups file). With `context` the session is pre-populated: by default the context is **staged** - the daemon holds it, the switcher row says so, and the first prompt to reach the session (from anyone) carries it first, in one run; `run: true` sends it as the session's first prompt at once. `toriel_clear_staged_context` drops it unsent. Staged context is daemon memory only: a daemon restart loses it (the session is brand new and has no file yet anyway).
+- `toriel_session_status`, `toriel_read_history`, `toriel_send_prompt` (wakes a sleeping session, `source: "mcp"`), `toriel_abort`, `toriel_stop_session`.
+
+Daemon side, the staging is `spawn`'s optional `context`/`runContext` plus the `stage_clear` command (`src/daemon-handlers-lifecycle.ts`; `SessionMeta.staged` says when a session holds one, and the switcher row notes it). The server process is a plain daemon client (`bridge/daemon-client.ts`): it connects to the socket and exits when it closes; it does not start a daemon (a toriel controller does that), and it answers tool failures as `isError` results. The MCP transport itself is a dependency-free newline-delimited JSON-RPC subset (`src/mcp-rpc.ts`), the same shape toriel-git-mcp uses.
+
 ## Chat bridge (Chatto; tickets 269-274, board "Toriel - Remote")
 
 Shows sessions you choose in a Chatto server, so you can follow them, answer their questions and start new ones from a phone. Off unless the `chatto` setting exists; design of record: ticket 266, findings: ticket 265; docs/design.md has the build notes.
@@ -822,8 +835,11 @@ profile with discovery off keeps toriel's plumbing; a minimal profile gets no sk
 Nothing is installed into pi's own config dir (`pi-dir.ts`: `$PI_CODING_AGENT_DIR`, default
 `~/.pi/agent`), which holds the user's settings, models, MCP config and packages.
 `toriel-presence.ts` is not loaded by toriel (it is for pi processes toriel did not start);
+`toriel-presence.ts` is not loaded by toriel (it is for pi processes toriel did not start);
 list its path under `extensions` in pi's `settings.json` to use it.
 `theme-preview.ts` prints sample components in the active theme.
+
+toriel's MCP server (see "toriel's MCP server"): `toriel-mcp.ts` at the repo root (the stdio process an MCP client runs, via `bin/toriel-mcp`), `src/mcp-rpc.ts` (the newline-delimited JSON-RPC subset), `src/mcp-toriel.ts` (the tool list and their daemon requests); tests use `test/mcp-toriel-tools.test.ts`.
 
 The chat bridge (see "Chat bridge"): `published.ts` (the set of published session ids the daemon keeps), `daemon-chat.ts` (starts and restarts the bridge process), `bridge/main.ts` (that process), `bridge/bridge.ts` (what it does), `bridge/adapter.ts` (the chat-server interface), `bridge/chatto-adapter.ts` (Chatto through `@chatto/client`), `bridge/history.ts` (a past as posts), `bridge/local-command-post.ts` (a `!command` result as a post), `bridge/chat-commands.ts` (what in a message is a command, and the commands chat has), `bridge/command-runner.ts` (doing them), `publish-info.ts` (what `/publish` says about a published session), `bridge/daemon-client.ts` (its socket to the daemon), `bridge/token.ts` (reading the token), `bridge/chat-error.ts` (a chat-server error as step, code, text and advice), `bridge/probe.ts`, `bridge/probe-cli.ts` and `bridge/probe-sync.ts` (doctor's read-only look at the chat server), `daemon-published.ts` (registers published sessions nobody has opened); tests use `test/fake-chatto.ts`.
 

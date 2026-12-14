@@ -78,6 +78,8 @@ export function buildSessionList(inp: ListInputs): SwitcherSession[] {
     let note: string | undefined;
     if (meta?.pendingDialog) {
       note = WAITING_NOTE;
+    } else if (meta?.staged) {
+      note = "staged context - prompt to send it";
     } else if (meta?.externallyLive) {
       note = "live in pi - /adopt to fork";
     } else if (meta?.attachedElsewhere) {

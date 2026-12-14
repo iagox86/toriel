@@ -42,6 +42,8 @@ export interface DaemonSession {
   totalTokens: number;
   totalCost: number;
   streaming: boolean;
+  /** Context a spawn handed over to hold (toriel's MCP server): the first prompt to reach the session carries it first, stage_clear drops it. In memory only. */
+  stagedContext?: string;
   /** A compaction is running in the child (manual ones run outside any agent run). */
   compacting: boolean;
   dead: boolean;

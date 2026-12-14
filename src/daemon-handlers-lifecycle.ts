@@ -77,9 +77,18 @@ export async function handlePrompt(
   if (s.starting) {
     await s.starting;
   }
+  // A spawn's staged context (toriel's MCP server) rides along with the first prompt to reach the session: one run, context first.
+  // Merged before the held-queue check, so a prompt typed during a compaction carries the context when it is released.
+  let message = cmd.message;
+  if (s.stagedContext !== undefined) {
+    message = `${s.stagedContext}\n\n${cmd.message}`;
+    s.stagedContext = undefined;
+    log(`session ${s.id}: staged context delivered with the first prompt`);
+    ctx.hub.broadcastSessions();
+  }
   if (s.held) {
     // a generated prompt held mid-compaction stays one (its images guard is the live path's: command refused with images)
-    s.held.push({ text: cmd.message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}) });
+    s.held.push({ text: message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}) });
     ctx.hub.announceQueue(s.id, heldQueueTexts(s.held));
     acknowledgeGoal(ctx, s);
     res(true, undefined, { disposition: "queued" });
@@ -124,7 +133,7 @@ export async function handlePrompt(
   if (cmd.command && !cmd.images?.length) {
     // a generated prompt (ticket 302): the model reads it, everything else shows the command; deliverToSession starts a turn or
     // waits for the running one's boundary, and falls back to the plain prompt below for a session without the bridge extension
-    const via = await deliverToSession(ctx, s, cmd.message, { type: COMMAND_PROMPT_TYPE, data: { command: cmd.command }, label: cmd.command });
+    const via = await deliverToSession(ctx, s, message, { type: COMMAND_PROMPT_TYPE, data: { command: cmd.command }, label: cmd.command });
     acknowledgeGoal(ctx, s);
     // the reply's path is how the chat bridge records the echo waiting for pi's: `legacy` is the plain-prompt fallback,
     // whose echo is a user message; an absent field (an older daemon) reads the same to it
@@ -134,7 +143,7 @@ export async function handlePrompt(
   // "steer" covers both cases: executes immediately when idle, and is
   // queued as a steering message when a run is already in flight.
   s.promptSentAt = Date.now();
-  await s.child!.prompt(cmd.message, cmd.images, "steer");
+  await s.child!.prompt(message, cmd.images, "steer");
   acknowledgeGoal(ctx, s);
   res(true, undefined, { disposition: "started" });
 }
@@ -208,6 +217,9 @@ export async function handleSpawn(
   if (badName) {
     throw new Error(badName);
   }
+  if (cmd.context !== undefined && cmd.sessionFile) {
+    throw new Error("context is only taken by a new session (this one resumes a file)");
+  }
   const preset = presetName !== undefined ? presetLoadSummary(ctx, presetName) : undefined;
   const existing = cmd.sessionFile
     ? ctx.registry.byFile(cmd.sessionFile)
@@ -264,6 +276,23 @@ export async function handleSpawn(
       if (wanted !== undefined) {
         ctx.naming.applyInBackground(s);
       }
+      if (cmd.context !== undefined) {
+        if (cmd.runContext) {
+          // the caller asked for the context to run at once, the way a prompt would. A refused prompt must not fail the whole
+          // start: the child is up, so the failure is only about the context, and the session stays (the caller got its reply).
+          try {
+            s.promptSentAt = Date.now();
+            await s.child!.prompt(cmd.context, undefined, "steer");
+            log(`session ${s.id}: spawn context sent as its first prompt`);
+          } catch (err) {
+            log(`session ${s.id}: spawn context prompt failed: ${errText(err)}`);
+            ctx.hub.broadcast({ type: "notice", session: s.id, text: `the session's context could not be sent: ${errText(err)}`, durable: true });
+          }
+        } else {
+          s.stagedContext = cmd.context;
+          log(`session ${s.id}: spawn context held staged until the first prompt`);
+        }
+      }
       ctx.hub.broadcastSessions();
       await sendHistory(ctx, socket, s);
     });
@@ -293,6 +322,24 @@ export async function handleSpawn(
     await s.starting;
   }
   res(true, undefined, { sessionId: s.id });
+}
+
+/** Drop a new session's staged context without sending it (toriel's MCP server). */
+export async function handleStageClear(
+  ctx: DaemonContext,
+  cmd: Cmd<"stage_clear">,
+  res: Responder,
+): Promise<void> {
+  const s = ctx.registry.find(cmd);
+  if (!s) {
+    throw new Error(`unknown session ${cmd.session}`);
+  }
+  const had = s.stagedContext !== undefined;
+  s.stagedContext = undefined;
+  if (had) {
+    ctx.hub.broadcastSessions();
+  }
+  res(true, undefined, { cleared: had });
 }
 
 /**

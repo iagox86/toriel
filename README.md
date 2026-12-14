@@ -164,6 +164,18 @@ writes a skill per server (above) and the doctor says when one has gone stale.
 `toriel doctor --fix` adds the `git` entry for you. Details:
 "MCP servers" in [docs/reference.md](docs/reference.md).
 
+### toriel as an MCP server
+
+External apps can drive toriel over MCP: an MCP client runs `bin/toriel-mcp` as a stdio
+subprocess and gets tools that talk to the daemon - `toriel_list_sessions`,
+`toriel_create_session` (with `context` to pre-populate a session, a "send to Toriel" button:
+by default the context is held staged and delivered with the first prompt the session gets,
+`run: true` starts on it at once - plus `name`, `group`, `agent`, `model` and `preset`),
+`toriel_session_status`, `toriel_send_prompt`, `toriel_read_history`, `toriel_abort`,
+`toriel_stop_session`, `toriel_clear_staged_context` and `toriel_list_groups`. The server is a
+daemon client like the chat bridge: no auth beyond the socket, so anything on your machine that
+can run it controls toriel. Details: "toriel's MCP server" in [docs/reference.md](docs/reference.md).
+
 ### Checks after edits
 
 List commands in `~/.config/toriel/checks.yaml` per project directory (a typecheck, a linter, the tests), and toriel runs
