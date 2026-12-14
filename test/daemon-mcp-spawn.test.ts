@@ -125,6 +125,8 @@ describe("daemon: opaque session meta (ticket 421)", () => {
     assert.match(metaProblem(["a"]) ?? "", /object/);
     assert.match(metaProblem(null) ?? "", /object/);
     assert.match(metaProblem({ "": "x" }) ?? "", /non-empty/);
+    assert.match(metaProblem({ a: "b\nc" }) ?? "", /control characters/);
+    assert.match(metaProblem({ "a\tb": "c" }) ?? "", /control characters/);
   });
 });
 

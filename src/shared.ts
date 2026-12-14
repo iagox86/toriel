@@ -56,6 +56,10 @@ export function metaProblem(meta: unknown): string | undefined {
     if (k === "" || typeof v !== "string") {
       return "meta keys must be non-empty and its values strings";
     }
+    // Meta is echoed into one-line list output; control characters would corrupt the line.
+    if (/[\x00-\x1f\x7f]/.test(k + v)) {
+      return "meta keys and values must not contain control characters";
+    }
     bytes += Buffer.byteLength(k) + Buffer.byteLength(v);
   }
   return bytes > META_MAX_BYTES ? `meta is ${bytes} bytes; at most ${META_MAX_BYTES}` : undefined;
