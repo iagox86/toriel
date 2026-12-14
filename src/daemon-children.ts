@@ -945,6 +945,9 @@ export class ChildManager {
     } else if (type === "agent_settled") {
       s.streaming = false;
       s.runSince = undefined;
+      s.settles = (s.settles ?? 0) + 1;
+      s.lastSettledAt = Date.now();
+      s.lastSettleAborted = event.aborted === true;
       this.onSettled?.(s, { aborted: event.aborted === true });
       // no tool can still be asking once the turn is over
       this.clearDialog(s);

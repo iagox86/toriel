@@ -158,6 +158,43 @@ describe("toriel mcp tools", () => {
     assert.equal(reply.content[0].text, "the session had no staged context");
   });
 
+  it("creates a plan-mode session with meta, and status and list echo the meta and the settle signal", async () => {
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-plan", plan: true, meta: { node: "a3", handoff: "h14" } })).content[0].text);
+    const before = JSON.parse((await call("toriel_session_status", { session: made.sessionId })).content[0].text);
+    assert.equal(before.plan, true);
+    assert.deepEqual(before.meta, { node: "a3", handoff: "h14" });
+    assert.equal(before.settles, undefined, "no run has settled yet");
+    await call("toriel_send_prompt", { session: made.sessionId, message: "hi" });
+    let after: Msg = before;
+    for (let i = 0; i < 100 && !(after.settles === 1 && after.streaming === false); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      after = JSON.parse((await call("toriel_session_status", { session: made.sessionId })).content[0].text);
+    }
+    assert.equal(after.settles, 1);
+    assert.equal(typeof after.lastSettledAt, "number");
+    const line = ((await call("toriel_list_sessions")).content[0].text as string).split("\n").find((l) => l.startsWith(`#${made.sessionId} `)) ?? "";
+    assert.ok(line.includes(`meta {"node":"a3","handoff":"h14"}`), line);
+    assert.ok(line.includes("settled 1x"), line);
+  });
+
+  it("returns a tool error for bad meta or both profile forms, before asking the daemon", async () => {
+    const bad = await call("toriel_create_session", { cwd: harness.dir, meta: { a: 5 } });
+    assert.equal(bad.isError, true);
+    assert.match(bad.content[0].text as string, /strings/);
+    const both = await call("toriel_create_session", { cwd: harness.dir, agent_path: "/a.md", agent_profile: "x" });
+    assert.equal(both.isError, true);
+    assert.match(both.content[0].text as string, /not both/);
+  });
+
+  it("starts a session as a supplied agent profile", async () => {
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-agent", agent_profile: "---\nname: mcp-supplied\ndescription: d\ntools: read\n---\nHi." })).content[0].text);
+    const status = JSON.parse((await call("toriel_session_status", { session: made.sessionId })).content[0].text);
+    assert.equal(status.agent, "mcp-supplied");
+    const widens = await call("toriel_create_session", { cwd: harness.dir, agent_profile: "---\nname: loose\ndescription: d\nscope: none\n---\n" });
+    assert.equal(widens.isError, true);
+    assert.match(widens.content[0].text as string, /scope: none/);
+  });
+
   it("stops a session", async () => {
     const list = await call("toriel_list_sessions");
     const id = Number(/#(\d+)/.exec(list.content[0].text as string)?.[1]);

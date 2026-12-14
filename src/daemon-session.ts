@@ -44,6 +44,12 @@ export interface DaemonSession {
   streaming: boolean;
   /** Context a spawn handed over to hold (toriel's MCP server): the first prompt to reach the session carries it first, stage_clear drops it. In memory only. */
   stagedContext?: string;
+  /** Opaque pairs the creator stamped on the session (spawn's `meta`, toriel's MCP server). In memory only. */
+  meta?: Record<string, string>;
+  /** Runs settled so far, when the latest did, and whether it was an abort (SessionMeta.settles). In memory only. */
+  settles?: number;
+  lastSettledAt?: number;
+  lastSettleAborted?: boolean;
   /** A compaction is running in the child (manual ones run outside any agent run). */
   compacting: boolean;
   dead: boolean;

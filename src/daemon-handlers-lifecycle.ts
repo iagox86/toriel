@@ -1,9 +1,12 @@
 // Commands about which sessions exist and who is driving them: prompting,
 // spawning, adopting, attaching, deleting, renaming.
 import * as fs from "node:fs";
+import * as path from "node:path";
 import type * as net from "node:net";
-import { findAgent } from "./agents.ts";
-import { TRASH_DIR } from "./config.ts";
+import { findAgent, suppliedAgent } from "./agents.ts";
+import { PLAN_DIR, TRASH_DIR } from "./config.ts";
+import { setPlanOn } from "../pi/extensions/lib/plan-mode.ts";
+import { metaProblem } from "./shared.ts";
 import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
 import { historyOf, sendHistory } from "./daemon-history.ts";
 import { heldQueueTexts, type DaemonSession } from "./daemon-session.ts";
@@ -202,7 +205,16 @@ export async function handleSpawn(
   socket: net.Socket,
   res: Responder,
 ): Promise<void> {
-  const agent = cmd.agent ? findAgent(cmd.agent, cmd.cwd) : undefined;
+  const agent = spawnAgent(cmd);
+  // a new session only, and checked before anything is created: a bad value leaves no half-started session behind
+  const newOnly = cmd.plan === true ? "plan mode" : cmd.meta !== undefined ? "meta" : undefined;
+  if (newOnly !== undefined && cmd.sessionFile) {
+    throw new Error(`${newOnly} is only taken by a new session (this one resumes a file)`);
+  }
+  const metaBad = cmd.meta !== undefined ? metaProblem(cmd.meta) : undefined;
+  if (metaBad) {
+    throw new Error(metaBad);
+  }
   // checked before anything is created: a bad model leaves no half-started session behind
   if (cmd.model !== undefined && cmd.sessionFile) {
     throw new Error("a model can only be chosen for a new session (this one has a file; use /model)");
@@ -276,7 +288,28 @@ export async function handleSpawn(
       if (wanted !== undefined) {
         ctx.naming.applyInBackground(s);
       }
-      if (cmd.context !== undefined) {
+      if (cmd.meta !== undefined) {
+        s.meta = { ...cmd.meta };
+      }
+      // plan mode before the first prompt or the context can reach the agent: the marker is what every tool call checks
+      let planFailed: string | undefined;
+      if (cmd.plan === true) {
+        try {
+          if (!s.sessionId) {
+            throw new Error("the new session reported no id");
+          }
+          setPlanOn(PLAN_DIR, s.sessionId, true);
+          s.plan = true;
+          log(`session ${s.id}: started in plan mode`);
+          ctx.hub.broadcast({ type: "notice", session: s.id, text: "plan mode ON: this session was started to plan first; the agent can only look until a plan is approved", durable: true });
+        } catch (err) {
+          // a session asked to be read-only must not start working without it: the context is not delivered
+          planFailed = errText(err);
+          log(`session ${s.id}: plan mode could not be switched on: ${planFailed}`);
+          ctx.hub.broadcast({ type: "notice", session: s.id, text: `plan mode could not be switched on (${planFailed}), so the session's context was not delivered`, durable: true });
+        }
+      }
+      if (cmd.context !== undefined && planFailed === undefined) {
         if (cmd.runContext) {
           // the caller asked for the context to run at once, the way a prompt would. A refused prompt must not fail the whole
           // start: the child is up, so the failure is only about the context, and the session stays (the caller got its reply).
@@ -322,6 +355,38 @@ export async function handleSpawn(
     await s.starting;
   }
   res(true, undefined, { sessionId: s.id });
+}
+
+/** The profile a spawn starts as: the installed one named by `agent`, or the one the caller supplied (ticket 422), which with `agent` may only narrow it. */
+function spawnAgent(cmd: Cmd<"spawn">): ReturnType<typeof findAgent> | undefined {
+  const base = cmd.agent ? findAgent(cmd.agent, cmd.cwd) : undefined;
+  if (cmd.agentPath !== undefined && cmd.agentProfile !== undefined) {
+    throw new Error("give agentPath or agentProfile, not both");
+  }
+  if (cmd.agentPath === undefined && cmd.agentProfile === undefined) {
+    return base;
+  }
+  if (cmd.sessionFile) {
+    throw new Error("a supplied agent profile is only taken by a new session (this one resumes a file)");
+  }
+  let text = cmd.agentProfile;
+  let file = "(supplied inline)";
+  if (cmd.agentPath !== undefined) {
+    if (!path.isAbsolute(cmd.agentPath)) {
+      throw new Error("agentPath must be an absolute path");
+    }
+    file = cmd.agentPath;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch (err) {
+      throw new Error(`the agent profile ${file} could not be read: ${errText(err)}`);
+    }
+  }
+  try {
+    return suppliedAgent(text as string, file, base);
+  } catch (err) {
+    throw new Error(`agent profile ${file}: ${errText(err)}`);
+  }
 }
 
 /** Drop a new session's staged context without sending it (toriel's MCP server). */

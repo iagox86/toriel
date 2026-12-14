@@ -8,7 +8,7 @@ import { loadGroups, saveGroups } from "./groups.ts";
 import { applySpawnGroup } from "./spawn-placement.ts";
 import type { DaemonPort } from "./bridge/daemon-client.ts";
 import { RpcError } from "./mcp-rpc.ts";
-import type { DaemonMessage, SessionMeta } from "./shared.ts";
+import { META_MAX_BYTES, META_MAX_KEYS, metaProblem, type DaemonMessage, type SessionMeta } from "./shared.ts";
 
 export interface ToolSpec {
   name: string;
@@ -30,7 +30,7 @@ export const TORIEL_TOOLS: ToolSpec[] = [
   {
     name: "toriel_list_sessions",
     description:
-      "List toriel's sessions: id, name, group, state, model, working directory, and whether context is staged. Call this first to find a session id.",
+      "List toriel's sessions: id, name, group, state, model, working directory, whether context is staged, any `meta` it was created with, and when its latest run settled. Call this first to find a session id.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },
@@ -43,14 +43,18 @@ export const TORIEL_TOOLS: ToolSpec[] = [
   {
     name: "toriel_create_session",
     description:
-      "Create a new toriel session. With `context`, the session is pre-populated: by default the context is held staged (the row says so) and is delivered with the first prompt anyone sends to the session; with run: true the agent starts working on the context right away. Optionally name it, place it in a group, and choose an agent profile, model or permission preset.",
+      "Create a new toriel session. With `context`, the session is pre-populated: by default the context is held staged (the row says so) and is delivered with the first prompt anyone sends to the session; with run: true the agent starts working on the context right away. Optionally name it, place it in a group, and choose an agent profile, model or permission preset; start it in plan mode (it can only look until a plan is approved); stamp it with opaque `meta`; or supply the agent profile itself.",
     inputSchema: {
       type: "object",
       properties: {
         cwd: { type: "string", description: "Working directory for the session (absolute path; it must exist)." },
         name: { type: "string", description: "Display name for the session (optional; toriel makes it unique)." },
         group: { type: "string", description: "Session group to place it in (see toriel_list_groups; created when new)." },
-        agent: { type: "string", description: "Agent profile to start the session as (optional)." },
+        agent: { type: "string", description: "Installed agent profile to start the session as (optional). With agent_path or agent_profile it is the base the supplied profile may only narrow." },
+        agent_path: { type: "string", description: "Absolute path of an agent profile file (markdown with frontmatter, see agents/README.md) to start the session as, for an app that ships its own profile (optional). Not with agent_profile." },
+        agent_profile: { type: "string", description: "An agent profile as text (the file's whole content), instead of agent_path (optional). A supplied profile cannot drop toriel's directory scope or permission gate; with `agent` it may only narrow that profile's tools." },
+        plan: { type: "boolean", description: "Start the session in plan mode: it can only look (no writes, read-only commands) until a human approves a plan (default false)." },
+        meta: { type: "object", additionalProperties: { type: "string" }, description: `Opaque string pairs echoed back by toriel_session_status and toriel_list_sessions, to match a session to the thing that made it (optional; at most ${META_MAX_KEYS} keys and ${META_MAX_BYTES} bytes; kept in the daemon's memory, so a daemon restart drops them).` },
         model: { type: "string", description: "Model as provider/id (optional)." },
         preset: { type: "string", description: "Permission preset to start the session on (optional)." },
         context: { type: "string", description: "Context to pre-populate the session with (optional)." },
@@ -62,7 +66,8 @@ export const TORIEL_TOOLS: ToolSpec[] = [
   },
   {
     name: "toriel_session_status",
-    description: "One session's full status: state, model, tokens, cost, staged context, goal and more.",
+    description:
+      "One session's full status: state, model, tokens, cost, staged context, goal, meta and more. To wait for an answer, poll this: a run is done when `streaming` is false and `settles` has gone up (or `lastSettledAt` changed) since you last looked; then read it with toriel_read_history. `settles` counts runs settled since the daemon first saw the session; `lastSettleAborted` is set when the latest settle was an abort.",
     inputSchema: SESSION_PARAM,
     annotations: { readOnlyHint: true },
   },
@@ -132,6 +137,8 @@ function sessionLine(m: SessionMeta, groups: Record<string, string | null>): str
     `cwd ${m.cwd}`,
     group ? `group ${group}` : undefined,
     m.staged ? "staged context" : undefined,
+    m.meta ? `meta ${JSON.stringify(m.meta)}` : undefined,
+    m.lastSettledAt !== undefined ? `settled ${m.settles ?? 0}x, last ${new Date(m.lastSettledAt).toISOString()}${m.lastSettleAborted ? " (aborted)" : ""}` : undefined,
     m.goal ? `goal: ${m.goal}` : undefined,
   ].filter((x) => x !== undefined);
   return bits.join(" | ");
@@ -191,12 +198,26 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
         if (!cwd) {
           return text("cwd is required", true);
         }
+        const meta = args.meta;
+        if (meta !== undefined) {
+          const bad = metaProblem(meta);
+          if (bad) {
+            return text(bad, true);
+          }
+        }
+        if (str(args, "agent_path") !== undefined && str(args, "agent_profile") !== undefined) {
+          return text("give agent_path or agent_profile, not both", true);
+        }
         const reply = (await port.request({
           type: "spawn",
           cwd,
           ready: true,
           ...(str(args, "name") ? { name: str(args, "name") } : {}),
           ...(str(args, "agent") ? { agent: str(args, "agent") } : {}),
+          ...(str(args, "agent_path") ? { agentPath: str(args, "agent_path") } : {}),
+          ...(str(args, "agent_profile") ? { agentProfile: str(args, "agent_profile") } : {}),
+          ...(args.plan === true ? { plan: true } : {}),
+          ...(meta !== undefined ? { meta: meta as Record<string, string> } : {}),
           ...(str(args, "model") ? { model: str(args, "model") } : {}),
           ...(str(args, "preset") ? { preset: str(args, "preset") } : {}),
           ...(str(args, "context") !== undefined ? { context: str(args, "context"), runContext: args.run === true } : {}),

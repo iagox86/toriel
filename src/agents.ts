@@ -385,6 +385,57 @@ export function projectProfileWidens(p: AgentProfile): string | undefined {
   return `the agent profile "${p.name}" comes from this project (${p.file}) and sets ${what.join(" and ")}; an agent may not start a project profile that loosens its own limits. If you trust it, ask the user to move it to ~/.config/toriel/agents.`;
 }
 
+/** Whether the base profile's tool pattern `pattern` lets `tool` through: the same name, or a trailing-* glob whose prefix `tool` starts with. */
+function patternCovers(pattern: string, tool: string): boolean {
+  return pattern === tool || (pattern.endsWith("*") && tool.startsWith(pattern.slice(0, -1)));
+}
+
+/**
+ * The profile an external app supplied with a spawn (ticket 422: toriel_create_session's `agent_path` / `agent_profile`), after the
+ * trust rules. A supplied profile is a system prompt from outside the user's own folders, so:
+ *  - with a `base` (the named installed profile) it may only narrow it: its tools must each be covered by the base's, it takes the
+ *    base's directory scope, extensions and name, it may not turn on canSpawn, and its limits can only be lower;
+ *  - on its own (no base) it may not drop the directory scope or pi's extensions (the permission gate), the same rule a project
+ *    profile is held to (projectProfileWidens). Its tool list and prompt are otherwise taken as written: that is the permissive
+ *    fallback docs/mcp.md calls out.
+ * Throws a message for the caller.
+ */
+export function suppliedAgent(text: string, file: string, base?: AgentProfile): AgentProfile {
+  const sup = parseAgent(text, "supplied", file);
+  if (base === undefined) {
+    const widens = [...(sup.scope === "none" ? ["scope: none"] : []), ...(!sup.extensions ? ["extensions: false"] : [])];
+    if (widens.length > 0) {
+      throw new Error(`the supplied profile sets ${widens.join(" and ")}, which would drop toriel's directory scope or permission gate; name an installed profile as \`agent\` to narrow it instead, or install this one yourself`);
+    }
+    return sup;
+  }
+  let tools = base.tools;
+  if (sup.tools !== undefined) {
+    if (base.tools === undefined) {
+      throw new Error(`the supplied profile lists tools, but the base profile "${base.name}" has no tool list to narrow (it runs on pi's defaults)`);
+    }
+    const wide = sup.tools.filter((t) => !base.tools?.some((p) => patternCovers(p, t)));
+    if (wide.length > 0) {
+      throw new Error(`the supplied profile lists tools the base profile "${base.name}" does not allow: ${wide.join(", ")}`);
+    }
+    tools = sup.tools;
+  }
+  const lower = (a: number | undefined, b: number | undefined): number | undefined => (a === undefined ? b : b === undefined ? a : Math.min(a, b));
+  return {
+    ...base,
+    tools,
+    prompt: [base.prompt, sup.prompt].filter(Boolean).join("\n\n"),
+    model: sup.model ?? base.model,
+    thinking: sup.thinking ?? base.thinking,
+    maxTurns: lower(base.maxTurns, sup.maxTurns),
+    budget: lower(base.budget, sup.budget),
+    canSpawn: base.canSpawn && sup.canSpawn,
+    minimal: base.minimal || sup.minimal,
+    source: "supplied",
+    file,
+  };
+}
+
 /** The agent called `name` for sessions in `cwd`; throws a message listing the choices when there is none. */
 export function findAgent(name: string, cwd: string, env: NodeJS.ProcessEnv = process.env): AgentProfile {
   const { agents } = loadAgents(cwd, env);

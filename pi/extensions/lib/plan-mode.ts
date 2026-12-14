@@ -12,7 +12,7 @@
 //   - a tool that is not on the list of read-only ones is blocked with a reason the model reads (planVerdict);
 //   - bash runs in bubblewrap with the whole filesystem read-only (planWrap), so no list of "safe" commands has to be guessed; when
 //     bubblewrap is not there the command is not run;
-//   - an MCP tool is allowed only when its server is marked `readOnly: true` in mcp.yaml.
+//   - an MCP tool is allowed only when its server is marked `readOnly: true` in mcp.yaml, or the entry lists the tool in `readOnlyTools`.
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { bwrapArgs, MASKED_DIRS, type Spawnable } from "./sandbox.ts";
@@ -84,8 +84,14 @@ export function mcpServerOf(toolName: string): string | undefined {
   return m?.[1];
 }
 
-/** Why a tool call is refused in plan mode, in words for the model; undefined when it may go ahead. */
-export function planVerdict(toolName: string, readOnlyServers: ReadonlySet<string> = new Set()): string | undefined {
+/** The tool of an MCP tool name (`mcp__<server>__<tool>`), or undefined when it is not one. */
+export function mcpToolOf(toolName: string): string | undefined {
+  const m = /^mcp__.+?__(.+)$/.exec(toolName);
+  return m?.[1];
+}
+
+/** Why a tool call is refused in plan mode, in words for the model; undefined when it may go ahead. `readOnlyTools` maps a server to the names of its tools marked read-only one by one. */
+export function planVerdict(toolName: string, readOnlyServers: ReadonlySet<string> = new Set(), readOnlyTools: ReadonlyMap<string, ReadonlySet<string>> = new Map()): string | undefined {
   if (PLAN_TOOLS.has(toolName)) {
     return undefined;
   }
@@ -93,7 +99,11 @@ export function planVerdict(toolName: string, readOnlyServers: ReadonlySet<strin
   if (server !== undefined && readOnlyServers.has(server)) {
     return undefined;
   }
-  const what = toolName === "write" || toolName === "edit" ? `the ${toolName} tool changes files` : server !== undefined ? `the "${server}" MCP server is not marked readOnly in mcp.yaml, so its tools may change things` : `${toolName} may change something`;
+  const tool = mcpToolOf(toolName);
+  if (server !== undefined && tool !== undefined && readOnlyTools.get(server)?.has(tool)) {
+    return undefined;
+  }
+  const what = toolName === "write" || toolName === "edit" ? `the ${toolName} tool changes files` : server !== undefined ? `the "${server}" MCP server is not marked readOnly in mcp.yaml (readOnly: true on the server, or this tool in its readOnlyTools), so its tools may change things` : `${toolName} may change something`;
   return `Plan mode is on, so ${toolName} is not available (${what}). Explore with read, grep, find, ls and read-only commands, then call ${EXIT_TOOL} with your plan; nothing is changed until the user approves it.`;
 }
 
