@@ -6,7 +6,7 @@
 // daemon starts (TORIEL_CHILD).
 import { readFileSync } from "node:fs";
 import { MCP_FILE_ENV, parseMcpYaml } from "./lib/mcp-config.ts";
-import { APPROVE, approvalTitle, ENTER_TOOL, EXIT_TOOL, PLAN_DIR_ENV, PLAN_OFF_NOTE, PLAN_ON_NOTE, planOn, planVerdict, REJECT, REVISE, setPlanOn, STATUS_KEY } from "./lib/plan-mode.ts";
+import { APPROVE, approvalTitle, ENTER_TOOL, EXIT_TOOL, mcpIdPart, PLAN_DIR_ENV, PLAN_OFF_NOTE, PLAN_ON_NOTE, planOn, planVerdict, REJECT, REVISE, setPlanOn, STATUS_KEY } from "./lib/plan-mode.ts";
 
 interface Ctx {
   hasUI?: boolean;
@@ -35,10 +35,29 @@ export function readOnlyServers(file: string | undefined): Set<string> {
   }
   try {
     const { servers } = parseMcpYaml(readFileSync(file, "utf8"));
-    return new Set(Object.entries(servers).filter(([, s]) => s.readOnly === true).map(([name]) => name));
+    return new Set(Object.entries(servers).filter(([, s]) => s.readOnly === true).map(([name]) => mcpIdPart(name)));
   } catch {
     return new Set();
   }
+}
+
+/** The mcp.yaml tools marked read-only one by one (`readOnlyTools`), by server. Read at the moment of the call, like readOnlyServers. */
+export function readOnlyToolsByServer(file: string | undefined): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  if (file === undefined) {
+    return out;
+  }
+  try {
+    const { servers } = parseMcpYaml(readFileSync(file, "utf8"));
+    for (const [name, s] of Object.entries(servers)) {
+      if (s.readOnlyTools && s.readOnlyTools.length > 0) {
+        out.set(mcpIdPart(name), new Set(s.readOnlyTools.map((t) => mcpIdPart(String(t)))));
+      }
+    }
+  } catch {
+    // an unreadable file allows nothing, as for readOnlyServers
+  }
+  return out;
 }
 
 const text = (t: string, details: unknown = {}): ToolResult => ({ content: [{ type: "text", text: t }], details });
@@ -70,7 +89,7 @@ export default function (pi: Pi): void {
     if (!on(ctx)) {
       return undefined;
     }
-    const reason = planVerdict(typeof event?.toolName === "string" ? event.toolName : "", readOnlyServers(process.env[MCP_FILE_ENV]));
+    const reason = planVerdict(typeof event?.toolName === "string" ? event.toolName : "", readOnlyServers(process.env[MCP_FILE_ENV]), readOnlyToolsByServer(process.env[MCP_FILE_ENV]));
     return reason === undefined ? undefined : { block: true, reason };
   });
 

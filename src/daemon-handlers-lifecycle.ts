@@ -1,9 +1,12 @@
 // Commands about which sessions exist and who is driving them: prompting,
 // spawning, adopting, attaching, deleting, renaming.
 import * as fs from "node:fs";
+import * as path from "node:path";
 import type * as net from "node:net";
-import { findAgent } from "./agents.ts";
-import { TRASH_DIR } from "./config.ts";
+import { findAgent, parseAgent, suppliedAgent } from "./agents.ts";
+import { PLAN_DIR, TRASH_DIR } from "./config.ts";
+import { setPlanOn } from "../pi/extensions/lib/plan-mode.ts";
+import { metaProblem } from "./shared.ts";
 import type { Cmd, DaemonContext, Responder } from "./daemon-context.ts";
 import { historyOf, sendHistory } from "./daemon-history.ts";
 import { heldQueueTexts, type DaemonSession } from "./daemon-session.ts";
@@ -202,7 +205,19 @@ export async function handleSpawn(
   socket: net.Socket,
   res: Responder,
 ): Promise<void> {
-  const agent = cmd.agent ? findAgent(cmd.agent, cmd.cwd) : undefined;
+  const agent = spawnAgent(cmd);
+  // a new session only, and checked before anything is created: a bad value leaves no half-started session behind
+  const newOnly = cmd.plan === true ? "plan mode" : cmd.meta !== undefined ? "meta" : undefined;
+  if (newOnly !== undefined && cmd.sessionFile) {
+    throw new Error(`${newOnly} is only taken by a new session (this one resumes a file)`);
+  }
+  if (cmd.plan !== undefined && typeof cmd.plan !== "boolean") {
+    throw new Error("plan must be true or false");
+  }
+  const metaBad = cmd.meta !== undefined ? metaProblem(cmd.meta) : undefined;
+  if (metaBad) {
+    throw new Error(metaBad);
+  }
   // checked before anything is created: a bad model leaves no half-started session behind
   if (cmd.model !== undefined && cmd.sessionFile) {
     throw new Error("a model can only be chosen for a new session (this one has a file; use /model)");
@@ -252,6 +267,10 @@ export async function handleSpawn(
       throw new Error("session is attached to another controller");
     }
     s.attachedTo = socket;
+    // set now, not once the child is up, so a caller that does not wait for `ready` can already match the session by it
+    if (cmd.meta !== undefined) {
+      s.meta = { ...cmd.meta };
+    }
     // the name is decided now, synchronously, so two spawns of one name cannot share it; pi is checked in the background
     const wanted = cmd.name && !s.sessionName ? ctx.naming.claim(s, cmd.name, { source: "spawn" }) : undefined;
     // Respond as soon as the session is registered (startChild has already
@@ -275,6 +294,24 @@ export async function handleSpawn(
       }
       if (wanted !== undefined) {
         ctx.naming.applyInBackground(s);
+      }
+      // plan mode before the first prompt or the context can reach the agent: the marker is what every tool call checks
+      if (cmd.plan === true) {
+        try {
+          if (!s.sessionId) {
+            throw new Error("the new session reported no id");
+          }
+          setPlanOn(PLAN_DIR, s.sessionId, true);
+          s.plan = true;
+          log(`session ${s.id}: started in plan mode`);
+          ctx.hub.broadcast({ type: "notice", session: s.id, text: "plan mode ON: this session was started to plan first; the agent can only look until a plan is approved", durable: true });
+        } catch (err) {
+          // a session asked to be read-only must not run without it: stop the child and fail the spawn (the caller's reply, when it waited for ready, is this error)
+          const why = errText(err);
+          log(`session ${s.id}: plan mode could not be switched on: ${why}`);
+          await ctx.children.deactivate(s);
+          throw new Error(`plan mode could not be switched on (${why}), so the session was not started`);
+        }
       }
       if (cmd.context !== undefined) {
         if (cmd.runContext) {
@@ -322,6 +359,56 @@ export async function handleSpawn(
     await s.starting;
   }
   res(true, undefined, { sessionId: s.id });
+}
+
+/** The longest supplied agent profile (a file or inline text) the daemon reads. */
+const AGENT_PROFILE_MAX_BYTES = 64 * 1024;
+
+/** The profile a spawn starts as: the installed one named by `agent`, or the one the caller supplied (ticket 422), which with `agent` may only narrow it. */
+function spawnAgent(cmd: Cmd<"spawn">): ReturnType<typeof findAgent> | undefined {
+  const base = cmd.agent ? findAgent(cmd.agent, cmd.cwd) : undefined;
+  if (cmd.agentPath !== undefined && cmd.agentProfile !== undefined) {
+    throw new Error("give agentPath or agentProfile, not both");
+  }
+  if (cmd.agentPath === undefined && cmd.agentProfile === undefined) {
+    return base;
+  }
+  if (cmd.sessionFile) {
+    throw new Error("a supplied agent profile is only taken by a new session (this one resumes a file)");
+  }
+  let text = cmd.agentProfile;
+  let file = "(supplied inline)";
+  if (cmd.agentPath !== undefined) {
+    if (!path.isAbsolute(cmd.agentPath)) {
+      throw new Error("agentPath must be an absolute path");
+    }
+    file = cmd.agentPath;
+    try {
+      // a regular file of sane size only: the read is synchronous, and a FIFO or /dev/zero would stall the whole daemon
+      const st = fs.statSync(file);
+      if (!st.isFile() || st.size > AGENT_PROFILE_MAX_BYTES) {
+        throw new Error(`not a regular file of at most ${AGENT_PROFILE_MAX_BYTES} bytes`);
+      }
+      text = fs.readFileSync(file, "utf8");
+    } catch (err) {
+      throw new Error(`the agent profile ${file} could not be read: ${errText(err)}`);
+    }
+    // a parse error quotes the line it stopped at, so for a file the caller only named by path it would hand back the first
+    // line of any file that starts with ---: the caller hears that it is not a profile, the daemon log keeps the reason
+    try {
+      parseAgent(text as string, "supplied", file);
+    } catch (err) {
+      log(`agent profile ${file} refused: ${errText(err)}`);
+      throw new Error(`agent profile ${file} is not a valid agent profile (the reason is in the daemon log; the same text given as agentProfile reports it)`);
+    }
+  } else if (Buffer.byteLength(text as string) > AGENT_PROFILE_MAX_BYTES) {
+    throw new Error(`agentProfile is longer than ${AGENT_PROFILE_MAX_BYTES} bytes`);
+  }
+  try {
+    return suppliedAgent(text as string, file, base);
+  } catch (err) {
+    throw new Error(`agent profile ${file}: ${errText(err)}`);
+  }
 }
 
 /** Drop a new session's staged context without sending it (toriel's MCP server). */

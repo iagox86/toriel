@@ -26,6 +26,7 @@ export const MCP_YAML_HEADER = `# MCP servers for toriel. Every server a session
 #     exposure: direct                        # deferred (default) = found with tool_search when needed; direct = declared on every call
 #     timeout: 60                             # seconds
 #     readOnly: true                          # its tools change nothing: plan mode lets them run (default: they are refused there)
+#     readOnlyTools: [search, get_item]       # or only these tools change nothing (a server that also has writing tools): plan mode lets just them run
 #     enabled: true
 `;
 

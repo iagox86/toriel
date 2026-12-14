@@ -4,8 +4,8 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { APPROVE, approvalTitle, ENTER_TOOL, EXIT_TOOL, mcpServerOf, PLAN_DIR_ENV, PLAN_OFF_NOTE, PLAN_ON_NOTE, planFile, planOn, planVerdict, planWrap, REJECT, REVISE, setPlanOn, STATUS_KEY } from "../pi/extensions/lib/plan-mode.ts";
-import planExtension, { readOnlyServers } from "../pi/extensions/toriel-plan.ts";
+import { APPROVE, approvalTitle, ENTER_TOOL, EXIT_TOOL, mcpServerOf, mcpToolOf, PLAN_DIR_ENV, PLAN_OFF_NOTE, PLAN_ON_NOTE, planFile, planOn, planVerdict, planWrap, REJECT, REVISE, setPlanOn, STATUS_KEY } from "../pi/extensions/lib/plan-mode.ts";
+import planExtension, { readOnlyServers, readOnlyToolsByServer } from "../pi/extensions/toriel-plan.ts";
 import { parseMcpYaml, piConfig } from "../pi/extensions/lib/mcp-config.ts";
 
 let dir: string;
@@ -67,6 +67,16 @@ describe("planVerdict", () => {
     assert.match(planVerdict("mcp__vikunja__tasks_update") ?? "", /"vikunja" MCP server is not marked readOnly in mcp\.yaml/);
     assert.equal(planVerdict("mcp__git__git_diff", new Set(["git"])), undefined);
     assert.match(planVerdict("mcp__vikunja__tasks_update", new Set(["git"])) ?? "", /vikunja/);
+  });
+
+  it("lets through exactly the tools a server lists in readOnlyTools", () => {
+    assert.equal(mcpToolOf("mcp__some_server__do__thing"), "do__thing");
+    assert.equal(mcpToolOf("bash"), undefined);
+    const tools = new Map([["vikunja", new Set(["tasks_list", "tasks_read"])]]);
+    assert.equal(planVerdict("mcp__vikunja__tasks_list", new Set(), tools), undefined);
+    assert.match(planVerdict("mcp__vikunja__tasks_update", new Set(), tools) ?? "", /vikunja/);
+    assert.match(planVerdict("mcp__other__tasks_list", new Set(), tools) ?? "", /other/, "another server's tool of the same name is not covered");
+    assert.equal(planVerdict("mcp__git__anything", new Set(["git"]), tools), undefined, "readOnly: true still covers every tool");
   });
 });
 
@@ -143,6 +153,31 @@ describe("mcp.yaml readOnly", () => {
     assert.deepEqual([...readOnlyServers(file)], [], "no file");
     fs.writeFileSync(file, "servers:\n  git:\n    command: g\n    readOnly: true\n  vikunja:\n    command: v\n");
     assert.deepEqual([...readOnlyServers(file)], ["git"]);
+  });
+
+  it("matches a server or tool whose mcp.yaml name pi respells in the tool id (dashes and dots become underscores)", () => {
+    const file = path.join(dir, "mcp-dash.yaml");
+    fs.writeFileSync(file, "servers:\n  my-app:\n    command: a\n    readOnlyTools: [get-item]\n  other.app:\n    command: b\n    readOnly: true\n");
+    const tools = readOnlyToolsByServer(file);
+    const servers = readOnlyServers(file);
+    assert.equal(planVerdict("mcp__my_app__get_item", servers, tools), undefined);
+    assert.match(planVerdict("mcp__my_app__set_item", servers, tools) ?? "", /my_app/);
+    assert.equal(planVerdict("mcp__other_app__anything", servers, tools), undefined);
+  });
+
+  it("readOnlyTools is a list of tool names, checked, read at the moment of the call and never passed on to pi", () => {
+    const { servers, problems } = parseMcpYaml("servers:\n  vikunja:\n    command: v\n    readOnlyTools: [tasks_list, tasks_read]\n  bad:\n    command: x\n    readOnlyTools: tasks_list\n  empty:\n    command: x\n    readOnlyTools: [\"\"]\n");
+    assert.deepEqual(servers.vikunja?.readOnlyTools, ["tasks_list", "tasks_read"]);
+    assert.equal(servers.bad, undefined);
+    assert.equal(servers.empty, undefined);
+    assert.match(problems.join("\n"), /"bad": readOnlyTools must be a list of tool names/);
+    assert.equal("readOnlyTools" in piConfig(servers.vikunja as never), false);
+    const file = path.join(dir, "mcp-tools.yaml");
+    assert.equal(readOnlyToolsByServer(undefined).size, 0);
+    assert.equal(readOnlyToolsByServer(file).size, 0, "no file");
+    fs.writeFileSync(file, "servers:\n  vikunja:\n    command: v\n    readOnlyTools: [tasks_list]\n  git:\n    command: g\n");
+    assert.deepEqual([...(readOnlyToolsByServer(file).get("vikunja") ?? [])], ["tasks_list"]);
+    assert.equal(readOnlyToolsByServer(file).has("git"), false);
   });
 });
 
