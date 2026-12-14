@@ -162,7 +162,7 @@ connecting, and they stay gone). `/mcp explore`
 writes a skill per server (above) and the doctor says when one has gone stale.
 `toriel-git-mcp` and `toriel-claude-mcp` come with toriel (`npm install`), and
 `toriel doctor --fix` adds the `git` entry for you. Details:
-"MCP servers" in [docs/reference.md](docs/reference.md).
+[docs/mcp.md](docs/mcp.md) "Part 1: MCP servers your sessions use".
 
 ### toriel as an MCP server
 
@@ -174,7 +174,8 @@ by default the context is held staged and delivered with the first prompt the se
 `toriel_session_status`, `toriel_send_prompt`, `toriel_read_history`, `toriel_abort`,
 `toriel_stop_session`, `toriel_clear_staged_context` and `toriel_list_groups`. The server is a
 daemon client like the chat bridge: no auth beyond the socket, so anything on your machine that
-can run it controls toriel. Details: "toriel's MCP server" in [docs/reference.md](docs/reference.md).
+can run it controls toriel. Details: [docs/mcp.md](docs/mcp.md)
+"Part 2: toriel as an MCP server".
 
 ### Checks after edits
 

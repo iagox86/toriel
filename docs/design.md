@@ -274,7 +274,7 @@ daemon                                                    controllers (N)
   (input/output/cache/cost); accumulate per-child totals and a global total;
   get_session_stats reconciles on attach. Persist rollups under
   ~/.local/share/toriel/ if a budget window beyond daemon lifetime is
-  wanted. The MCP server is built (ticket 3, "toriel's MCP server" in docs/reference.md): `bin/toriel-mcp`, a daemon client over stdio MCP. A future web GUI is the same pattern again (bridge client); pi's export_html command is a rendering reference for HTML transcripts.
+  wanted. The MCP server is built (ticket 3, "toriel's MCP server" in docs/mcp.md): `bin/toriel-mcp`, a daemon client over stdio MCP. A future web GUI is the same pattern again (bridge client); pi's export_html command is a rendering reference for HTML transcripts.
 
 ## Session states
 

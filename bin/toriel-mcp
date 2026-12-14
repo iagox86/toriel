@@ -2,8 +2,8 @@
 # Launcher for toriel's MCP server (the same node-picking bin/toriel uses): an
 # external MCP client runs this as a stdio subprocess and gets toriel's tools
 # (list sessions, create one pre-populated with context, prompt, ...). It
-# talks to the daemon's unix socket like any controller; a toriel daemon is
-# started if none is running.
+# talks to the daemon's unix socket like any controller (it connects to one
+# that is already running; it does not start a daemon).
 root=$(dirname "$(dirname "$(readlink -f "$0")")")
 floor=$(tr -d 'v \n' < "$root/.nvmrc" 2>/dev/null)
 floor=${floor:-22.18.0}
