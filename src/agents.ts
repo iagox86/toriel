@@ -394,7 +394,7 @@ function patternCovers(pattern: string, tool: string): boolean {
  * The profile an external app supplied with a spawn (ticket 422: toriel_create_session's `agent_path` / `agent_profile`), after the
  * trust rules. A supplied profile is a system prompt from outside the user's own folders, so:
  *  - with a `base` (the named installed profile) it may only narrow it: its tools must each be covered by the base's, it takes the
- *    base's directory scope, extensions and name, it may not turn on canSpawn, and its limits can only be lower;
+ *    base's directory scope, extensions, name, model and thinking, it may not turn on canSpawn, and its limits can only be lower;
  *  - on its own (no base) it may not drop the directory scope or pi's extensions (the permission gate), the same rule a project
  *    profile is held to (projectProfileWidens). Its tool list and prompt are otherwise taken as written: that is the permissive
  *    fallback docs/mcp.md calls out.
@@ -425,8 +425,7 @@ export function suppliedAgent(text: string, file: string, base?: AgentProfile): 
     ...base,
     tools,
     prompt: [base.prompt, sup.prompt].filter(Boolean).join("\n\n"),
-    model: sup.model ?? base.model,
-    thinking: sup.thinking ?? base.thinking,
+    // model and thinking stay the base's: a pinned cheap or local model is a limit too (cost, where the data goes), not a default to override
     maxTurns: lower(base.maxTurns, sup.maxTurns),
     budget: lower(base.budget, sup.budget),
     canSpawn: base.canSpawn && sup.canSpawn,

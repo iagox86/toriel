@@ -78,6 +78,11 @@ export const PLAN_TOOLS: ReadonlySet<string> = new Set([
   EXIT_TOOL,
 ]);
 
+/** A server or tool name as pi spells it in `mcp__<server>__<tool>`: everything but letters, digits and underscores becomes an underscore, so mcp.yaml's `my-app` is `my_app` in a tool id. */
+export function mcpIdPart(name: string): string {
+  return name.replace(/[^A-Za-z0-9_]/g, "_");
+}
+
 /** The server of an MCP tool name (`mcp__<server>__<tool>`), or undefined when it is not one. */
 export function mcpServerOf(toolName: string): string | undefined {
   const m = /^mcp__(.+?)__./.exec(toolName);

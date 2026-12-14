@@ -198,6 +198,14 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
         if (!cwd) {
           return text("cwd is required", true);
         }
+        if (args.plan !== undefined && typeof args.plan !== "boolean") {
+          return text("plan must be true or false", true);
+        }
+        for (const key of ["agent_path", "agent_profile"]) {
+          if (args[key] !== undefined && (typeof args[key] !== "string" || args[key] === "")) {
+            return text(`${key} must be a non-empty string`, true);
+          }
+        }
         const meta = args.meta;
         if (meta !== undefined) {
           const bad = metaProblem(meta);

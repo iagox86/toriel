@@ -3,7 +3,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type * as net from "node:net";
-import { findAgent, suppliedAgent } from "./agents.ts";
+import { findAgent, parseAgent, suppliedAgent } from "./agents.ts";
 import { PLAN_DIR, TRASH_DIR } from "./config.ts";
 import { setPlanOn } from "../pi/extensions/lib/plan-mode.ts";
 import { metaProblem } from "./shared.ts";
@@ -211,6 +211,9 @@ export async function handleSpawn(
   if (newOnly !== undefined && cmd.sessionFile) {
     throw new Error(`${newOnly} is only taken by a new session (this one resumes a file)`);
   }
+  if (cmd.plan !== undefined && typeof cmd.plan !== "boolean") {
+    throw new Error("plan must be true or false");
+  }
   const metaBad = cmd.meta !== undefined ? metaProblem(cmd.meta) : undefined;
   if (metaBad) {
     throw new Error(metaBad);
@@ -264,6 +267,10 @@ export async function handleSpawn(
       throw new Error("session is attached to another controller");
     }
     s.attachedTo = socket;
+    // set now, not once the child is up, so a caller that does not wait for `ready` can already match the session by it
+    if (cmd.meta !== undefined) {
+      s.meta = { ...cmd.meta };
+    }
     // the name is decided now, synchronously, so two spawns of one name cannot share it; pi is checked in the background
     const wanted = cmd.name && !s.sessionName ? ctx.naming.claim(s, cmd.name, { source: "spawn" }) : undefined;
     // Respond as soon as the session is registered (startChild has already
@@ -288,11 +295,7 @@ export async function handleSpawn(
       if (wanted !== undefined) {
         ctx.naming.applyInBackground(s);
       }
-      if (cmd.meta !== undefined) {
-        s.meta = { ...cmd.meta };
-      }
       // plan mode before the first prompt or the context can reach the agent: the marker is what every tool call checks
-      let planFailed: string | undefined;
       if (cmd.plan === true) {
         try {
           if (!s.sessionId) {
@@ -303,13 +306,14 @@ export async function handleSpawn(
           log(`session ${s.id}: started in plan mode`);
           ctx.hub.broadcast({ type: "notice", session: s.id, text: "plan mode ON: this session was started to plan first; the agent can only look until a plan is approved", durable: true });
         } catch (err) {
-          // a session asked to be read-only must not start working without it: the context is not delivered
-          planFailed = errText(err);
-          log(`session ${s.id}: plan mode could not be switched on: ${planFailed}`);
-          ctx.hub.broadcast({ type: "notice", session: s.id, text: `plan mode could not be switched on (${planFailed}), so the session's context was not delivered`, durable: true });
+          // a session asked to be read-only must not run without it: stop the child and fail the spawn (the caller's reply, when it waited for ready, is this error)
+          const why = errText(err);
+          log(`session ${s.id}: plan mode could not be switched on: ${why}`);
+          await ctx.children.deactivate(s);
+          throw new Error(`plan mode could not be switched on (${why}), so the session was not started`);
         }
       }
-      if (cmd.context !== undefined && planFailed === undefined) {
+      if (cmd.context !== undefined) {
         if (cmd.runContext) {
           // the caller asked for the context to run at once, the way a prompt would. A refused prompt must not fail the whole
           // start: the child is up, so the failure is only about the context, and the session stays (the caller got its reply).
@@ -357,6 +361,9 @@ export async function handleSpawn(
   res(true, undefined, { sessionId: s.id });
 }
 
+/** The longest supplied agent profile (a file or inline text) the daemon reads. */
+const AGENT_PROFILE_MAX_BYTES = 64 * 1024;
+
 /** The profile a spawn starts as: the installed one named by `agent`, or the one the caller supplied (ticket 422), which with `agent` may only narrow it. */
 function spawnAgent(cmd: Cmd<"spawn">): ReturnType<typeof findAgent> | undefined {
   const base = cmd.agent ? findAgent(cmd.agent, cmd.cwd) : undefined;
@@ -377,10 +384,25 @@ function spawnAgent(cmd: Cmd<"spawn">): ReturnType<typeof findAgent> | undefined
     }
     file = cmd.agentPath;
     try {
+      // a regular file of sane size only: the read is synchronous, and a FIFO or /dev/zero would stall the whole daemon
+      const st = fs.statSync(file);
+      if (!st.isFile() || st.size > AGENT_PROFILE_MAX_BYTES) {
+        throw new Error(`not a regular file of at most ${AGENT_PROFILE_MAX_BYTES} bytes`);
+      }
       text = fs.readFileSync(file, "utf8");
     } catch (err) {
       throw new Error(`the agent profile ${file} could not be read: ${errText(err)}`);
     }
+    // a parse error quotes the line it stopped at, so for a file the caller only named by path it would hand back the first
+    // line of any file that starts with ---: the caller hears that it is not a profile, the daemon log keeps the reason
+    try {
+      parseAgent(text as string, "supplied", file);
+    } catch (err) {
+      log(`agent profile ${file} refused: ${errText(err)}`);
+      throw new Error(`agent profile ${file} is not a valid agent profile (the reason is in the daemon log; the same text given as agentProfile reports it)`);
+    }
+  } else if (Buffer.byteLength(text as string) > AGENT_PROFILE_MAX_BYTES) {
+    throw new Error(`agentProfile is longer than ${AGENT_PROFILE_MAX_BYTES} bytes`);
   }
   try {
     return suppliedAgent(text as string, file, base);

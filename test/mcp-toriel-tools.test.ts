@@ -181,6 +181,10 @@ describe("toriel mcp tools", () => {
     const bad = await call("toriel_create_session", { cwd: harness.dir, meta: { a: 5 } });
     assert.equal(bad.isError, true);
     assert.match(bad.content[0].text as string, /strings/);
+    const notBool = await call("toriel_create_session", { cwd: harness.dir, plan: "true" });
+    assert.equal(notBool.isError, true, "a safety flag that is not a boolean is refused, not ignored");
+    const empty = await call("toriel_create_session", { cwd: harness.dir, agent_profile: "" });
+    assert.equal(empty.isError, true, "an empty profile is not a plain session");
     const both = await call("toriel_create_session", { cwd: harness.dir, agent_path: "/a.md", agent_profile: "x" });
     assert.equal(both.isError, true);
     assert.match(both.content[0].text as string, /not both/);

@@ -54,6 +54,27 @@ describe("daemon: plan mode at spawn (ticket 419)", () => {
     assert.equal(fs.existsSync(marker), false);
   });
 
+  it("fails the spawn, and leaves nothing running, when plan mode cannot be switched on", async () => {
+    // the plan directory is a plain file, so the marker cannot be written
+    const blocker = path.join(os.tmpdir(), `toriel-plan-blocker-${process.pid}`);
+    fs.writeFileSync(blocker, "not a directory");
+    try {
+      harness = await startDaemon({ TORIEL_PLAN_DIR: blocker });
+      const c = await harness.connect();
+      await assert.rejects(c.request({ type: "spawn", cwd: harness.dir, ready: true, plan: true, context: "CTX", runContext: true }), /plan mode could not be switched on/);
+      await c.request({ type: "list" });
+      assert.ok(c.sessions().every((s) => s.active !== true), "no live child is left without plan mode");
+    } finally {
+      fs.rmSync(blocker, { force: true });
+    }
+  });
+
+  it("refuses a plan value that is not a boolean instead of ignoring it", async () => {
+    harness = await startDaemon();
+    const c = await harness.connect();
+    await assert.rejects(c.request({ type: "spawn", cwd: harness.dir, plan: "true" }), /plan must be true or false/);
+  });
+
   it("refuses plan mode for a session that resumes a file", async () => {
     harness = await startDaemon();
     const c = await harness.connect();
@@ -70,6 +91,14 @@ describe("daemon: opaque session meta (ticket 421)", () => {
     assert.deepEqual(metaOf(c, sessionId)?.meta, { node: "a3", handoff: "h14" });
     assert.match(String(metaOf(c, sessionId)?.sessionName), /^handoff/);
     assert.doesNotMatch(String(metaOf(c, sessionId)?.sessionName), /a3|h14/);
+  });
+
+  it("has the meta from the moment the session is listed, without waiting for ready", async () => {
+    harness = await startDaemon();
+    const c = await harness.connect();
+    const { sessionId } = await c.request({ type: "spawn", cwd: harness.dir, meta: { k: "v" } });
+    await c.request({ type: "list" });
+    assert.deepEqual(metaOf(c, sessionId)?.meta, { k: "v" });
   });
 
   it("has no meta on a session that was given none", async () => {
@@ -168,6 +197,20 @@ describe("daemon: a profile supplied at spawn (ticket 422)", () => {
     assert.equal(c.sessions().length, 0);
   });
 
+  it("reads only a regular file of sane size, and does not quote a file that is not a profile", async () => {
+    harness = await startDaemon();
+    const c = await harness.connect();
+    const big = path.join(harness.dir, "big.md");
+    fs.writeFileSync(big, profile("") + "x".repeat(70_000));
+    await assert.rejects(c.request({ type: "spawn", cwd: harness.dir, agentPath: big }), /not a regular file of at most/);
+    await assert.rejects(c.request({ type: "spawn", cwd: harness.dir, agentPath: harness.dir }), /not a regular file/);
+    await assert.rejects(c.request({ type: "spawn", cwd: harness.dir, agentPath: "/dev/zero" }), /not a regular file/);
+    const other = path.join(harness.dir, "compose.yml");
+    fs.writeFileSync(other, "---\n  - SECRET_TOKEN=hunter2\n");
+    await assert.rejects(c.request({ type: "spawn", cwd: harness.dir, agentPath: other }), (err: Error) => /not a valid agent profile/.test(err.message) && !/hunter2/.test(err.message));
+    await assert.rejects(c.request({ type: "spawn", cwd: harness.dir, agentProfile: "x".repeat(70_000) }), /longer than/);
+  });
+
   it("refuses a standalone profile that drops the scope or the permission gate", async () => {
     harness = await startDaemon();
     const c = await harness.connect();
@@ -206,6 +249,10 @@ describe("suppliedAgent", () => {
     assert.throws(() => suppliedAgent(profile("tools: read, bash\n"), "/s.md", base), /does not allow: bash/);
     assert.equal(suppliedAgent(profile("maxTurns: 50\n"), "/s.md", base).maxTurns, 20);
     assert.equal(suppliedAgent(profile("canSpawn: true\n"), "/s.md", base).canSpawn, false);
+    const pinned = parseAgent("---\nname: pinned\ndescription: p\ntools: read\nmodel: cheap\nthinking: low\n---\n", "user", "/p.md");
+    const asked = suppliedAgent(profile("model: expensive\nthinking: high\n"), "/s.md", pinned);
+    assert.equal(asked.model, "cheap", "a pinned model is a limit the supplied profile cannot override");
+    assert.equal(asked.thinking, "low");
     const open = parseAgent("---\nname: open\ndescription: o\n---\n", "user", "/o.md");
     assert.throws(() => suppliedAgent(profile("tools: read\n"), "/s.md", open), /no tool list to narrow/);
     assert.deepEqual(suppliedAgent(profile(""), "/s.md", base).tools, base.tools, "no tools listed: the base's stay");

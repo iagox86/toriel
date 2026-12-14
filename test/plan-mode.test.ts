@@ -155,6 +155,16 @@ describe("mcp.yaml readOnly", () => {
     assert.deepEqual([...readOnlyServers(file)], ["git"]);
   });
 
+  it("matches a server or tool whose mcp.yaml name pi respells in the tool id (dashes and dots become underscores)", () => {
+    const file = path.join(dir, "mcp-dash.yaml");
+    fs.writeFileSync(file, "servers:\n  my-app:\n    command: a\n    readOnlyTools: [get-item]\n  other.app:\n    command: b\n    readOnly: true\n");
+    const tools = readOnlyToolsByServer(file);
+    const servers = readOnlyServers(file);
+    assert.equal(planVerdict("mcp__my_app__get_item", servers, tools), undefined);
+    assert.match(planVerdict("mcp__my_app__set_item", servers, tools) ?? "", /my_app/);
+    assert.equal(planVerdict("mcp__other_app__anything", servers, tools), undefined);
+  });
+
   it("readOnlyTools is a list of tool names, checked, read at the moment of the call and never passed on to pi", () => {
     const { servers, problems } = parseMcpYaml("servers:\n  vikunja:\n    command: v\n    readOnlyTools: [tasks_list, tasks_read]\n  bad:\n    command: x\n    readOnlyTools: tasks_list\n  empty:\n    command: x\n    readOnlyTools: [\"\"]\n");
     assert.deepEqual(servers.vikunja?.readOnlyTools, ["tasks_list", "tasks_read"]);

@@ -6,7 +6,7 @@
 // daemon starts (TORIEL_CHILD).
 import { readFileSync } from "node:fs";
 import { MCP_FILE_ENV, parseMcpYaml } from "./lib/mcp-config.ts";
-import { APPROVE, approvalTitle, ENTER_TOOL, EXIT_TOOL, PLAN_DIR_ENV, PLAN_OFF_NOTE, PLAN_ON_NOTE, planOn, planVerdict, REJECT, REVISE, setPlanOn, STATUS_KEY } from "./lib/plan-mode.ts";
+import { APPROVE, approvalTitle, ENTER_TOOL, EXIT_TOOL, mcpIdPart, PLAN_DIR_ENV, PLAN_OFF_NOTE, PLAN_ON_NOTE, planOn, planVerdict, REJECT, REVISE, setPlanOn, STATUS_KEY } from "./lib/plan-mode.ts";
 
 interface Ctx {
   hasUI?: boolean;
@@ -35,7 +35,7 @@ export function readOnlyServers(file: string | undefined): Set<string> {
   }
   try {
     const { servers } = parseMcpYaml(readFileSync(file, "utf8"));
-    return new Set(Object.entries(servers).filter(([, s]) => s.readOnly === true).map(([name]) => name));
+    return new Set(Object.entries(servers).filter(([, s]) => s.readOnly === true).map(([name]) => mcpIdPart(name)));
   } catch {
     return new Set();
   }
@@ -51,7 +51,7 @@ export function readOnlyToolsByServer(file: string | undefined): Map<string, Set
     const { servers } = parseMcpYaml(readFileSync(file, "utf8"));
     for (const [name, s] of Object.entries(servers)) {
       if (s.readOnlyTools && s.readOnlyTools.length > 0) {
-        out.set(name, new Set(s.readOnlyTools.map(String)));
+        out.set(mcpIdPart(name), new Set(s.readOnlyTools.map((t) => mcpIdPart(String(t)))));
       }
     }
   } catch {
