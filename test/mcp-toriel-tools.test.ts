@@ -62,7 +62,7 @@ describe("toriel mcp tools", () => {
   });
 
   it("creates a session with staged context, delivers it with the first prompt, and clears it", async () => {
-    harness = await startDaemon();
+    harness = await startDaemon({ FAKE_PI_COMPACT_MS: "600" });
     port = await connectDaemon(harness.sock, 30_000);
     handler = createTorielHandler(port);
     const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-test", context: "CTX" })).content[0].text);
@@ -120,6 +120,42 @@ describe("toriel mcp tools", () => {
     const history = await call("toriel_read_history", { session: id });
     assert.ok((history.content[0].text as string).includes("[user]"), "the history has user turns");
     assert.ok((history.content[0].text as string).includes("echo:"), "the history has assistant turns");
+  });
+
+  it("carries staged context in a prompt held during a compaction", async () => {
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-held", context: "CTX" })).content[0].text);
+    const watcher = await harness.connect();
+    await watcher.request({ type: "list" });
+    await watcher.waitFor((m) => m.type === "history" && m.session === made.sessionId);
+    // start a manual compaction, then type while it runs: the prompt is held, and must carry the context when released
+    await port.request({ type: "compact", session: made.sessionId });
+    await watcher.waitFor((m) => m.type === "event" && m.event?.type === "compaction_start");
+    // fire, do not await: the compact request only answers once the compaction is over, and the prompt must land inside it
+    void port.request({ type: "compact", session: made.sessionId }).catch(() => {});
+    const queued = await call("toriel_send_prompt", { session: made.sessionId, message: "hi" });
+    assert.equal(JSON.parse(queued.content[0].text).disposition, "queued");
+    const reply = await watcher.waitFor(
+      (m) => m.type === "event" && m.event?.type === "message_end" && m.event.message?.role === "assistant" && (m.event.message.content?.[0]?.text ?? "").includes("hi"),
+      30_000,
+    );
+    assert.equal(reply.event.message.content[0].text, "echo: CTX\n\nhi", "the released prompt carries the staged context");
+  });
+
+  it("refuses context for a session that resumes a file", async () => {
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-resume" })).content[0].text);
+    // a never-prompted session has no file yet: prompt once so one exists to resume
+    await call("toriel_send_prompt", { session: made.sessionId, message: "seed" });
+    const watcher = await harness.connect();
+    await watcher.request({ type: "list" });
+    await watcher.waitFor((m) => m.type === "sessions" && m.sessions.some((s: Msg) => s.id === made.sessionId && typeof s.sessionFile === "string"));
+    const file = watcher.sessions().find((s) => s.id === made.sessionId)?.sessionFile as string;
+    await assert.rejects(port.request({ type: "spawn", cwd: harness.dir, sessionFile: file, context: "CTX" }), /context is only taken by a new session/);
+  });
+
+  it("says so when stage_clear finds nothing staged", async () => {
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-nostage" })).content[0].text);
+    const reply = await call("toriel_clear_staged_context", { session: made.sessionId });
+    assert.equal(reply.content[0].text, "the session had no staged context");
   });
 
   it("stops a session", async () => {

@@ -156,9 +156,9 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
   });
 
   async function freshSessions(timeoutMs = 5000): Promise<SessionMeta[]> {
+    // the waker is armed before the request goes out, so the broadcast the `list` triggers can never slip past it
     const saw = latest;
-    await port.request({ type: "list" });
-    await new Promise<void>((resolve) => {
+    const sawIt = new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, timeoutMs);
       timer.unref();
       waiting.push(() => {
@@ -166,13 +166,16 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
         resolve();
       });
     });
+    await port.request({ type: "list" });
+    await sawIt;
     if (latest === saw) {
       throw new Error("the daemon did not send its session list");
     }
     return latest;
   }
 
-  const str = (args: Record<string, unknown>, key: string): string | undefined => (typeof args[key] === "string" ? (args[key] as string) : undefined);
+  const str = (args: Record<string, unknown>, key: string): string | undefined => (typeof args[key] === "string" && args[key] !== "" ? (args[key] as string) : undefined);
+  const num = (args: Record<string, unknown>, key: string): number | undefined => (typeof args[key] === "number" ? (args[key] as number) : undefined);
 
   async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
     switch (name) {
@@ -207,42 +210,65 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
         return text({ sessionId: reply.sessionId, uuid: reply.uuid ?? null, staged: str(args, "context") !== undefined && args.run !== true });
       }
       case "toriel_session_status": {
+        const wantId = num(args, "session");
+        if (wantId === undefined) {
+          return text("session must be a number", true);
+        }
         const metas = await freshSessions();
-        const m = metas.find((x) => x.id === args.session);
+        const m = metas.find((x) => x.id === wantId);
         if (!m) {
-          return text(`unknown session ${String(args.session)}`, true);
+          return text(`unknown session ${String(wantId)}`, true);
         }
         return text({ ...m, group: m.sessionId ? (loadGroups().assignments[m.sessionId] ?? null) : null });
       }
       case "toriel_send_prompt": {
-        if (typeof args.message !== "string" || args.message.length === 0) {
-          return text("message is required", true);
+        const session = num(args, "session");
+        if (session === undefined || typeof args.message !== "string" || args.message.length === 0) {
+          return text("session (number) and message are required", true);
         }
         const reply = (await port.request({
           type: "prompt",
-          session: args.session as number,
+          session,
           message: args.message,
           source: "mcp",
         })) as Record<string, unknown>;
         return text(reply);
       }
       case "toriel_read_history": {
+        const session = num(args, "session");
+        if (session === undefined) {
+          return text("session must be a number", true);
+        }
         const reply = (await port.request({
           type: "read_history",
-          session: args.session as number,
+          session,
           ...(typeof args.last === "number" ? { last: args.last } : {}),
         })) as { turns: Array<{ role: string; text: string }>; total: number };
         const lines = reply.turns.map((t) => `[${t.role}] ${t.text}`);
         return text(`${lines.join("\n\n")}\n\n(${reply.total} turns total)`);
       }
-      case "toriel_abort":
-        await port.request({ type: "abort", session: args.session as number });
-        return text(`aborted session ${String(args.session)}`);
-      case "toriel_stop_session":
-        await port.request({ type: "deactivate", session: args.session as number });
-        return text(`stopped session ${String(args.session)}`);
+      case "toriel_abort": {
+        const session = num(args, "session");
+        if (session === undefined) {
+          return text("session must be a number", true);
+        }
+        await port.request({ type: "abort", session });
+        return text(`aborted session ${session}`);
+      }
+      case "toriel_stop_session": {
+        const session = num(args, "session");
+        if (session === undefined) {
+          return text("session must be a number", true);
+        }
+        await port.request({ type: "deactivate", session });
+        return text(`stopped session ${session}`);
+      }
       case "toriel_clear_staged_context": {
-        const reply = (await port.request({ type: "stage_clear", session: args.session as number })) as { cleared: boolean };
+        const session = num(args, "session");
+        if (session === undefined) {
+          return text("session must be a number", true);
+        }
+        const reply = (await port.request({ type: "stage_clear", session })) as { cleared: boolean };
         return text(reply.cleared ? "staged context dropped" : "the session had no staged context");
       }
       default:

@@ -20,6 +20,9 @@ export type RpcHandler = (method: string, params: unknown) => Promise<unknown> |
 
 const PROTOCOL_VERSION = "2025-06-18";
 
+/** Versions this server speaks; a client's request for one of these is answered in it. */
+const SUPPORTED_PROTOCOL_VERSIONS = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
+
 const ERR_PARSE = -32768;
 const ERR_METHOD_NOT_FOUND = -32601;
 
@@ -40,8 +43,11 @@ export class RpcError extends Error {
 function dispatch(request: RpcRequest, handler: RpcHandler, serverInfo: ServerInfo): unknown {
   switch (request.method) {
     case "initialize": {
+      // echo the client's protocol version when we know it (the MCP spec asks the server to reply in the client's version when
+      // supported); anything unknown gets our own
+      const wanted = (request.params as { protocolVersion?: unknown } | undefined)?.protocolVersion;
       return {
-        protocolVersion: PROTOCOL_VERSION,
+        protocolVersion: typeof wanted === "string" && SUPPORTED_PROTOCOL_VERSIONS.has(wanted) ? wanted : PROTOCOL_VERSION,
         capabilities: { tools: {} },
         serverInfo: { name: serverInfo.name, version: serverInfo.version },
       };

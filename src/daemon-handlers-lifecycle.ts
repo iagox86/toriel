@@ -77,9 +77,18 @@ export async function handlePrompt(
   if (s.starting) {
     await s.starting;
   }
+  // A spawn's staged context (toriel's MCP server) rides along with the first prompt to reach the session: one run, context first.
+  // Merged before the held-queue check, so a prompt typed during a compaction carries the context when it is released.
+  let message = cmd.message;
+  if (s.stagedContext !== undefined) {
+    message = `${s.stagedContext}\n\n${cmd.message}`;
+    s.stagedContext = undefined;
+    log(`session ${s.id}: staged context delivered with the first prompt`);
+    ctx.hub.broadcastSessions();
+  }
   if (s.held) {
     // a generated prompt held mid-compaction stays one (its images guard is the live path's: command refused with images)
-    s.held.push({ text: cmd.message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}) });
+    s.held.push({ text: message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}) });
     ctx.hub.announceQueue(s.id, heldQueueTexts(s.held));
     acknowledgeGoal(ctx, s);
     res(true, undefined, { disposition: "queued" });
@@ -120,14 +129,6 @@ export async function handlePrompt(
         await ctx.children.awaitMcpReady(target);
       }
     });
-  }
-  // A spawn's staged context (toriel's MCP server) rides along with the first prompt to reach the session: one run, context first.
-  let message = cmd.message;
-  if (s.stagedContext !== undefined) {
-    message = `${s.stagedContext}\n\n${cmd.message}`;
-    s.stagedContext = undefined;
-    log(`session ${s.id}: staged context delivered with the first prompt`);
-    ctx.hub.broadcastSessions();
   }
   if (cmd.command && !cmd.images?.length) {
     // a generated prompt (ticket 302): the model reads it, everything else shows the command; deliverToSession starts a turn or
@@ -277,10 +278,16 @@ export async function handleSpawn(
       }
       if (cmd.context !== undefined) {
         if (cmd.runContext) {
-          // the caller asked for the context to run at once, the way a prompt would
-          s.promptSentAt = Date.now();
-          await s.child!.prompt(cmd.context, undefined, "steer");
-          log(`session ${s.id}: spawn context sent as its first prompt`);
+          // the caller asked for the context to run at once, the way a prompt would. A refused prompt must not fail the whole
+          // start: the child is up, so the failure is only about the context, and the session stays (the caller got its reply).
+          try {
+            s.promptSentAt = Date.now();
+            await s.child!.prompt(cmd.context, undefined, "steer");
+            log(`session ${s.id}: spawn context sent as its first prompt`);
+          } catch (err) {
+            log(`session ${s.id}: spawn context prompt failed: ${errText(err)}`);
+            ctx.hub.broadcast({ type: "notice", session: s.id, text: `the session's context could not be sent: ${errText(err)}`, durable: true });
+          }
         } else {
           s.stagedContext = cmd.context;
           log(`session ${s.id}: spawn context held staged until the first prompt`);
