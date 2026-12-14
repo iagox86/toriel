@@ -89,6 +89,9 @@ import {
   applyEvent,
   dropEcho,
   echoUser,
+  stagedRow,
+  stagedBannerText,
+  type OtherItem,
   type Item,
   itemsFromFile,
   itemsFromMessages,
@@ -586,7 +589,16 @@ class Controller {
     }
     for (const meta of metas) {
       this.syncDialog(meta);
-      floorActivity(this.views.get(this.keyFor(meta)), meta, wasStreaming.has(meta.id), Date.now());
+      const key = this.keyFor(meta);
+      floorActivity(this.views.get(key), meta, wasStreaming.has(meta.id), Date.now());
+      // a staged context appearing or going (delivered, cleared) changes the banner (ticket 335)
+      const view = this.views.get(key);
+      if (view && this.hasStagedBanner(view) !== (meta.stagedContext !== undefined)) {
+        this.syncStagedBanner(key, view);
+        if (key === this.viewing && !this.switching.isOpen) {
+          this.rebuildChat();
+        }
+      }
     }
     if (this.switching.isOpen) {
       this.switching.refresh();
@@ -1412,7 +1424,8 @@ class Controller {
     this.syncCommands();
     this.chatRoot.clear();
     const view = this.viewing ? this.views.get(this.viewing) : undefined;
-    if (view) {
+    if (view && this.viewing) {
+      this.syncStagedBanner(this.viewing, view);
       markLatestRun(view);
       for (const item of view.items) {
         this.applyDisplay(item);
@@ -1422,6 +1435,35 @@ class Controller {
     this.scroll.scrollToEnd();
     this.syncActivity(true);
     this.tui.requestRender(true);
+  }
+
+  /**
+   * The staged-context banner (ticket 335): one row at the top of the transcript while the daemon's meta says the session holds
+   * a staged context, gone once it is delivered (the merged prompt message then shows the text) or cleared. The row lives on the
+   * view, like the note rows, so a history reload puts it back.
+   */
+  hasStagedBanner(view: SessionView): boolean {
+    return view.items.some((i) => i.kind === "other" && i.stagedContext !== undefined);
+  }
+
+  syncStagedBanner(key: string, view: SessionView): void {
+    const text = this.metaForPath(key)?.stagedContext;
+    const idx = view.items.findIndex((i) => i.kind === "other" && i.stagedContext !== undefined);
+    if (text === undefined) {
+      if (idx !== -1) {
+        view.items.splice(idx, 1);
+      }
+      return;
+    }
+    if (idx !== -1) {
+      const item = view.items[idx] as OtherItem;
+      if (item.stagedContext !== text) {
+        item.stagedContext = text;
+        item.component.setText(stagedBannerText(text));
+      }
+      return;
+    }
+    view.items.unshift(stagedRow(text));
   }
 
   notify(message: string, ms = 4000): void {

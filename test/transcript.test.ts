@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { resetCapabilitiesCache, setCapabilities } from "@earendil-works/pi-tui";
 import { formatLocalCommand } from "../src/local-command.ts";
-import { applyDelta, applyEvent, attachCallNote, reapplyCallNotes, type AssistantItem, dropEcho, echoUser, type Item, itemsFromFile, itemsFromMessages, errorRow, softFailure, lengthNotice, showRawError, messagesFromFile, newView, isInjectType, commandPromptRow } from "../src/transcript.ts";
+import { applyDelta, applyEvent, attachCallNote, reapplyCallNotes, type AssistantItem, dropEcho, echoUser, type Item, itemsFromFile, itemsFromMessages, errorRow, softFailure, lengthNotice, showRawError, messagesFromFile, newView, isInjectType, commandPromptRow, stagedRow } from "../src/transcript.ts";
 
 function assistant(content: unknown[] = []): AssistantItem {
   return { kind: "assistant", component: undefined as never, partial: { content }, text: new Map(), thinking: new Map() };
@@ -54,6 +54,21 @@ describe("applyEvent", () => {
     assert.equal(items.length, 1);
     assert.equal(items[0].kind, "user");
     assert.deepEqual(effects, { messageEnded: true, summary: "hi there" });
+  });
+
+  it("consumes a sent prompt's echo when pi echoes it back merged with staged context (ticket 335)", () => {
+    const items: Item[] = [];
+    const view = newView();
+    echoUser(view, "hi", { addItem: (i) => items.push(i) });
+    assert.equal(items.length, 1);
+    applyEvent(view, { type: "message_start", message: { role: "user", content: "CTX\n\nhi" } }, env(items));
+    // the echo is the same prompt: consumed, no duplicate
+    assert.equal(items.length, 1);
+    assert.equal(view.echoes.length, 0);
+    // a message that only contains the echo text somewhere inside still adds a row
+    echoUser(view, "mid", { addItem: (i) => items.push(i) });
+    applyEvent(view, { type: "message_start", message: { role: "user", content: "mid text" } }, env(items));
+    assert.equal(items.length, 3);
   });
 
   it("shows a sent prompt at once and does not add it again when pi echoes it back", () => {
@@ -576,5 +591,20 @@ describe("the idle goal reminder in the transcript (ticket 361)", () => {
     assert.equal(replayed.length, 1);
     assert.equal(text(replayed[0] as Item).trim(), "toriel: goal reminder after 10m idle");
     assert.equal(isInjectType("toriel-idle-reminder"), true);
+  });
+});
+
+describe("the staged-context banner (ticket 335)", () => {
+  const strip = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
+  const text = (item: Item) => strip((item.component as unknown as { render(w: number): string[] }).render(120).join("\n"));
+
+  it("renders a header line and the full staged text", () => {
+    const item = stagedRow("CTX line one\nCTX line two");
+    assert.equal(item.kind, "other");
+    assert.equal(item.stagedContext, "CTX line one\nCTX line two");
+    const rendered = text(item);
+    assert.match(rendered, /toriel: staged context - the first prompt will carry this:/);
+    assert.match(rendered, /^ CTX line one\s*$/m);
+    assert.match(rendered, /^ CTX line two\s*$/m);
   });
 });

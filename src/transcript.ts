@@ -64,6 +64,8 @@ export interface OtherItem extends ItemBase {
   rawError?: string;
   /** Set on a generated command prompt's row (ticket 302): the command, and the prompt it sent, shown while tools are expanded. */
   commandPrompt?: { command: string; prompt: string };
+  /** Set on a staged-context banner row (ticket 335): the text it renders, so the controller can keep it in step with the meta. */
+  stagedContext?: string;
 }
 export type Item = UserItem | AssistantItem | ToolItem | BashItem | OtherItem | CompactionItem;
 
@@ -120,6 +122,15 @@ export function commandPromptRow(command: string, prompt: string): OtherItem {
 /** A dim row for something toriel did that the transcript would not otherwise say (a grant answered a prompt, a child exited). */
 export function noteRow(text: string): OtherItem {
   return { kind: "other", component: new Text(dim(`toriel: ${text}`), 1, 0) };
+}
+
+/** The banner row for a session's staged context (ticket 335): what the first prompt will carry, shown while the session holds it. */
+export function stagedRow(text: string): OtherItem {
+  return { kind: "other", stagedContext: text, component: new Text(stagedBannerText(text), 1, 0) };
+}
+
+export function stagedBannerText(text: string): string {
+  return `${dim("toriel: staged context - the first prompt will carry this:")}\n${text}`;
 }
 
 /** Why a turn that ended on the output-token limit shows nothing: the model spent it all (usually thinking). */
@@ -386,7 +397,12 @@ export function applyEvent(view: SessionView, ev: Record<string, unknown>, env: 
         env.addItem(injectItem(m as { customType?: string; content?: unknown; details?: unknown }, env.tui));
       } else if (m?.role === "user") {
         const text = messageText(m).trim();
-        const echoed = view.echoes.findIndex((e) => e.text === text);
+        // Exact first; then the staged-context merge (ticket 335): the daemon delivered `context\n\nprompt` as one message
+        // while the echo shows the bare prompt, so the echo whose text the message ends with is the same prompt.
+        let echoed = view.echoes.findIndex((e) => e.text === text);
+        if (echoed === -1) {
+          echoed = view.echoes.findIndex((e) => text.endsWith(e.text));
+        }
         if (echoed !== -1) {
           view.echoes.splice(echoed, 1);
         } else {
