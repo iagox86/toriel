@@ -88,15 +88,18 @@ function syncController(ctx: DaemonContext, socket: net.Socket): void {
 
 /** Release every attach a gone controller held. */
 function releaseAttaches(ctx: DaemonContext, socket: net.Socket): void {
-  let changed = false;
-  for (const s of ctx.registry.all()) {
-    if (s.attachedTo === socket) {
-      s.attachedTo = undefined;
-      changed = true;
-    }
+  const released = [...ctx.registry.all()].filter((s) => s.attachedTo === socket);
+  for (const s of released) {
+    s.attachedTo = undefined;
   }
-  if (changed) {
+  if (released.length > 0) {
     ctx.hub.broadcastSessions();
+  }
+  // a dialog raised while attached went only there; unattached, anyone may answer it
+  for (const s of released) {
+    if (s.pendingDialog && s.lastDialog) {
+      ctx.hub.sendToBystanders({ type: "ui_request", session: s.id, request: s.lastDialog }, socket);
+    }
   }
 }
 

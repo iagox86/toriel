@@ -457,7 +457,7 @@ export async function handleThink(
  *  was delivered live (ticket 302): as its custom message, never back as the user's own text. */
 async function releaseHeld(ctx: DaemonContext, s: DaemonSession, held: HeldPrompt[]): Promise<void> {
   ctx.hub.announceQueue(s.id, []);
-  for (const { text, images, injected, command } of held) {
+  for (const { text, images, injected, command, staged } of held) {
     try {
       if (!s.child) {
         throw new Error("the session stopped before the message could be sent");
@@ -471,6 +471,10 @@ async function releaseHeld(ctx: DaemonContext, s: DaemonSession, held: HeldPromp
       }
     } catch (err) {
       log(`session ${s.id}: message held during compaction was not delivered: ${err}`);
+      if (staged !== undefined) {
+        s.stagedContext = staged;
+        ctx.hub.broadcastSessions();
+      }
     }
   }
 }

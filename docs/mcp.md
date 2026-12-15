@@ -66,15 +66,36 @@ or `claude mcp add toriel -- /home/you/projects/toriel/bin/toriel-mcp`. The path
 | `toriel_list_groups` | the switcher's groups, for picking a `group`. |
 | `toriel_create_session` | spawn a session: `cwd` (required), optional `name`, `agent`, `model`, `preset`, and `group` (created when new, via the shared groups file). With `context` the session is pre-populated - see "Staged context" below. `plan: true` starts it in plan mode, `meta` stamps opaque pairs on it, and `agent_path` / `agent_profile` supply the agent profile - see "Plan mode, meta, supplied profiles and the settle signal" below. |
 | `toriel_session_status` | one session's full live meta (state, model, streaming, tokens, cost, goal, staged marker, `plan`, `meta`, and the settle signal: `settles`, `lastSettledAt`, `lastSettleAborted`). |
+| `toriel_create_session` | spawn a session: `cwd` (required), optional `name`, `agent`, `model`, `preset`, and `group` (created when new, via the shared groups file). Optional `prompt`, `context` and `run` decide what the session starts with - see "Starting a session" below. Returns `sessionId`, `uuid` and `staged`. |
+| `toriel_session_status` | one session's full live meta (state, model, streaming, tokens, cost, goal, staged marker and the staged text). |
 | `toriel_send_prompt` | send a prompt; wakes a sleeping session, `source: "mcp"`. |
 | `toriel_read_history` | the session's turns (`last` limits the count). |
 | `toriel_abort` | abort the session's running turn. |
 | `toriel_stop_session` | stop the session's pi child (it respawns on the next prompt). |
 | `toriel_clear_staged_context` | drop a staged context unsent. |
 
+### Starting a session
+
+| Arguments to `toriel_create_session` | What happens |
+|--------------------------------------|--------------|
+| `cwd` only | an idle session, nothing sent. |
+| `prompt` | the agent starts on the prompt at once. |
+| `context` | held staged, nothing runs until a prompt arrives. |
+| `context` + `prompt` | the agent starts at once on the context followed by the prompt, as one message. |
+| `context` + `run: true` | the agent starts at once on the context alone. |
+| `prompt` + `run: true` | refused; no session is created. |
+
+If the session is created but the `prompt` cannot be sent, the result is an error that names the session id: retry with `toriel_send_prompt` rather than creating another. A staged context is still held then, so the retry carries it. If the session's child fails to start, the call fails before the context is staged: nothing holds it, so send it again.
+
+A prompt starting with `/` runs as a command on its own and leaves the context staged for the next prompt. `context` is limited to 256 KB. The server does not stay attached to the sessions it creates or prompts, so you can type in them, and their permission dialogs are not sent to it.
+
+```json
+{ "cwd": "/home/you/projects/app", "context": "Crash report: ...", "prompt": "What caused this?" }
+```
+
 ### Staged context (the "send to Toriel" flow)
 
-`toriel_create_session` with `context` and no `run` **stages** the context: the daemon holds it, the switcher row says so ("staged context - prompt to send it"), and the first prompt to reach the session (from anyone - the desktop, the chat bridge, another MCP client) carries it first, in one run. `run: true` sends it as the session's first prompt at once. `toriel_clear_staged_context` drops it unsent. Staged context is daemon memory only: a daemon restart loses it (the session is brand new and has no file yet anyway).
+`context` without `prompt` or `run` **stages** the context: the daemon holds it, the switcher row says so ("staged context - prompt to send it"), the transcript view shows the full text, and the first prompt to reach the session (from anyone - the desktop, the chat bridge, another MCP client; a `/` command does not count) carries it first, in one run. If that prompt does not get through, the context is staged again. `toriel_clear_staged_context` drops it unsent. Staged context is daemon memory only: a daemon restart loses it (the session is brand new and has no file yet anyway).
 
 ### Plan mode, meta, supplied profiles and the settle signal (tickets 419-422)
 
@@ -85,4 +106,4 @@ These are the options and fields an external app that hands work to sessions (an
 - **`agent_path` / `agent_profile` (ticket 422).** `agent` names an installed profile, which only works if the profile is in a search folder the session's cwd reaches. An app that ships its own profile gives its absolute path (`agent_path`, read by the daemon) or its text (`agent_profile`) instead; the format is the one in `agents/README.md`. Not both, and neither may be empty. The daemon reads a path only if it is a regular file of at most 64 KiB (inline text has the same cap), and for a path it says only that the file is not a valid profile (the reason goes to the daemon log, since a parse error quotes a line of the file; give the same text as `agent_profile` to see it). The profile is saved with the session like an installed one, so a respawn does not need the file again. The trust rules, because a supplied profile is a system prompt from outside the user's own folders: with `agent` also given, that installed profile is the **base** and the supplied one may only **narrow** it (each of its tools must be covered by a base tool or pattern; it keeps the base's name, directory scope, extensions, model and thinking (a pinned cheap or local model is a limit, so a supplied `model:` does not override it); `canSpawn` and the limits can only go down; its prompt is added after the base's; a base with no tool list cannot be narrowed by one). On its own, a supplied profile is taken as written - the permissive fallback, which can name any tool and any prompt - except that it may not set `scope: none` or `extensions: false` (the directory scope and the permission gate; the same rule a project profile is held to when an agent starts it). There is no doctor check for it: the daemon keeps the profile's text, not a path to watch.
 - **The settle signal (ticket 420).** `toriel_session_status` carries `streaming`, `settles` (runs settled since the daemon first saw the session), `lastSettledAt` (epoch ms) and `lastSettleAborted`. A poll is one cheap call: the work is done when `streaming` is false and `settles` (or `lastSettledAt`) is newer than at your last look; then one `toriel_read_history` fetches the answer. Counts are daemon memory only, so after a daemon restart they start again (compare `lastSettledAt`, not just the count, across one). One run can settle more than once when an extension continues it (see "explore records" in Part 1); the latest wins. **Not built:** a push notification on settle (an MCP notification, socket event or hook) - polling is the whole interface for now.
 
-Daemon side, the staging is `spawn`'s optional `context`/`runContext` plus the `stage_clear` command (`src/daemon-handlers-lifecycle.ts`; `SessionMeta.staged` says when a session holds one, and the switcher row notes it). The server process is a plain daemon client (`bridge/daemon-client.ts`): it connects to the socket and exits when it closes; it does not start a daemon (a toriel controller does that), and it answers tool failures as `isError` results. The MCP transport itself is a dependency-free newline-delimited JSON-RPC subset (`src/mcp-rpc.ts`), the same shape toriel-git-mcp uses.
+Daemon side, the staging is `spawn`'s optional `context`/`runContext` plus the `stage_clear` command (`src/daemon-handlers-lifecycle.ts`; `SessionMeta.staged` says when a session holds one, and the switcher row notes it; `SessionMeta.stagedContext` carries the text the transcript view shows). `prompt` has no daemon field of its own: the server spawns and then sends an ordinary `prompt` command, which puts any staged context ahead of it. The server process is a plain daemon client (`bridge/daemon-client.ts`): it connects to the socket and exits when it closes; it does not start a daemon (a toriel controller does that), and it answers tool failures as `isError` results. The MCP transport itself is a dependency-free newline-delimited JSON-RPC subset (`src/mcp-rpc.ts`), the same shape toriel-git-mcp uses.

@@ -86,6 +86,16 @@ export class ClientHub {
     }
   }
 
+  /** `msg` to every controller but `except` and the observers, which were sent it when it was raised. */
+  sendToBystanders(msg: DaemonMessage, except: net.Socket): void {
+    this.flushSessions();
+    for (const socket of this.controllers) {
+      if (socket !== except && !this.observers.has(socket)) {
+        this.write(socket, msg);
+      }
+    }
+  }
+
   send(socket: net.Socket, msg: DaemonMessage): void {
     this.flushSessions(); // a list that was asked for first reaches the controller first
     this.write(socket, msg);

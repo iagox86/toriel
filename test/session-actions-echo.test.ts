@@ -15,6 +15,7 @@ function run(meta: Record<string, unknown>, text: string) {
     editor: { getText: () => text, setText: () => undefined, addToHistory: () => undefined },
     attachments: { take: (t: string) => ({ text: t, images: [] as string[] }), put: (i: string) => i },
     notify: () => undefined,
+    views: new Map(),
     echoPrompt: (_key: string, sent: string) => echoes.push(sent),
     dropEcho: () => undefined,
     metaForPath: () => ({ id: 7, attachedToYou: true, ...meta }),

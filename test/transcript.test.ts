@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { describe, it } from "node:test";
 import { resetCapabilitiesCache, setCapabilities } from "@earendil-works/pi-tui";
 import { formatLocalCommand } from "../src/local-command.ts";
-import { applyDelta, applyEvent, attachCallNote, reapplyCallNotes, type AssistantItem, dropEcho, echoUser, type Item, itemsFromFile, itemsFromMessages, errorRow, softFailure, lengthNotice, showRawError, messagesFromFile, newView, isInjectType, commandPromptRow } from "../src/transcript.ts";
+import { applyDelta, applyEvent, attachCallNote, reapplyCallNotes, type AssistantItem, dropEcho, echoUser, type Item, itemsFromFile, itemsFromMessages, errorRow, softFailure, lengthNotice, showRawError, messagesFromFile, newView, isInjectType, commandPromptRow, stagedRow } from "../src/transcript.ts";
 
 function assistant(content: unknown[] = []): AssistantItem {
   return { kind: "assistant", component: undefined as never, partial: { content }, text: new Map(), thinking: new Map() };
@@ -576,5 +576,53 @@ describe("the idle goal reminder in the transcript (ticket 361)", () => {
     assert.equal(replayed.length, 1);
     assert.equal(text(replayed[0] as Item).trim(), "toriel: goal reminder after 10m idle");
     assert.equal(isInjectType("toriel-idle-reminder"), true);
+  });
+});
+
+describe("staged context", () => {
+  const event = (text: string) => ({ type: "message_start", message: { role: "user", content: [{ type: "text", text }] } });
+  const envFor = (view: ReturnType<typeof newView>) => ({ addItem: (item: (typeof view.items)[number]) => { view.items.push(item); }, tui: {} as never, cwd: "/" });
+
+  it("shows the held text with escape sequences made harmless", () => {
+    const out = stagedRow("line one\n\u001b]52;c;eA==\u0007").component.render(80).join("\n");
+    assert.match(out, /line one/);
+    assert.ok(!out.includes("\u001b]52"));
+  });
+
+  it("does not repeat the first prompt when pi sends it back with the context ahead of it", () => {
+    const view = newView();
+    echoUser(view, "why?", envFor(view), [], "CTX");
+    applyEvent(view, event("CTX\n\nwhy?"), envFor(view));
+    assert.equal(view.items.length, 1);
+  });
+
+  const drawn = (items: Item[]) => items.map((i) => (i.component as { render(width: number): string[] }).render(80).join("\n")).join("\n");
+
+  it("never draws escape sequences from a delivered message, live or replayed", () => {
+    const payload = "before\u001b]52;c;eA==\u0007after";
+    const live = newView();
+    applyEvent(live, event(payload), envFor(live));
+    for (const out of [drawn(live.items), drawn(itemsFromMessages([{ role: "user", content: [{ type: "text", text: payload }] }] as never, {} as never, "/"))]) {
+      assert.match(out, /before/);
+      assert.ok(!out.includes("\u001b]52"));
+    }
+  });
+
+  for (const [when, staged, sent] of [["another client took the context first", "CTX", "why?"], ["the daemon added a context this controller had not heard of", undefined, "CTX\n\nwhy?"]] as const) {
+    it(`replaces the echo with pi's message when ${when}`, () => {
+      const view = newView();
+      echoUser(view, "why?", envFor(view), [], staged);
+      const effects = applyEvent(view, event(sent), envFor(view));
+      assert.equal(view.items.length, 1);
+      assert.equal(view.echoes.length, 0);
+      assert.equal(effects.rebuild, true);
+    });
+  }
+
+  it("takes the echo back by what was typed when the prompt is refused", () => {
+    const view = newView();
+    echoUser(view, "why?", envFor(view), [], "CTX");
+    assert.equal(dropEcho(view, "why?"), true);
+    assert.equal(view.items.length, 0);
   });
 });

@@ -4,7 +4,7 @@
 // editor and the switcher box. Up-arrow history merges the two by time.
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { writeFileAtomic } from "./util.ts";
+import { editorSafe, writeFileAtomic } from "./util.ts";
 
 export interface HistoryEntry {
   ts: number;
@@ -57,13 +57,13 @@ export function trimCommands(file: string, keep = 500): void {
 
 const SAME_SUBMISSION_MS = 5000;
 
-/** Texts oldest first: prompts and commands interleaved by time. */
+/** Texts oldest first: prompts and commands interleaved by time. Prompts come from the session file, which another app may have written. */
 export function mergeHistory(prompts: HistoryEntry[], commands: HistoryEntry[]): string[] {
-  // pi runs some slash commands as prompts, so they can be in both sources
-  const fresh = commands.filter(
-    (c) => !prompts.some((p) => p.text.trim() === c.text && Math.abs(p.ts - c.ts) <= SAME_SUBMISSION_MS),
-  );
-  return [...prompts, ...fresh]
+  // pi runs some slash commands as prompts, so they can be in both sources: matched on the raw text, and the typed entry wins
+  const fresh = prompts
+    .filter((p) => !commands.some((c) => p.text.trim() === c.text && Math.abs(p.ts - c.ts) <= SAME_SUBMISSION_MS))
+    .map((p) => ({ ts: p.ts, text: editorSafe(p.text) }));
+  return [...fresh, ...commands]
     .map((e, i) => ({ ...e, i }))
     .sort((a, b) => a.ts - b.ts || a.i - b.i)
     .map((e) => e.text);

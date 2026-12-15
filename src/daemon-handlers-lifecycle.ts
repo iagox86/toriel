@@ -24,6 +24,9 @@ import { cleanSource, errText } from "./util.ts";
 import { COMMAND_PROMPT_TYPE } from "./daemon-bridge.ts";
 import { deliverToSession } from "./daemon-handlers-bridge.ts";
 
+/** A staged context sits in memory and goes out with every sessions broadcast, so it is bounded. */
+const MAX_CONTEXT_BYTES = 256 * 1024;
+
 export async function handlePrompt(
   ctx: DaemonContext,
   cmd: Cmd<"prompt">,
@@ -81,17 +84,32 @@ export async function handlePrompt(
     await s.starting;
   }
   // A spawn's staged context (toriel's MCP server) rides along with the first prompt to reach the session: one run, context first.
-  // Merged before the held-queue check, so a prompt typed during a compaction carries the context when it is released.
-  let message = cmd.message;
-  if (s.stagedContext !== undefined) {
-    message = `${s.stagedContext}\n\n${cmd.message}`;
-    s.stagedContext = undefined;
-    log(`session ${s.id}: staged context delivered with the first prompt`);
-    ctx.hub.broadcastSessions();
+  // Not with a slash line: pi only reads a command at the very start, so the context waits for the next prompt.
+  const context = cmd.message.startsWith("/") ? undefined : s.stagedContext;
+  if (context === undefined) {
+    await deliverPrompt(ctx, s, cmd, socket, res);
+    return;
   }
+  // taken before the first await, so a second prompt cannot carry it too; given back when this one does not get through
+  s.stagedContext = undefined;
+  ctx.hub.broadcastSessions();
+  try {
+    await deliverPrompt(ctx, s, cmd, socket, res, context);
+    log(`session ${s.id}: staged context sent with the first prompt`);
+  } catch (err) {
+    s.stagedContext = context;
+    ctx.hub.broadcastSessions();
+    throw err;
+  }
+}
+
+/** The rest of a prompt once its session is known: hold it, or wake the session and send it, `context` ahead of the text. */
+async function deliverPrompt(ctx: DaemonContext, s: DaemonSession, cmd: Cmd<"prompt">, socket: net.Socket, res: Responder, context?: string): Promise<void> {
+  const message = context === undefined ? cmd.message : `${context}\n\n${cmd.message}`;
+  // checked here, so a prompt typed during a compaction carries the context when it is released
   if (s.held) {
     // a generated prompt held mid-compaction stays one (its images guard is the live path's: command refused with images)
-    s.held.push({ text: message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}) });
+    s.held.push({ text: message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}), ...(context === undefined ? {} : { staged: context }) });
     ctx.hub.announceQueue(s.id, heldQueueTexts(s.held));
     acknowledgeGoal(ctx, s);
     res(true, undefined, { disposition: "queued" });
@@ -234,6 +252,9 @@ export async function handleSpawn(
   }
   if (cmd.context !== undefined && cmd.sessionFile) {
     throw new Error("context is only taken by a new session (this one resumes a file)");
+  }
+  if (cmd.context !== undefined && Buffer.byteLength(cmd.context) > MAX_CONTEXT_BYTES) {
+    throw new Error(`context is too large (limit ${MAX_CONTEXT_BYTES / 1024} KB)`);
   }
   const preset = presetName !== undefined ? presetLoadSummary(ctx, presetName) : undefined;
   const existing = cmd.sessionFile
@@ -560,6 +581,10 @@ export function handleDetach(
   if (s?.attachedTo === socket) {
     s.attachedTo = undefined;
     ctx.hub.broadcastSessions();
+    // a dialog raised while attached went only here; unattached, anyone may answer it
+    if (s.pendingDialog && s.lastDialog) {
+      ctx.hub.sendToBystanders({ type: "ui_request", session: s.id, request: s.lastDialog }, socket);
+    }
   }
   res(true);
 }

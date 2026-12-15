@@ -102,6 +102,35 @@ describe("daemon: dialogs seen and answered from any controller (ticket 270)", (
     fs.rmSync(path.dirname(file), { recursive: true, force: true });
   });
 
+  it("a waiting dialog reaches the other controllers when the attached one detaches, without a second copy to observers", async () => {
+    harness = await startDaemon();
+    const { a, session } = await attachedSession(harness);
+    const b = await observer(harness);
+    const c = await harness.connect();
+    await c.request({ type: "list" });
+    await a.request({ type: "prompt", session, message: "/ask-select" });
+    await b.waitFor(isRequest("ask-select-1"));
+    await c.request({ type: "list" });
+    assert.equal(c.messages.some(isRequest("ask-select-1")), false);
+    await a.request({ type: "detach", session });
+    await c.waitFor(isRequest("ask-select-1"));
+    await b.request({ type: "list" });
+    assert.equal(b.messages.filter(isRequest("ask-select-1")).length, 1);
+  });
+
+  it("a waiting dialog reaches the other controllers when the attached one disconnects", async () => {
+    harness = await startDaemon();
+    const { a, session } = await attachedSession(harness);
+    const c = await harness.connect();
+    await c.request({ type: "list" });
+    await a.request({ type: "prompt", session, message: "/ask-select" });
+    await a.waitFor(isRequest("ask-select-1"));
+    await c.request({ type: "list" });
+    assert.equal(c.messages.some(isRequest("ask-select-1")), false);
+    a.close();
+    await c.waitFor(isRequest("ask-select-1"));
+  });
+
   it("an observer that connects while a dialog waits is sent it, and a dropped observer stops being sent anything", async () => {
     harness = await startDaemon();
     const { a, session } = await attachedSession(harness);

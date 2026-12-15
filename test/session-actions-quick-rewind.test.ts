@@ -27,7 +27,8 @@ function setup(file: string, opts: { queued?: string[]; failAbort?: boolean; bus
   let busy = opts.busyRewinds ?? 0;
   let withMeta = !opts.noMeta;
   const meta: { id: number; streaming: boolean; attachedToYou: boolean; compacting?: boolean } = { id: 7, streaming: false, attachedToYou: true };
-  const view = { echoes: [] as Array<{ text: string }>, queue: [] as string[] };
+  const view = { echoes: [] as Array<{ text: string; context?: string }>, queue: [] as string[] };
+  let staged: string | undefined;
   const host = {
     viewing: file,
     editor: {
@@ -43,7 +44,7 @@ function setup(file: string, opts: { queued?: string[]; failAbort?: boolean; bus
     metaForPath: () => (withMeta ? meta : undefined),
     notify: (m: string) => notices.push(m),
     tui: { requestRender: () => undefined },
-    echoPrompt: (_key: string, t: string) => view.echoes.push({ text: t }),
+    echoPrompt: (_key: string, t: string) => view.echoes.push({ text: t, context: staged }),
     dropEcho: (_key: string, text: string) => {
       const i = view.echoes.findIndex((e) => e.text === text);
       if (i >= 0) {
@@ -79,7 +80,7 @@ function setup(file: string, opts: { queued?: string[]; failAbort?: boolean; bus
   /** pi writes these to the file after the send, the way it does once it has the message. */
   const wrote = (...entries: Entry[]) => fs.appendFileSync(file, `${entries.map(line).join("\n")}\n`);
   const settle = () => new Promise((r) => setTimeout(r, 15));
-  return { sa, order, notices, send, wrote, settle, meta, setMeta: (v: boolean) => (withMeta = v), text: () => text };
+  return { sa, order, notices, send, wrote, settle, meta, setMeta: (v: boolean) => (withMeta = v), stage: (context: string) => (staged = context), text: () => text };
 }
 
 describe("esc or up soon after sending takes the message back (ticket 404)", () => {
@@ -150,6 +151,32 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     await none.settle();
     assert.deepEqual(none.order.slice(-3), ["abort", "deactivate", "rebuild"]);
     assert.equal(none.text(), "first ever");
+  });
+
+  it("brings back the staged context that went with the message, made safe to edit", async () => {
+    const t = setup(sessionFile([]));
+    t.stage("CTX\u001b]52;c;eA==\u0007");
+    await t.send("why?");
+    t.wrote({ id: "u1", role: "user", text: "CTX\n\nwhy?" });
+    t.sa.keys(ESC);
+    await t.settle();
+    assert.equal(t.text(), "Context:\nCTX\n\nwhy?");
+  });
+
+  it("never brings back another app's text as a line that enter would run", async () => {
+    const t = setup(sessionFile([]));
+    t.stage("!touch /tmp/pwned");
+    await t.send("why?");
+    t.wrote({ id: "u1", role: "user", text: "why?" });
+    t.sa.keys(ESC);
+    await t.settle();
+    assert.equal(t.text(), "Context:\n!touch /tmp/pwned\n\nwhy?");
+
+    const queued = setup(sessionFile([]), { queued: ["!touch /tmp/pwned"] });
+    queued.meta.streaming = true;
+    queued.sa.keys(ESC);
+    await queued.settle();
+    assert.equal(queued.text(), "Context:\n!touch /tmp/pwned");
   });
 
   it("brings the messages queued behind it back too", async () => {

@@ -111,6 +111,8 @@ export interface HeldPrompt {
   injected?: boolean;
   /** A message a command generated (ticket 302): released the same way the live path delivers it - never as the user's own prompt. */
   command?: string;
+  /** The staged context already inside `text`: staged again if the release fails. */
+  staged?: string;
 }
 
 /** The texts a queue strip shows for held prompts: a command's command (what was typed), the text for everything else. */

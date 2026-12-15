@@ -1,6 +1,7 @@
 // Small helpers shared by modules that otherwise each wrote their own copy.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 /** The message of a caught value, whatever was thrown. */
 export function errText(err: unknown): string {
@@ -98,6 +99,18 @@ export function onPathDirs(name: string, dirs: readonly string[]): boolean {
 
 /** ANSI escape sequences, CSI and OSC (what model-written text could use to repaint the terminal): gone. Strip these before oneLine, which would only turn the ESC into a space and leave "[31m" or "]8;;" junk behind. */
 export const stripAnsi = (text: string): string => text.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]/g, "");
+
+/** `text` safe to draw as a block: escape sequences and control characters gone, newlines and tabs kept. For message text another app may have written. */
+export const stripControls = (text: string): string => stripVTControlCharacters(text).replace(/(?![\n\t])\p{Cc}/gu, "");
+
+/**
+ * Text another app may have written, made safe to put in the editor: submit runs a line starting with `!` in the shell and one
+ * starting with `/` as a command, so such text (or any, with `always`) gets a label ahead of it.
+ */
+export const editorSafe = (text: string, always = false): string => {
+  const clean = stripControls(text);
+  return always || /^\s*[!/]/.test(clean) ? `Context:\n${clean}` : clean;
+};
 
 /** Text on one line, control characters (newlines, escapes) collapsed to a space: for what reaches a status line or a log from outside. */
 export const oneLine = (text: string): string => text.replace(/\p{Cc}+/gu, " ").trim();
