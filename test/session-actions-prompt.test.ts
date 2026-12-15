@@ -16,6 +16,7 @@ function fakeHost(responses: unknown[]) {
   let editorText = "";
   const host = {
     viewing: KEY,
+    views: new Map(),
     editor: {
       getText: () => editorText,
       setText: (t: string) => {

@@ -176,6 +176,8 @@ export class Bridge {
   private readonly toolsRun = new Map<number, number>(); // by session number, since the last post
   /** Prompts this bridge sent, so the user message pi echoes back is not posted a second time. */
   private readonly echoes: string[] = [];
+  /** The echoes sent into a session holding staged context: only these may come back with text ahead of them. */
+  private readonly stagedEchoes = new Set<string>();
   /** The commands whose generated prompt this bridge sent (`!init`; ticket 302): their command prompt is not posted again. */
   private readonly commandEchoes: string[] = [];
   /** Prompt pairs whose delivery is still undecided (held by a compaction: the release goes through either path), so the echo
@@ -1009,10 +1011,13 @@ export class Bridge {
       } else if (message?.role === "user" && /^\[scheduled /.test(text)) {
         await this.postLong(rec.roomId, `⏰ ${text.length > 300 ? `${text.slice(0, 300)}…` : text}`);
       } else if (message?.role === "user" && text) {
-        const echo = this.echoes.indexOf(text);
+        const exact = this.echoes.indexOf(text);
+        // a chat prompt into a staged session comes back with the context ahead of it
+        const echo = exact >= 0 ? exact : this.echoes.findIndex((e) => this.stagedEchoes.has(e) && text.endsWith(`\n\n${e}`));
         if (echo >= 0) {
-          this.echoes.splice(echo, 1);
-          this.forgetQueuedPartner("text", text); // the release of a queued pair went out as the fallback (review round 4)
+          const [spent] = this.echoes.splice(echo, 1);
+          this.stagedEchoes.delete(spent as string);
+          this.forgetQueuedPartner("text", spent as string); // the release of a queued pair went out as the fallback (review round 4)
         } else if (!text.startsWith("[") || parseLocalCommand(text)) {
           const local = parseLocalCommand(text);
           const mine = local ? this.shellCommands.indexOf(local.command) : -1;
@@ -1544,6 +1549,11 @@ export class Bridge {
     };
     try {
       this.echoes.push(text);
+      if (meta.staged && !text.startsWith("/")) {
+        this.stagedEchoes.add(text);
+      } else {
+        this.stagedEchoes.delete(text);
+      }
       if (this.echoes.length > 20) {
         this.echoes.shift();
       }
@@ -1578,6 +1588,7 @@ export class Bridge {
       }
     } catch (err) {
       forget(this.echoes, text);
+      this.stagedEchoes.delete(text);
       if (command !== undefined) {
         forget(this.commandEchoes, command);
       }

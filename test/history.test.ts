@@ -4,6 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { loadCommands, mergeHistory, recordCommand, trimCommands } from "../src/history.ts";
+import { rewindTargets } from "../src/rewind.ts";
 
 const tmpFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "toriel-hist-")), "sub", "history.jsonl");
 
@@ -52,6 +53,15 @@ describe("mergeHistory", () => {
 
   it("keeps the same command typed again much later", () => {
     const out = mergeHistory([{ ts: 1000, text: "/compact" }], [{ ts: 900_000, text: "/compact" }]);
-    assert.deepEqual(out, ["/compact", "/compact"]);
+    assert.deepEqual(out, ["Context:\n/compact", "/compact"]);
+  });
+
+  it("labels a session file's prompt that would run as a command, and leaves typed commands as they were", () => {
+    const f = tmpFile();
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    const message = { role: "user", content: "!rm -rf x\u001b[2J\n\nplease look" };
+    fs.writeFileSync(f, `${JSON.stringify({ type: "message", id: "u1", timestamp: new Date(10).toISOString(), message })}\n`);
+    const out = mergeHistory(rewindTargets(f), [{ ts: 20, text: "!ls" }]);
+    assert.deepEqual(out, ["Context:\n!rm -rf x\n\nplease look", "!ls"]);
   });
 });

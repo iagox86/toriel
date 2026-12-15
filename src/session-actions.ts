@@ -19,7 +19,7 @@ import { SessionCommands } from "./session-commands.ts";
 import { SESSION_COMMANDS } from "./commands.ts";
 import { checkSlash } from "./unknown-command.ts";
 import type { SessionView } from "./transcript.ts";
-import { errText } from "./util.ts";
+import { editorSafe, errText } from "./util.ts";
 
 const DOUBLE_ESC_MS = 600;
 /**
@@ -37,6 +37,8 @@ interface QuickRewindMemo {
   at: number;
   message: string;
   images: Outgoing["images"];
+  /** The staged context that went ahead of the message: the daemon has used it up, so it comes back with the text. */
+  context?: string;
   targetsBefore: number;
   /** The daemon request while the send is still in flight: quickRewind waits it out before acting. */
   sending?: Promise<unknown>;
@@ -241,7 +243,8 @@ export class SessionActions {
     this.quickRewinding = true;
     let queued: string[] = [];
     let restore: string | undefined;
-    const withImages = () => [sent.message, ...sent.images.map((image) => this.h.attachments.put(image))].join(" ");
+    const ahead = sent.context === undefined ? "" : `${editorSafe(sent.context, true)}\n\n`;
+    const withImages = () => ahead + [sent.message, ...sent.images.map((image) => this.h.attachments.put(image))].join(" ");
     try {
       // The send may still be in flight (a sleeping session takes seconds to spawn, and only then delivers): wait for it, so the
       // file read below shows what the delivery changed, and a child that is about to receive the message is not deactivated.
@@ -358,7 +361,8 @@ export class SessionActions {
     if (view) {
       view.queue = [];
     }
-    const text = queued.join("\n\n");
+    // made safe before the send: a refused one puts the text back in the box
+    const text = editorSafe(queued.join("\n\n"));
     try {
       await this.h.request({ type: "abort", session }, 15_000);
     } catch (err) {
@@ -407,7 +411,8 @@ export class SessionActions {
   }
 
   /** Put `lead` in the box ahead of whatever is typed there now, and say `notice`. */
-  private putBack(lead: string, notice: string, separator: string): void {
+  private putBack(text: string, notice: string, separator: string): void {
+    const lead = editorSafe(text); // queued and later messages may be another app's
     // the draft keeps its pastes as markers (setText alone would empty the paste store they point into, ticket 288)
     const draft = this.h.editor.saveDraft();
     if (draft.text.trim()) {
@@ -574,7 +579,7 @@ export class SessionActions {
         meta ? { type: "rewind", session: meta.id, entryId, ...(code ? { code } : {}) } : { type: "rewind", path: key, entryId, ...(code ? { code } : {}) },
       )) as { text: string; removed: number; code?: { restored: string[]; left: Array<{ path: string; why: string }> } };
       this.h.reloadView(key);
-      this.h.editor.setText(r.text);
+      this.h.editor.setText(editorSafe(r.text));
       this.h.notify(`rewound - ${r.removed} entries moved to trash${this.codeNotice(r.code)}`);
       void this.h.loadLocal();
     } catch (err) {
@@ -1117,7 +1122,8 @@ export class SessionActions {
       this.lastSend = undefined; // an unreadable file leaves the older window nothing to compare against: end that window too
       return undefined;
     }
-    this.lastSend = { key, at: Date.now(), message: out.message, images: out.images, targetsBefore };
+    const context = this.h.views.get(key)?.echoes.at(-1)?.context; // the echo this send just added
+    this.lastSend = { key, at: Date.now(), message: out.message, images: out.images, context, targetsBefore };
     return this.lastSend;
   }
 

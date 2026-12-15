@@ -4,6 +4,7 @@
 import type { Component } from "@earendil-works/pi-tui";
 import { truncateToWidth } from "@earendil-works/pi-tui";
 import { queued, spinner, dim } from "./theme.ts";
+import { stripControls } from "./util.ts";
 
 export interface Activity {
   /** What the agent is doing, e.g. "thinking". */
@@ -166,7 +167,7 @@ export function activityLines(state: ActivityState, width: number, now: number):
   const lines: string[] = [];
   const shown = state.queue.slice(0, MAX_QUEUED_LINES);
   for (const text of shown) {
-    lines.push(truncateToWidth(queued(`  queued: ${text.replace(/\s+/g, " ")}`), width));
+    lines.push(truncateToWidth(queued(`  queued: ${stripControls(text).replace(/\s+/g, " ")}`), width));
   }
   if (state.queue.length > shown.length) {
     lines.push(queued(`  queued: +${state.queue.length - shown.length} more`));

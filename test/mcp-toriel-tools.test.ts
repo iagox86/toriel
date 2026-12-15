@@ -75,6 +75,7 @@ describe("toriel mcp tools", () => {
       meta = watcher.sessions().find((s) => s.id === made.sessionId);
     }
     assert.equal(meta?.staged, true, "the session holds its context staged");
+    assert.equal(meta?.stagedContext, "CTX", "controllers get the text to show");
 
     await call("toriel_send_prompt", { session: made.sessionId, message: "hi" });
     const reply = await watcher.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && m.event.message?.role === "assistant");
@@ -90,6 +91,81 @@ describe("toriel mcp tools", () => {
     const reply = await watcher.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && m.event.message?.role === "assistant");
     assert.equal(reply.event.message.content[0].text, "echo: CTX");
     await watcher.waitFor((m) => m.type === "sessions" && m.sessions.some((s: Msg) => s.id === made.sessionId && !s.staged));
+  });
+
+  it("sends context and prompt together as the first message", async () => {
+    const watcher = await harness.connect();
+    await watcher.request({ type: "list" });
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-ask", context: "CTX", prompt: "why?" })).content[0].text);
+    assert.equal(made.staged, false);
+    const reply = await watcher.waitFor((m) => m.type === "event" && m.session === made.sessionId && m.event?.type === "message_end" && m.event.message?.role === "assistant");
+    assert.equal(reply.event.message.content[0].text, "echo: CTX\n\nwhy?");
+  });
+
+  it("refuses prompt together with run: true without creating a session", async () => {
+    const before = (await call("toriel_list_sessions")).content[0].text;
+    const res = await call("toriel_create_session", { cwd: harness.dir, context: "CTX", prompt: "why?", run: true });
+    assert.equal(res.isError, true);
+    assert.equal((await call("toriel_list_sessions")).content[0].text, before);
+  });
+
+  it("keeps the context for a retry when the prompt fails, and names the session that was created", async () => {
+    const res = await call("toriel_create_session", { cwd: harness.dir, name: "mcp-fail", context: "CTX", prompt: "reject-prompt" });
+    assert.equal(res.isError, true);
+    const id = Number(/session (\d+) was created but the prompt failed: .*prompt rejected/.exec(res.content[0].text)?.[1]);
+    const watcher = await harness.connect();
+    await watcher.request({ type: "list" });
+    await call("toriel_send_prompt", { session: id, message: "hi" });
+    const reply = await watcher.waitFor((m) => m.type === "event" && m.session === id && m.event?.type === "message_end" && m.event.message?.role === "assistant");
+    assert.equal(reply.event.message.content[0].text, "echo: CTX\n\nhi");
+  });
+
+  it("stages the context again when a prompt held during a compaction is refused on release", async () => {
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-held-fail", context: "CTX" })).content[0].text);
+    const watcher = await harness.connect();
+    await watcher.request({ type: "list" });
+    void port.request({ type: "compact", session: made.sessionId }).catch(() => {});
+    await watcher.waitFor((m) => m.type === "event" && m.session === made.sessionId && m.event?.type === "compaction_start");
+    const queued = await call("toriel_send_prompt", { session: made.sessionId, message: "reject-prompt" });
+    assert.equal(JSON.parse(queued.content[0].text).disposition, "queued");
+    await watcher.waitFor((m) => m.type === "sessions" && m.sessions.some((s: Msg) => s.id === made.sessionId && !s.staged));
+    await watcher.waitFor((m) => m.type === "event" && m.session === made.sessionId && m.event?.type === "compaction_end");
+    await watcher.waitFor((m) => m.type === "sessions" && m.sessions.some((s: Msg) => s.id === made.sessionId && s.staged === true));
+  });
+
+  it("leaves the context staged when the first prompt is a slash command", async () => {
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-slash", context: "CTX", prompt: "/tasks-clear" })).content[0].text);
+    assert.equal(made.staged, true);
+    const watcher = await harness.connect();
+    await watcher.request({ type: "list" });
+    await call("toriel_send_prompt", { session: made.sessionId, message: "hi" });
+    const reply = await watcher.waitFor((m) => m.type === "event" && m.session === made.sessionId && m.event?.type === "message_end" && m.event.message?.role === "assistant");
+    assert.equal(reply.event.message.content[0].text, "echo: CTX\n\nhi");
+  });
+
+  it("does not keep the input attach, so another controller can type", async () => {
+    const watcher = await harness.connect();
+    const attachedElsewhere = async (id: number): Promise<boolean> => {
+      await watcher.request({ type: "list" });
+      return watcher.sessions().find((s) => s.id === id)?.attachedElsewhere;
+    };
+    const plain = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-free" })).content[0].text);
+    assert.equal(await attachedElsewhere(plain.sessionId), false);
+    const asked = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-free-ask", prompt: "why?" })).content[0].text);
+    assert.equal(await attachedElsewhere(asked.sessionId), false);
+    await call("toriel_send_prompt", { session: plain.sessionId, message: "hi" });
+    assert.equal(await attachedElsewhere(plain.sessionId), false);
+  });
+
+  it("refuses an oversized context or a prompt that is not a string", async () => {
+    const before = (await call("toriel_list_sessions")).content[0].text;
+    const big = await call("toriel_create_session", { cwd: harness.dir, context: "x".repeat(256 * 1024 + 1) });
+    assert.equal(big.isError, true);
+    assert.match(big.content[0].text, /context is too large/);
+    const bad = await call("toriel_create_session", { cwd: harness.dir, prompt: 7 });
+    assert.equal(bad.isError, true);
+    assert.match(bad.content[0].text, /prompt must be a string/);
+    assert.equal((await call("toriel_list_sessions")).content[0].text, before);
   });
 
   it("drops staged context on request", async () => {

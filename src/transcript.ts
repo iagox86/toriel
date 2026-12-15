@@ -7,6 +7,7 @@ import { AssistantMessage, BashRow, CompactionRow, ToolRow, UserMessage } from "
 import { type ActivityState, reduceActivity } from "./activity.ts";
 import { messagesAdded } from "./drift.ts";
 import { repairFences } from "./fence-repair.ts";
+import { printable } from "./session-diff.ts";
 import { CHECK_TYPE } from "./checks.ts";
 import { BUDGET_WARNING_TYPE } from "./subagent-budget.ts";
 import { COMMAND_PROMPT_TYPE, checkReportOf, idleReminderOf, INJECT_TYPE, LOCAL_COMMAND_TYPE, promptCommandOf } from "./daemon-bridge.ts";
@@ -24,6 +25,7 @@ import { mdTheme } from "./pi-theme.ts";
 import { accent, attention, dim } from "./theme.ts";
 import { SKILL_LOADED_NOTICE } from "./shared.ts";
 import { skillNameFromPath } from "./skill-notice.ts";
+import { stripControls } from "./util.ts";
 
 interface ItemBase {
   /** Shown faint: the model no longer has it (before a compaction). */
@@ -122,6 +124,15 @@ export function noteRow(text: string): OtherItem {
   return { kind: "other", component: new Text(dim(`toriel: ${text}`), 1, 0) };
 }
 
+function printableLines(text: string): string {
+  return text.split("\n").map(printable).join("\n");
+}
+
+/** The context a session holds for its first prompt. It came from another app, so it is made safe to draw. */
+export function stagedRow(context: string): OtherItem {
+  return { kind: "other", component: new Text(dim(`toriel: staged context, sent with your first prompt\n\n${printableLines(context)}`), 1, 0) };
+}
+
 /** Why a turn that ended on the output-token limit shows nothing: the model spent it all (usually thinking). */
 export function lengthNotice(m: { usage?: { output?: number; reasoning?: number } }): string {
   const out = m.usage?.output;
@@ -142,7 +153,8 @@ export interface SessionView extends ActivityState {
   /** Deny reason typed inline on a select; answers the input dialog the package chains next. */
   pendingReason?: { text: string; at: number };
   /** Prompts shown on send, before pi echoed them back as user messages. */
-  echoes: Array<{ text: string; item: UserItem }>;
+  /** `text` is what pi will send back; `typed` is what the user sent (they differ when the staged `context` rode along). */
+  echoes: Array<{ text: string; typed: string; context?: string; item: UserItem }>;
   /** Rows toriel added about what it did (see noteRow); they are not in pi's history, so a reload puts them back at the end. */
   notes?: OtherItem[];
   /** What toriel did about a tool call (see attachCallNote), by toolCallId: kept here so a history reload can put each back on its call. */
@@ -212,11 +224,13 @@ export function reapplyCallNotes(items: Item[], callNotes: Map<string, string[]>
 }
 
 /** Show a just-sent prompt at once; pi's own user message later adopts it instead of adding a second. */
-export function echoUser(view: SessionView, text: string, env: Pick<EventEnv, "addItem">, images: ImageBlock[] = []): void {
-  const component = new UserMessage(repairFences(text), mdTheme, 1);
+export function echoUser(view: SessionView, text: string, env: Pick<EventEnv, "addItem">, images: ImageBlock[] = [], staged?: string): void {
+  // the daemon puts a staged context ahead of the first prompt, so the echo must too or pi's copy of the message would not match it
+  const context = view.echoes.length === 0 && !text.startsWith("/") ? staged : undefined;
+  const component = new UserMessage(repairFences(context === undefined ? text : `${printableLines(context)}\n\n${text}`), mdTheme, 1);
   component.images = images;
   const item: UserItem = { kind: "user", component };
-  view.echoes.push({ text: text.trim(), item });
+  view.echoes.push({ text: (context === undefined ? text : `${context}\n\n${text}`).trim(), typed: text.trim(), context, item });
   env.addItem(item);
   if (!view.activity) {
     view.activity = { label: "working", since: Date.now() };
@@ -226,7 +240,7 @@ export function echoUser(view: SessionView, text: string, env: Pick<EventEnv, "a
 
 /** The prompt never went through: take its echo back out. Returns false if there was none. */
 export function dropEcho(view: SessionView, text: string): boolean {
-  const i = view.echoes.findIndex((e) => e.text === text.trim());
+  const i = view.echoes.findIndex((e) => e.typed === text.trim());
   if (i === -1) {
     return false;
   }
@@ -300,6 +314,8 @@ export interface EventEffects {
   summary?: string;
   /** A user/assistant message finished: the session file was just written. */
   messageEnded?: boolean;
+  /** An item already on screen was replaced: the view must be mounted again. */
+  rebuild?: boolean;
 }
 
 /**
@@ -389,9 +405,17 @@ export function applyEvent(view: SessionView, ev: Record<string, unknown>, env: 
         const echoed = view.echoes.findIndex((e) => e.text === text);
         if (echoed !== -1) {
           view.echoes.splice(echoed, 1);
-        } else {
-          env.addItem(userItem(messageText(m), env.tui, imageBlocks(m)));
+          break;
         }
+        // a stale controller echoed a staged context another client consumed first, or missed one the daemon added
+        const stale = view.echoes.findIndex((e) => e.typed === text || (e.typed !== "" && text.endsWith(`\n\n${e.typed}`)));
+        if (stale === -1) {
+          env.addItem(userItem(messageText(m), env.tui, imageBlocks(m)));
+          break;
+        }
+        const [echo] = view.echoes.splice(stale, 1);
+        view.items[view.items.indexOf(echo.item)] = { ...userItem(messageText(m), env.tui, imageBlocks(m)), at: echo.item.at };
+        effects.rebuild = true;
       } else if (m?.role === "assistant") {
         const item = assistantItem(m as Record<string, unknown>);
         view.streaming = item;
@@ -504,7 +528,8 @@ interface BashExecutionMessage {
 }
 
 /** A user message as shown: a `!command` result as a command block, a message from another session labelled, anything else as typed. */
-function userItem(text: string, tui: TuiAltScreen, images: ImageBlock[] = []): UserItem | BashItem {
+function userItem(raw: string, tui: TuiAltScreen, images: ImageBlock[] = []): UserItem | BashItem {
+  const text = stripControls(raw);
   const local = parseLocalCommand(text);
   if (local) {
     return bashItem(local, tui);
@@ -518,23 +543,23 @@ function userItem(text: string, tui: TuiAltScreen, images: ImageBlock[] = []): U
 function injectItem(m: { customType?: string; content?: unknown; details?: unknown }, tui: TuiAltScreen): UserItem | BashItem | OtherItem {
   const command = promptCommandOf(m);
   if (command !== undefined) {
-    return commandPromptRow(command, messageText(m));
+    return commandPromptRow(stripControls(command), stripControls(messageText(m)));
   }
   // the idle goal reminder (ticket 361): what woke the agent, as one toriel line, not as a message the user wrote
   const reminder = idleReminderOf(m);
   if (reminder !== undefined) {
-    return noteRow(reminder);
+    return noteRow(stripControls(reminder));
   }
   // a check report (ticket 314): the agent reads the failures; the transcript shows which checks failed, in one toriel line
   const checks = checkReportOf(m);
   if (checks !== undefined) {
-    return noteRow(checks);
+    return noteRow(stripControls(checks));
   }
   if (m.customType === LOCAL_COMMAND_TYPE) {
     const d = m.details as { command?: unknown; output?: unknown; exitCode?: unknown; cancelled?: unknown } | undefined;
     if (typeof d?.command === "string") {
       return bashItem(
-        { command: d.command, output: typeof d.output === "string" ? d.output : "", exitCode: typeof d.exitCode === "number" ? d.exitCode : undefined, cancelled: d.cancelled === true },
+        { command: stripControls(d.command), output: typeof d.output === "string" ? stripControls(d.output) : "", exitCode: typeof d.exitCode === "number" ? d.exitCode : undefined, cancelled: d.cancelled === true },
         tui,
       );
     }

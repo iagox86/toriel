@@ -21,6 +21,11 @@ describe("activity", () => {
     assert.equal(s.activity, undefined);
   });
 
+  it("never draws escape sequences from a queued message", () => {
+    const out = activityLines({ queue: ["a\u001b]52;c;eA==\u0007b"] }, 80, 0).join("\n");
+    assert.ok(!out.includes("\u001b]52"));
+  });
+
   it("keeps the elapsed start when pi re-emits agent_start for a continued turn inside one run", () => {
     const s = fresh();
     const act = (): Activity | undefined => s.activity; // reads after TS narrows the settled assert to undefined

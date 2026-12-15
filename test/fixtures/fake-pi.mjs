@@ -394,6 +394,10 @@ async function handle(cmd) {
       return ok(cmd.id, "clear_queue", { steering, followUp: [] });
     }
     case "prompt": {
+      // a prompt pi refuses, for tests of what is kept when delivery fails
+      if (cmd.message.includes("reject-prompt")) {
+        return out({ type: "response", id: cmd.id, command: "prompt", success: false, error: "prompt rejected" });
+      }
       if (cmd.message === "/toriel-background") {
         ok(cmd.id, "prompt", { disposition: "handled" });
         return out({ type: "extension_ui_request", id: randomUUID(), method: "notify", message: "Moved to the background: j1 (fake)", notifyType: "info" });

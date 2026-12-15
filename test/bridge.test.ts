@@ -654,6 +654,31 @@ describe("the chat echo of a command prompt (ticket 302 review)", () => {
     assert.doesNotMatch(body, /interruption was accidental/, "and it shows the command, never the prompt");
   });
 
+  it("does not post a chat message back when a staged context went ahead of it", async () => {
+    const t = await setup();
+    const room = await openSession(t);
+    t.daemon.sessions([meta({ staged: true })]);
+    await t.bridge.idle();
+    t.chat.say(room.id, "hello");
+    await t.bridge.idle();
+    const sent = t.daemon.of("prompt")[0] as { message: string };
+    const before = t.chat.postsIn(room.id).length;
+    t.daemon.push({ type: "event", session: 1, event: { type: "message_end", message: { role: "user", content: `CTX\n\n${sent.message}` } } });
+    await t.bridge.idle();
+    assert.equal(t.chat.postsIn(room.id).length, before);
+  });
+
+  it("posts a typed message that only ends like a chat prompt sent with nothing staged", async () => {
+    const t = await setup();
+    const room = await openSession(t);
+    t.chat.say(room.id, "continue");
+    await t.bridge.idle();
+    const before = t.chat.postsIn(room.id).length;
+    t.daemon.push({ type: "event", session: 1, event: { type: "message_end", message: { role: "user", content: "new work\n\ncontinue" } } });
+    await t.bridge.idle();
+    assert.equal(t.chat.postsIn(room.id).length, before + 1);
+  });
+
   it("reads a queued reply (a compaction holds the queue) as not settled: one release spends one echo, its partner is pruned", async () => {
     const t = await setup();
     const room = await openSession(t);

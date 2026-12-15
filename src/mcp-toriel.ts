@@ -9,6 +9,7 @@ import { applySpawnGroup } from "./spawn-placement.ts";
 import type { DaemonPort } from "./bridge/daemon-client.ts";
 import { RpcError } from "./mcp-rpc.ts";
 import { META_MAX_BYTES, META_MAX_KEYS, metaProblem, type DaemonMessage, type SessionMeta } from "./shared.ts";
+import { errText } from "./util.ts";
 
 export interface ToolSpec {
   name: string;
@@ -43,7 +44,7 @@ export const TORIEL_TOOLS: ToolSpec[] = [
   {
     name: "toriel_create_session",
     description:
-      "Create a new toriel session. With `context`, the session is pre-populated: by default the context is held staged (the row says so) and is delivered with the first prompt anyone sends to the session; with run: true the agent starts working on the context right away. Optionally name it, place it in a group, and choose an agent profile, model or permission preset; start it in plan mode (it can only look until a plan is approved); stamp it with opaque `meta`; or supply the agent profile itself.",
+      "Create a new toriel session. With `prompt`, the agent starts on it at once. With `context` and no `prompt`, the context is held staged (the user sees it) and is delivered with the first prompt anyone sends to the session. With both, the agent gets the context followed by the prompt right away (a prompt starting with / runs as a command and leaves the context staged). run: true instead starts the agent on the context alone. Optionally name it, place it in a group, and choose an agent profile, model or permission preset; start it in plan mode (it can only look until a plan is approved); stamp it with opaque `meta`; or supply the agent profile itself.",
     inputSchema: {
       type: "object",
       properties: {
@@ -58,7 +59,8 @@ export const TORIEL_TOOLS: ToolSpec[] = [
         model: { type: "string", description: "Model as provider/id (optional)." },
         preset: { type: "string", description: "Permission preset to start the session on (optional)." },
         context: { type: "string", description: "Context to pre-populate the session with (optional)." },
-        run: { type: "boolean", description: "Run the context immediately instead of holding it staged (default false)." },
+        prompt: { type: "string", description: "First prompt, sent as soon as the session is up, after any `context` (optional)." },
+        run: { type: "boolean", description: "Run the context immediately instead of holding it staged (default false; not with `prompt`)." },
       },
       required: ["cwd"],
       additionalProperties: false,
@@ -74,7 +76,7 @@ export const TORIEL_TOOLS: ToolSpec[] = [
   {
     name: "toriel_send_prompt",
     description:
-      "Send a prompt to a session (starts it if it is sleeping). If the session holds staged context (from toriel_create_session), this first prompt carries it.",
+      "Send a prompt to a session (starts it if it is sleeping). If the session holds staged context (from toriel_create_session), this first prompt carries it (not a / command, which leaves it staged).",
     inputSchema: {
       type: "object",
       properties: {
@@ -184,6 +186,10 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
   const str = (args: Record<string, unknown>, key: string): string | undefined => (typeof args[key] === "string" && args[key] !== "" ? (args[key] as string) : undefined);
   const num = (args: Record<string, unknown>, key: string): number | undefined => (typeof args[key] === "number" ? (args[key] as number) : undefined);
 
+  // The daemon gives a spawn or a prompt the input attach; this server never types, so holding it would lock the user out
+  // and send permission dialogs where nobody answers them.
+  const detach = (session: number) => port.request({ type: "detach", session }).catch(() => undefined);
+
   async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
     switch (name) {
       case "toriel_list_sessions": {
@@ -216,6 +222,16 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
         if (str(args, "agent_path") !== undefined && str(args, "agent_profile") !== undefined) {
           return text("give agent_path or agent_profile, not both", true);
         }
+        if (args.prompt !== undefined && typeof args.prompt !== "string") {
+          return text("prompt must be a string", true);
+        }
+        if (args.context !== undefined && typeof args.context !== "string") {
+          return text("context must be a string", true);
+        }
+        const prompt = str(args, "prompt");
+        if (prompt !== undefined && args.run === true) {
+          return text("give either prompt or run: true, not both", true);
+        }
         const reply = (await port.request({
           type: "spawn",
           cwd,
@@ -236,7 +252,22 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
           applySpawnGroup(g, reply.uuid, group);
           saveGroups(g);
         }
-        return text({ sessionId: reply.sessionId, uuid: reply.uuid ?? null, staged: str(args, "context") !== undefined && args.run !== true });
+        if (prompt !== undefined) {
+          // the ordinary prompt path puts a staged context ahead of it, so both arrive as one message
+          try {
+            await port.request({ type: "prompt", session: reply.sessionId, message: prompt, source: "mcp" });
+          } catch (err) {
+            // the session exists now: name it, so the caller retries the prompt rather than creating another
+            return text(`session ${reply.sessionId} was created but the prompt failed: ${errText(err)}`, true);
+          } finally {
+            await detach(reply.sessionId);
+          }
+        } else {
+          await detach(reply.sessionId);
+        }
+        // a slash prompt leaves the context staged (the daemon does not merge into a command)
+        const staged = str(args, "context") !== undefined && args.run !== true && (prompt === undefined || prompt.startsWith("/"));
+        return text({ sessionId: reply.sessionId, uuid: reply.uuid ?? null, staged });
       }
       case "toriel_session_status": {
         const wantId = num(args, "session");
@@ -255,13 +286,17 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
         if (session === undefined || typeof args.message !== "string" || args.message.length === 0) {
           return text("session (number) and message are required", true);
         }
-        const reply = (await port.request({
-          type: "prompt",
-          session,
-          message: args.message,
-          source: "mcp",
-        })) as Record<string, unknown>;
-        return text(reply);
+        try {
+          const reply = (await port.request({
+            type: "prompt",
+            session,
+            message: args.message,
+            source: "mcp",
+          })) as Record<string, unknown>;
+          return text(reply);
+        } finally {
+          await detach(session);
+        }
       }
       case "toriel_read_history": {
         const session = num(args, "session");
@@ -330,7 +365,7 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
     try {
       return await callTool(spec.name, (callParams ?? {}) as Record<string, unknown>);
     } catch (err) {
-      return text(err instanceof Error ? err.message : String(err), true);
+      return text(errText(err), true);
     }
   };
 }

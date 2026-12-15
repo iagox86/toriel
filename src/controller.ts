@@ -95,6 +95,7 @@ import {
   newView,
   attachCallNote,
   noteRow,
+  stagedRow,
   type SessionView,
   showRawError,
 } from "./transcript.ts";
@@ -555,6 +556,7 @@ class Controller {
 
   private onSessions(metas: SessionMeta[]): void {
     this.sessionsLoaded = true;
+    const stagedBefore = this.viewing ? this.metaForPath(this.viewing)?.stagedContext : undefined;
     const wasStreaming = new Set([...this.sessions.values()].filter((m) => m.streaming).map((m) => m.id));
     this.sessions.clear();
     for (const meta of metas) {
@@ -590,6 +592,10 @@ class Controller {
     }
     if (this.switching.isOpen) {
       this.switching.refresh();
+    }
+    // staged, delivered or dropped while on screen
+    if (stagedBefore !== (this.viewing ? this.metaForPath(this.viewing)?.stagedContext : undefined)) {
+      this.rebuildChat();
     }
     this.renderChrome();
   }
@@ -1026,6 +1032,9 @@ class Controller {
       info.modified = Date.now();
     }
     if (key === this.viewing) {
+      if (effects.rebuild) {
+        this.rebuildChat();
+      }
       this.syncActivity();
       this.tui.requestRender();
     }
@@ -1057,7 +1066,7 @@ class Controller {
 
   echoPrompt(key: string, text: string, images: ImageBlock[] = []): void {
     const view = this.viewFor(key);
-    echoUser(view, text, { addItem: (item) => this.addItem(view, key, item) }, images);
+    echoUser(view, text, { addItem: (item) => this.addItem(view, key, item) }, images, this.metaForPath(key)?.stagedContext);
     if (key === this.viewing) {
       this.scroll.scrollToEnd();
       this.syncActivity();
@@ -1412,6 +1421,11 @@ class Controller {
     this.syncCommands();
     this.chatRoot.clear();
     const view = this.viewing ? this.views.get(this.viewing) : undefined;
+    const staged = this.viewing ? this.metaForPath(this.viewing)?.stagedContext : undefined;
+    // an echo already shows the context as part of the prompt
+    if (staged !== undefined && !view?.echoes.length) {
+      this.chatRoot.addChild(stagedRow(staged).component);
+    }
     if (view) {
       markLatestRun(view);
       for (const item of view.items) {

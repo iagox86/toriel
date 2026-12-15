@@ -14,7 +14,7 @@ function stale() {
   v.activity = { label: "working", since: 1 };
   v.queue = ["queued"];
   v.dialog = { id: "d", method: "confirm" } as never;
-  v.echoes = [{ text: "hi", item: item("echo") as never }];
+  v.echoes = [{ text: "hi", typed: "hi", item: item("echo") as never }];
   return v;
 }
 
