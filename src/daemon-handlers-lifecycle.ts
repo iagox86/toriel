@@ -83,6 +83,12 @@ export async function handlePrompt(
   if (s.starting) {
     await s.starting;
   }
+  // A hold a caller marked untrusted waits for a person: the desktop and the chat bridge release it with an ordinary
+  // prompt, an MCP client does not (it may be the client that made the hold, or another one). The source is what the
+  // caller says about itself, so this is intent, not a security boundary.
+  if (s.stagedUntrusted === true && cmd.source === "mcp") {
+    throw new Error("the session holds an untrusted prompt; a human reviews and sends it");
+  }
   // A spawn's staged context (toriel's MCP server) rides along with the first prompt to reach the session: one run, context first.
   // Not with a slash line: pi only reads a command at the very start, so the context waits for the next prompt.
   const context = cmd.message.startsWith("/") ? undefined : s.stagedContext;
@@ -91,25 +97,33 @@ export async function handlePrompt(
     return;
   }
   // taken before the first await, so a second prompt cannot carry it too; given back when this one does not get through
+  const untrusted = s.stagedUntrusted === true;
   s.stagedContext = undefined;
+  s.stagedUntrusted = undefined;
   ctx.hub.broadcastSessions();
   try {
-    await deliverPrompt(ctx, s, cmd, socket, res, context);
+    await deliverPrompt(ctx, s, cmd, socket, res, context, untrusted);
     log(`session ${s.id}: staged context sent with the first prompt`);
   } catch (err) {
     s.stagedContext = context;
+    // a hold that came back still holds an untrusted prompt, so the marking comes back with it
+    s.stagedUntrusted = untrusted ? true : undefined;
     ctx.hub.broadcastSessions();
     throw err;
   }
 }
 
-/** The rest of a prompt once its session is known: hold it, or wake the session and send it, `context` ahead of the text. */
-async function deliverPrompt(ctx: DaemonContext, s: DaemonSession, cmd: Cmd<"prompt">, socket: net.Socket, res: Responder, context?: string): Promise<void> {
+/**
+ * The rest of a prompt once its session is known: hold it, or wake the session and send it, `context` ahead of the text.
+ * `untrustedHold` says the `context` is a prompt a caller is holding for review, so a hold that outlives this call
+ * (a compaction's queue) goes back staged with its marking.
+ */
+async function deliverPrompt(ctx: DaemonContext, s: DaemonSession, cmd: Cmd<"prompt">, socket: net.Socket, res: Responder, context?: string, untrustedHold?: boolean): Promise<void> {
   const message = context === undefined ? cmd.message : `${context}\n\n${cmd.message}`;
   // checked here, so a prompt typed during a compaction carries the context when it is released
   if (s.held) {
     // a generated prompt held mid-compaction stays one (its images guard is the live path's: command refused with images)
-    s.held.push({ text: message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}), ...(context === undefined ? {} : { staged: context }) });
+    s.held.push({ text: message, images: cmd.images, ...(cmd.command && !cmd.images?.length ? { command: cmd.command } : {}), ...(context === undefined ? {} : { staged: context, ...(untrustedHold === true ? { stagedUntrusted: true } : {}) }) });
     ctx.hub.announceQueue(s.id, heldQueueTexts(s.held));
     acknowledgeGoal(ctx, s);
     res(true, undefined, { disposition: "queued" });
@@ -348,6 +362,10 @@ export async function handleSpawn(
           }
         } else {
           s.stagedContext = cmd.context;
+          if (cmd.untrustedContext === true) {
+            // the caller is holding this text for a human to review: nothing extra runs, the mark only says so where a person looks
+            s.stagedUntrusted = true;
+          }
           log(`session ${s.id}: spawn context held staged until the first prompt`);
         }
       }
@@ -444,6 +462,7 @@ export async function handleStageClear(
   }
   const had = s.stagedContext !== undefined;
   s.stagedContext = undefined;
+  s.stagedUntrusted = undefined;
   if (had) {
     ctx.hub.broadcastSessions();
   }

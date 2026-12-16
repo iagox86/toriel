@@ -44,7 +44,7 @@ export const TORIEL_TOOLS: ToolSpec[] = [
   {
     name: "toriel_create_session",
     description:
-      "Create a new toriel session. With `prompt`, the agent starts on it at once. With `context` and no `prompt`, the context is held staged (the user sees it) and is delivered with the first prompt anyone sends to the session. With both, the agent gets the context followed by the prompt right away (a prompt starting with / runs as a command and leaves the context staged). run: true instead starts the agent on the context alone. Optionally name it, place it in a group, and choose an agent profile, model or permission preset; start it in plan mode (it can only look until a plan is approved); stamp it with opaque `meta`; or supply the agent profile itself.",
+      "Create a new toriel session. With `prompt`, the agent starts on it at once. With `context` and no `prompt`, the context is held staged (the user sees it) and is delivered with the first prompt anyone sends to the session. With both, the agent gets the context followed by the prompt right away (a prompt starting with / runs as a command and leaves the context staged). run: true instead starts the agent on the context alone. untrustedPrompt: true holds a prompt you do not vouch for instead of running it: the prompt (with the context, when both are given) is held for human review and runs with the user's first prompt; nothing runs until then. Optionally name it, place it in a group, and choose an agent profile, model or permission preset; start it in plan mode (it can only look until a plan is approved); stamp it with opaque `meta`; or supply the agent profile itself.",
     inputSchema: {
       type: "object",
       properties: {
@@ -61,6 +61,7 @@ export const TORIEL_TOOLS: ToolSpec[] = [
         context: { type: "string", description: "Context to pre-populate the session with (optional)." },
         prompt: { type: "string", description: "First prompt, sent as soon as the session is up, after any `context` (optional)." },
         run: { type: "boolean", description: "Run the context immediately instead of holding it staged (default false; not with `prompt`)." },
+        untrustedPrompt: { type: "boolean", description: "Hold the prompt for human review instead of running it (default false): the prompt, with `context` when both are given, is held staged and runs with the user's first prompt; nothing runs until then. Not with `run: true`." },
       },
       required: ["cwd"],
       additionalProperties: false,
@@ -76,7 +77,7 @@ export const TORIEL_TOOLS: ToolSpec[] = [
   {
     name: "toriel_send_prompt",
     description:
-      "Send a prompt to a session (starts it if it is sleeping). If the session holds staged context (from toriel_create_session), this first prompt carries it (not a / command, which leaves it staged).",
+      "Send a prompt to a session (starts it if it is sleeping). If the session holds staged context (from toriel_create_session), this first prompt carries it (not a / command, which leaves it staged). A session holding an untrusted prompt refuses prompts from here: that hold waits for a person to review and send it.",
     inputSchema: {
       type: "object",
       properties: {
@@ -138,7 +139,7 @@ function sessionLine(m: SessionMeta, groups: Record<string, string | null>): str
     m.model,
     `cwd ${m.cwd}`,
     group ? `group ${group}` : undefined,
-    m.staged ? "staged context" : undefined,
+    m.staged ? (m.stagedUntrusted === true ? "untrusted prompt held" : "staged context") : undefined,
     m.meta ? `meta ${JSON.stringify(m.meta)}` : undefined,
     m.lastSettledAt !== undefined ? `settled ${m.settles ?? 0}x, last ${new Date(m.lastSettledAt).toISOString()}${m.lastSettleAborted ? " (aborted)" : ""}` : undefined,
     m.goal ? `goal: ${m.goal}` : undefined,
@@ -228,7 +229,26 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
         if (args.context !== undefined && typeof args.context !== "string") {
           return text("context must be a string", true);
         }
+        if (args.untrustedPrompt !== undefined && typeof args.untrustedPrompt !== "boolean") {
+          return text("untrustedPrompt must be true or false", true);
+        }
         const prompt = str(args, "prompt");
+        const context = str(args, "context");
+        const untrusted = args.untrustedPrompt === true;
+        if (untrusted) {
+          if (prompt === undefined && context === undefined) {
+            return text("untrustedPrompt: nothing to hold - give a prompt or a context", true);
+          }
+          if (args.run === true) {
+            return text("untrustedPrompt holds the prompt; not with run: true", true);
+          }
+        }
+        // what the session holds: an untrusted hold is the text delivery would have merged into one prompt, staged for review
+        const held = untrusted ? [context, prompt].filter((x) => x !== undefined).join("\n\n") : context;
+        if (untrusted && held?.startsWith("/")) {
+          // the hold goes out ahead of the user's prompt, so a leading / would let held text pick the command pi runs
+          return text("an untrusted hold cannot start with / - it would run as a command; strip it or send it yourself", true);
+        }
         if (prompt !== undefined && args.run === true) {
           return text("give either prompt or run: true, not both", true);
         }
@@ -244,7 +264,7 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
           ...(meta !== undefined ? { meta: meta as Record<string, string> } : {}),
           ...(str(args, "model") ? { model: str(args, "model") } : {}),
           ...(str(args, "preset") ? { preset: str(args, "preset") } : {}),
-          ...(str(args, "context") !== undefined ? { context: str(args, "context"), runContext: args.run === true } : {}),
+          ...(held !== undefined ? { context: held, runContext: args.run === true, ...(untrusted ? { untrustedContext: true } : {}) } : {}),
         })) as { sessionId: number; uuid?: string };
         const group = str(args, "group");
         if (group !== undefined && reply.uuid) {
@@ -252,7 +272,7 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
           applySpawnGroup(g, reply.uuid, group);
           saveGroups(g);
         }
-        if (prompt !== undefined) {
+        if (prompt !== undefined && !untrusted) {
           // the ordinary prompt path puts a staged context ahead of it, so both arrive as one message
           try {
             await port.request({ type: "prompt", session: reply.sessionId, message: prompt, source: "mcp" });
@@ -265,8 +285,8 @@ export function createTorielHandler(port: DaemonPort, onMessage?: (msg: DaemonMe
         } else {
           await detach(reply.sessionId);
         }
-        // a slash prompt leaves the context staged (the daemon does not merge into a command)
-        const staged = str(args, "context") !== undefined && args.run !== true && (prompt === undefined || prompt.startsWith("/"));
+        // a slash prompt leaves the context staged (the daemon does not merge into a command); an untrusted hold always is
+        const staged = held !== undefined && args.run !== true && (untrusted || prompt === undefined || prompt.startsWith("/"));
         return text({ sessionId: reply.sessionId, uuid: reply.uuid ?? null, staged });
       }
       case "toriel_session_status": {

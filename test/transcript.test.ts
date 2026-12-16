@@ -589,6 +589,16 @@ describe("staged context", () => {
     assert.ok(!out.includes("\u001b]52"));
   });
 
+  it("says a held text it was handed as untrusted needs review before it runs", () => {
+    const held = stagedRow("line one\n\u001b]52;c;eA==\u0007", true).component.render(80).join("\n");
+    assert.match(held, /toriel: UNTRUSTED \(via MCP\) - review, then send it with your first prompt/);
+    assert.match(held, /line one/);
+    assert.ok(!held.includes("staged context, sent with your first prompt"));
+    assert.ok(!held.includes("\u001b]52"), "the text is still made safe to draw");
+    const plain = stagedRow("CTX").component.render(80).join("\n");
+    assert.match(plain, /toriel: staged context, sent with your first prompt/);
+  });
+
   it("does not repeat the first prompt when pi sends it back with the context ahead of it", () => {
     const view = newView();
     echoUser(view, "why?", envFor(view), [], "CTX");

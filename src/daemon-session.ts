@@ -44,6 +44,8 @@ export interface DaemonSession {
   streaming: boolean;
   /** Context a spawn handed over to hold (toriel's MCP server): the first prompt to reach the session carries it first, stage_clear drops it. In memory only. */
   stagedContext?: string;
+  /** The staged context holds a prompt a caller is holding for human review (spawn's `untrustedContext`); the daemon refuses an mcp-sourced prompt while it holds. In memory only. */
+  stagedUntrusted?: boolean;
   /** Opaque pairs the creator stamped on the session (spawn's `meta`, toriel's MCP server). In memory only. */
   meta?: Record<string, string>;
   /** Runs settled so far, when the latest did, and whether it was an abort (SessionMeta.settles). In memory only. */
@@ -113,6 +115,8 @@ export interface HeldPrompt {
   command?: string;
   /** The staged context already inside `text`: staged again if the release fails. */
   staged?: string;
+  /** That context came back as an untrusted hold: it is staged again with the marking that says so. */
+  stagedUntrusted?: boolean;
 }
 
 /** The texts a queue strip shows for held prompts: a command's command (what was typed), the text for everything else. */

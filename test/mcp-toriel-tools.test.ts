@@ -179,6 +179,64 @@ describe("toriel mcp tools", () => {
     assert.equal(reply.event.message.content[0].text, "echo: hi", "the dropped context never reached the session");
   });
 
+  it("holds an untrusted prompt for review instead of running it", async () => {
+    const watcher = await harness.connect();
+    await watcher.request({ type: "list" });
+    const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-untrusted", context: "CTX", prompt: "why?", untrustedPrompt: true })).content[0].text);
+    assert.equal(made.staged, true, "the caller's prompt is held, not run");
+    await watcher.waitFor((m) => m.type === "sessions" && m.sessions.some((s: Msg) => s.id === made.sessionId && s.staged === true));
+    const meta = watcher.sessions().find((s) => s.id === made.sessionId);
+    assert.equal(meta?.stagedUntrusted, true, "the session says the hold came in as untrusted");
+    assert.equal(meta?.stagedContext, "CTX\n\nwhy?", "what is held is the text delivery would have merged");
+    assert.equal(meta?.settles, undefined, "nothing has run");
+    assert.deepEqual(
+      watcher.messages.filter((m) => m.session === made.sessionId && m.type === "event" && m.event?.type === "message_end"),
+      [],
+      "no prompt reached the agent",
+    );
+
+    // an MCP prompt may not fire a hold: a human does, with an ordinary prompt (no mcp source)
+    const refused = await call("toriel_send_prompt", { session: made.sessionId, message: "ok" });
+    assert.equal(refused.isError, true, "the hold is not released by an MCP prompt");
+    assert.match(refused.content[0].text as string, /untrusted/);
+    await watcher.request({ type: "prompt", session: made.sessionId, message: "ok" });
+    const reply = await watcher.waitFor((m) => m.type === "event" && m.session === made.sessionId && m.event?.type === "message_end" && m.event.message?.role === "assistant");
+    assert.equal(reply.event.message.content[0].text, "echo: CTX\n\nwhy?\n\nok", "the user's first prompt sends what was held");
+    await watcher.waitFor((m) => m.type === "sessions" && !m.sessions.some((s: Msg) => s.id === made.sessionId && s.staged === true));
+
+    // a hold with no context holds the prompt alone
+    const only = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-untrusted-only", prompt: "why?", untrustedPrompt: true })).content[0].text);
+    assert.equal(only.staged, true);
+    await watcher.request({ type: "list" });
+    assert.equal(watcher.sessions().find((s) => s.id === only.sessionId)?.stagedContext, "why?");
+
+    // a hold with no prompt holds the context alone, still marked
+    const ctxOnly = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-untrusted-ctx", context: "CTX", untrustedPrompt: true })).content[0].text);
+    assert.equal(ctxOnly.staged, true);
+    await watcher.request({ type: "list" });
+    const ctxMeta = watcher.sessions().find((s) => s.id === ctxOnly.sessionId);
+    assert.equal(ctxMeta?.stagedContext, "CTX");
+    assert.equal(ctxMeta?.stagedUntrusted, true);
+  });
+
+  it("refuses untrustedPrompt with run: true, with nothing to hold, and when it is not a boolean", async () => {
+    const before = (await call("toriel_list_sessions")).content[0].text;
+    const withRun = await call("toriel_create_session", { cwd: harness.dir, context: "CTX", prompt: "why?", untrustedPrompt: true, run: true });
+    assert.equal(withRun.isError, true);
+    assert.equal(withRun.content[0].text, "untrustedPrompt holds the prompt; not with run: true");
+    const empty = await call("toriel_create_session", { cwd: harness.dir, untrustedPrompt: true });
+    assert.equal(empty.isError, true);
+    assert.equal(empty.content[0].text, "untrustedPrompt: nothing to hold - give a prompt or a context");
+    const bad = await call("toriel_create_session", { cwd: harness.dir, context: "CTX", untrustedPrompt: "true" });
+    assert.equal(bad.isError, true);
+    assert.equal(bad.content[0].text, "untrustedPrompt must be true or false");
+    // a hold starting with / would run as a command when the user fires it: refused before any session exists
+    const slash = await call("toriel_create_session", { cwd: harness.dir, prompt: "/compact", untrustedPrompt: true });
+    assert.equal(slash.isError, true);
+    assert.match(slash.content[0].text as string, /cannot start with \//);
+    assert.equal((await call("toriel_list_sessions")).content[0].text, before, "no session was created for any of them");
+  });
+
   it("places the session in a group and lists it", async () => {
     const made = JSON.parse((await call("toriel_create_session", { cwd: harness.dir, name: "mcp-group", group: "MCPSandbox" })).content[0].text);
     assert.equal(loadGroups().assignments[made.uuid], "MCPSandbox");
