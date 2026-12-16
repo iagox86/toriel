@@ -22,6 +22,7 @@ import { piAgentDir } from "./pi-dir.ts";
 import { resourceArgs, SESSION_TOOLS, SPAWN_TOOLS, TOOL_SEARCH, TORIEL_TOOLS } from "./resources.ts";
 import { lineageArgs, loadLineage, parentMap, subagentDepth } from "./lineage.ts";
 import { sessionIdOfFile } from "./session-file.ts";
+import { readTrustStore, trustArgs } from "./subagent-cwd.ts";
 import { mayDelegate, type SubagentLimits } from "./subagents.ts";
 import { profileOfSession, saveSessionAgent } from "./session-agents.ts";
 import { coveringProfiles } from "./profile-suggest.ts";
@@ -84,6 +85,9 @@ export interface StartOptions {
   model?: string;
   /** Started by another session's toriel_agent call: its lineage is recorded only after it is up, so the start says so (ticket 232). */
   subagent?: boolean;
+  /** The cwd of the session that started this subagent, when there is one: a child in that checkout root or a verified
+   * linked worktree of it may start project-trusted (pi's --approve, ticket 430; the conditions are on `trustArgs`). */
+  parentCwd?: string;
 }
 
 
@@ -242,6 +246,13 @@ export class ChildManager {
     const wanted = opts.forkPath ? undefined : (opts.sessionFile ?? s.sessionFile);
     const useFile = wanted && fs.existsSync(wanted) ? wanted : undefined;
     const args: string[] = [];
+    if (opts.parentCwd !== undefined) {
+      try {
+        args.push(...trustArgs(s.cwd, opts.parentCwd, readTrustStore(piAgentDir())));
+      } catch (err) {
+        log(`no --approve for the subagent in ${s.cwd}: ${errText(err)}`);
+      }
+    }
     if (opts.forkPath) {
       args.push("--fork", opts.forkPath);
     } else if (useFile) {

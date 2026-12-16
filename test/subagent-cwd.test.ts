@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { sharedGitDir, validateSubagentCwd } from "../src/subagent-cwd.ts";
+import { isTrustCheckout, readTrustStore, savedTrust, sharedGitDir, trustArgs, validateSubagentCwd } from "../src/subagent-cwd.ts";
 
 /** A temp tree with a main checkout, a subdir of it, a linked worktree of it,
  * and a sibling repo. Returns the worktree's main checkout path. */
@@ -93,5 +93,105 @@ describe("validateSubagentCwd", () => {
     const file = path.join(f.root, "file");
     fs.writeFileSync(file, "x");
     assert.ok(!validateSubagentCwd(file, f.main).ok);
+  });
+});
+
+/** `fixture()` with the back-pointer `git worktree add` writes, and the main checkout saved as trusted. */
+function trustFixture() {
+  const f = fixture();
+  const root = fs.realpathSync(f.root);
+  const main = path.join(root, "main");
+  const worktree = path.join(root, "wt-main");
+  const gitdir = path.join(main, ".git", "worktrees", "wt");
+  fs.writeFileSync(path.join(gitdir, "gitdir"), `${worktree}/.git\n`);
+  return { ...f, root, main, worktree, gitdir, subdir: path.join(main, "docs"), trust: { [main]: true } };
+}
+
+describe("savedTrust", () => {
+  it("takes the decision of the nearest directory, skipping null entries", () => {
+    assert.equal(savedTrust({ "/a": true }, "/a/b/c"), true);
+    assert.equal(savedTrust({ "/a": true, "/a/b": false }, "/a/b/c"), false);
+    assert.equal(savedTrust({ "/a": false, "/a/b": null }, "/a/b"), false);
+    assert.equal(savedTrust({ "/a/b": true }, "/a"), undefined);
+  });
+});
+
+describe("readTrustStore", () => {
+  it("reads no decisions from a missing file and rejects a malformed one", () => {
+    const f = fixture();
+    assert.deepEqual(readTrustStore(f.root), {});
+    fs.writeFileSync(path.join(f.root, "trust.json"), '{"/a": "yes"}');
+    assert.throws(() => readTrustStore(f.root), /invalid trust store/);
+  });
+});
+
+describe("isTrustCheckout", () => {
+  it("accepts the parent's checkout root and a registered worktree of it, not a nested directory", () => {
+    const f = trustFixture();
+    assert.ok(isTrustCheckout(f.main, f.main));
+    assert.ok(isTrustCheckout(f.worktree, f.main));
+    assert.ok(!isTrustCheckout(f.subdir, f.main), "a subdirectory");
+    fs.mkdirSync(path.join(f.subdir, ".git"));
+    assert.ok(!isTrustCheckout(f.subdir, f.main), "a nested clone");
+    assert.ok(!isTrustCheckout(f.sibling, f.main), "another repository");
+  });
+
+  it("rejects a symlinked .git", () => {
+    const f = trustFixture();
+    const dotGit = path.join(f.worktree, ".git");
+    fs.renameSync(dotGit, `${dotGit}-real`);
+    fs.symlinkSync(`${dotGit}-real`, dotGit);
+    assert.ok(!isTrustCheckout(f.worktree, f.main));
+  });
+
+  it("rejects a gitdir outside the shared worktrees directory", () => {
+    const f = trustFixture();
+    const forged = path.join(f.worktree, "forged", "worktrees", "wt");
+    fs.mkdirSync(forged, { recursive: true });
+    fs.writeFileSync(path.join(forged, "commondir"), `${f.main}/.git\n`);
+    fs.writeFileSync(path.join(forged, "gitdir"), `${f.worktree}/.git\n`);
+    fs.writeFileSync(path.join(f.worktree, ".git"), `gitdir: ${forged}\n`);
+    assert.ok(!isTrustCheckout(f.worktree, f.main));
+  });
+
+  it("rejects a .git file borrowing another worktree's gitdir (back-pointer mismatch)", () => {
+    const f = trustFixture();
+    const forged = path.join(f.root, "forged");
+    fs.mkdirSync(forged);
+    fs.writeFileSync(path.join(forged, ".git"), `gitdir: ${f.gitdir}\n`);
+    assert.ok(!isTrustCheckout(forged, f.main));
+  });
+});
+
+describe("trustArgs", () => {
+  it("trusts a subagent in the trusted parent's checkout or a worktree of it", () => {
+    const f = trustFixture();
+    assert.deepEqual(trustArgs(f.main, f.main, f.trust), ["--approve"]);
+    assert.deepEqual(trustArgs(f.worktree, f.main, f.trust), ["--approve"]);
+    assert.deepEqual(trustArgs(f.worktree, f.main, { [f.root]: true }), ["--approve"], "trust saved on a parent folder");
+  });
+
+  it("never overrides a declined trust, and passes nothing without a saved decision", () => {
+    const f = trustFixture();
+    assert.deepEqual(trustArgs(f.worktree, f.main, {}), []);
+    assert.deepEqual(trustArgs(f.worktree, f.main, { [f.root]: true, [f.main]: false }), [], "the parent is declined");
+    assert.deepEqual(trustArgs(f.worktree, f.main, { [f.main]: true, [f.worktree]: false }), [], "the worktree is declined");
+  });
+
+  it("passes nothing when the child tree has a .pi directory", () => {
+    const f = trustFixture();
+    fs.mkdirSync(path.join(f.worktree, ".pi"));
+    assert.deepEqual(trustArgs(f.worktree, f.main, f.trust), []);
+  });
+
+  it("judges a `link/..` path by the directory it really names, not by its text", () => {
+    const f = trustFixture();
+    const link = path.join(f.worktree, "link");
+    fs.symlinkSync(f.subdir, link);
+    // not path.join, which would collapse the `..` here in the test
+    const sneaky = `${link}/..`;
+    assert.deepEqual(trustArgs(sneaky, f.main, f.trust), ["--approve"], "resolves to the main checkout");
+    fs.mkdirSync(path.join(f.main, ".pi"));
+    assert.deepEqual(trustArgs(sneaky, f.main, f.trust), []);
   });
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { type Client, type Harness, type Msg, startDaemon } from "./helpers.ts";
@@ -451,6 +452,77 @@ describe("daemon: subagents", () => {
     const { c, uuid } = await parentSession(h);
     const gone = path.join(h.dir, "no-such-dir");
     await assert.rejects(spawn(c, uuid, { cwd: gone }), (err: Error) => err.message.includes(gone));
+  });
+
+  it("starts a subagent in a worktree of the parent's trusted repo project-trusted, and no other session (ticket 430)", async () => {
+    const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-trust-agent-"));
+    harness = await startDaemon({ PI_CODING_AGENT_DIR: agentDir });
+    const h = harness;
+    const saveTrust = (decision: boolean) => fs.writeFileSync(path.join(agentDir, "trust.json"), JSON.stringify({ [fs.realpathSync(h.dir)]: decision }));
+    saveTrust(true);
+    // the parent's own directory is the main checkout of a repo, so a linked worktree of it is a valid subagent cwd
+    fs.mkdirSync(path.join(h.dir, ".git"), { recursive: true });
+    const { c, uuid } = await parentSession(h);
+    // a fresh worktree outside the parent's directory, registered as `git worktree add` does, with no trust decision of its own
+    const wt = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "toriel-trust-wt-")));
+    const gitdir = path.join(h.dir, ".git", "worktrees", "wt");
+    fs.mkdirSync(gitdir, { recursive: true });
+    fs.writeFileSync(path.join(gitdir, "commondir"), `${fs.realpathSync(path.join(h.dir, ".git"))}\n`);
+    fs.writeFileSync(path.join(gitdir, "gitdir"), `${path.join(wt, ".git")}\n`);
+    fs.writeFileSync(path.join(wt, ".git"), `gitdir: ${gitdir}\n`);
+    const subdir = fs.realpathSync(fs.mkdtempSync(path.join(h.dir, "inside-")));
+    const argvOf = (session: number): string[] =>
+      JSON.parse(fs.readFileSync(`${c.sessions().find((x) => x.id === session)?.sessionFile}.argv.json`, "utf8")) as string[];
+    const named = (what: string): Msg => c.sessions().find((x) => (x.sessionName as string | undefined)?.startsWith(`worker: ${what}`)) as Msg;
+    const approved = async (dir: string, what: string): Promise<boolean> => {
+      const r = await spawn(c, uuid, { description: what, cwd: dir });
+      assert.equal(r.state, "done");
+      await until(() => named(what)?.id !== undefined);
+      return argvOf(named(what).id as number).includes("--approve");
+    };
+    try {
+      assert.ok(await approved(wt, "worktree"), "a subagent in a worktree starts project-trusted");
+      assert.ok(!(await approved(subdir, "subdir")), "a nested directory does not");
+      saveTrust(false);
+      assert.ok(!(await approved(wt, "declined")), "a declined trust is not overridden");
+      saveTrust(true);
+      fs.mkdirSync(path.join(wt, ".pi"));
+      assert.ok(!(await approved(wt, "dotpi")), "a tree with .pi is left to pi's own trust flow");
+      fs.rmSync(path.join(wt, ".pi"), { recursive: true });
+      const mine = await c.request({ type: "spawn", cwd: wt });
+      await c.waitFor((m) => m.type === "history" && m.session === mine.sessionId);
+      assert.ok(!argvOf(mine.sessionId as number).includes("--approve"), "a session the user starts is untouched");
+      const parent = c.sessions().find((x) => x.sessionId === uuid);
+      assert.ok(!argvOf(parent?.id as number).includes("--approve"), "nor is the parent that spawned them");
+    } finally {
+      fs.rmSync(wt, { recursive: true, force: true });
+      fs.rmSync(agentDir, { recursive: true, force: true });
+    }
+  });
+
+  it("runs a subagent spawned at `link/..` in the directory the kernel resolves, and judges trust there", async () => {
+    const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-trust-agent-"));
+    harness = await startDaemon({ PI_CODING_AGENT_DIR: agentDir });
+    const h = harness;
+    const dir = fs.realpathSync(h.dir);
+    fs.writeFileSync(path.join(agentDir, "trust.json"), JSON.stringify({ [dir]: true }));
+    fs.mkdirSync(path.join(dir, ".git"), { recursive: true });
+    const { c, uuid } = await parentSession(h);
+    // the text of `<dir>/link/..` names the clean, trusted checkout; the kernel lands in `<dir>/evil`
+    const evil = path.join(dir, "evil");
+    fs.mkdirSync(path.join(evil, "sub"), { recursive: true });
+    fs.symlinkSync(path.join(evil, "sub"), path.join(dir, "link"));
+    try {
+      const r = await spawn(c, uuid, { description: "dotdot", cwd: `${dir}/link/..` });
+      assert.equal(r.state, "done");
+      const named = () => c.sessions().find((x) => x.sessionName?.startsWith("worker: dotdot"));
+      await until(() => named()?.id !== undefined);
+      assert.equal(named()?.cwd, evil);
+      const argv = JSON.parse(fs.readFileSync(`${named()?.sessionFile}.argv.json`, "utf8")) as string[];
+      assert.ok(!argv.includes("--approve"));
+    } finally {
+      fs.rmSync(agentDir, { recursive: true, force: true });
+    }
   });
 
   it("marks a finished subagent delivered, then deletes it after the grace window: file in the trash, link cut, result still readable", async () => {

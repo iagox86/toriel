@@ -6,6 +6,7 @@
 // subagents.ts; this file starts, watches and stops the sessions.
 import * as fs from "node:fs";
 import type * as net from "node:net";
+import * as path from "node:path";
 import { findAgent, type AgentProfile, projectProfileWidens, withResolvedModel } from "./agents.ts";
 import { SEED_GRANTS } from "./seed-grants.ts";
 import { validateSubagentCwd } from "./subagent-cwd.ts";
@@ -465,8 +466,18 @@ export class SubagentManager {
     };
     // fail before the record exists rather than leaving the child on a dead directory; a child's scope root is its
     // cwd, so it must be inside the parent's cwd or a linked worktree of the same repo (delegating never widens)
-    if (cmd.cwd !== undefined) {
-      const check = validateSubagentCwd(cmd.cwd, parent.cwd);
+    // resolved once, by the kernel's rules (native: `link/..` is the link target's parent, not the text's), so the
+    // directory that is checked here is the one the child runs in
+    let childCwd = cmd.cwd;
+    if (childCwd !== undefined) {
+      if (path.isAbsolute(childCwd)) {
+        try {
+          childCwd = fs.realpathSync.native(childCwd);
+        } catch {
+          // left as given: validateSubagentCwd below reports why it cannot be used
+        }
+      }
+      const check = validateSubagentCwd(childCwd, parent.cwd);
       if (!check.ok) {
         throw new Error(check.error);
       }
@@ -496,7 +507,7 @@ export class SubagentManager {
       const parentRec = this.book.byChild(parentUuid);
       const parentLeft = parentRec ? Math.max(0, parentRec.budget - parentRec.tokens) : undefined;
       const budget = childBudget(base.budget, this.limits, parentLeft);
-      child = ctx.registry.create(cmd.cwd ?? parent.cwd);
+      child = ctx.registry.create(childCwd ?? parent.cwd);
       // claimed here, synchronously with the record: the book needs the final name, and parallel calls must not share one
       name = ctx.naming.claim(child, `${base.name}: ${cmd.description}`.slice(0, 60), { source: "subagent" }) as string;
       rec = this.book.add({
@@ -517,7 +528,7 @@ export class SubagentManager {
     }
     log(`subagent #${rec.handle} (${base.name}) started for ${parentName}: ${cmd.description}`);
     try {
-      await ctx.children.start(child, { agent: profile, subagent: true, name, forkPath: cmd.context === "fork" ? parent.sessionFile : undefined });
+      await ctx.children.start(child, { agent: profile, subagent: true, name, parentCwd: parent.cwd, forkPath: cmd.context === "fork" ? parent.sessionFile : undefined });
       ctx.naming.applyInBackground(child);
       if (rec.state !== "running") {
         // stopped while it was starting: the process that just came up has no task and no lineage, so it goes
