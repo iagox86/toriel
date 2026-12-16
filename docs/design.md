@@ -424,6 +424,13 @@ state when the daemon was first built.
   from the active leaf for the latest `session_info`, and a fork's file starts as a COPY of its parent's, so
   until the fork's own entry lands pi reports the PARENT's name. A write that was never read back is how
   forks ended up with the parent's name (156). All names go through `DaemonNaming` (see "Naming" below).
+- Subagent project trust (ticket 430) lasts one process: only the `agent_spawn` path threads `parentCwd`, so
+  `/clear`, `/reload`, wake and parked respawn start the subagent without `--approve`. Parked deliberately;
+  revisit if it bites.
+- Known limit (ticket 430): the absence of `.pi` is checked at spawn, and pi reads `.pi` later. When the
+  child's directory is one another process can write (the parent's checkout, or a linked worktree shared
+  with a sibling subagent), a process running in parallel can create `.pi/extensions` in between and the
+  `--approve` child loads it. Not closed.
 - Mouse: with mouse reporting on, middle-click arrives as a TuiMouseEvent;
   primary selection must be fetched via xclip (X11) / wl-paste (Wayland).
   Highlight-copy: implement selection like pi does (copy-on-select /
