@@ -15,6 +15,8 @@ export interface SubagentLimits {
   budget: number;
   /** A running subagent that has produced no event for this long is stopped (ms; 0 = never). A pending permission dialog does not count as quiet. */
   idleMs: number;
+  /** A running subagent silent this long (ms) gets its parent one early notice first, so it can stop or nudge it before the watchdog does (0 = no notice). */
+  noticeMs: number;
   /** A running background subagent is stopped after this long in all (ms; 0 = never). Foreground ones have a caller who can stop them. */
   maxMs: number;
 }
@@ -25,7 +27,15 @@ export const DEFAULT_IDLE_MS = 15 * 60_000;
 /** `maxDepth` may be raised, but never past this. */
 export const HARD_MAX_DEPTH = 2;
 
-export const DEFAULT_SUBAGENT_LIMITS: SubagentLimits = { maxDepth: 1, maxConcurrent: 3, maxSpawnsPerParent: 20, budget: 150_000, idleMs: DEFAULT_IDLE_MS, maxMs: 0 };
+export const DEFAULT_SUBAGENT_LIMITS: SubagentLimits = { maxDepth: 1, maxConcurrent: 3, maxSpawnsPerParent: 20, budget: 150_000, idleMs: DEFAULT_IDLE_MS, noticeMs: DEFAULT_IDLE_MS / 2, maxMs: 0 };
+
+/** The notice threshold when the settings do not say: half the idle limit, never less than a minute. */
+function noticeMsFor(idleMs: number): number {
+  if (idleMs <= 0) {
+    return 0;
+  }
+  return Math.max(60_000, Math.floor(idleMs / 2));
+}
 
 /** How long a finished subagent stays in the switcher before it is deleted (the trash keeps its file). */
 export const DEFAULT_KEEP_MS = 30 * 60_000;
@@ -44,17 +54,20 @@ export interface SubagentSettings {
   subagentBudgetTokens?: number;
   subagentKeepMinutes?: number;
   subagentIdleMinutes?: number;
+  subagentIdleNoticeMinutes?: number;
   subagentMaxMinutes?: number;
 }
 
 /** The built-in limits with the settings applied; depth is held to HARD_MAX_DEPTH. */
 export function subagentLimitsFrom(s: SubagentSettings): SubagentLimits {
+  const idleMs = s.subagentIdleMinutes !== undefined ? s.subagentIdleMinutes * 60_000 : DEFAULT_SUBAGENT_LIMITS.idleMs;
   return {
     maxDepth: Math.min(s.subagentMaxDepth ?? DEFAULT_SUBAGENT_LIMITS.maxDepth, HARD_MAX_DEPTH),
     maxConcurrent: s.subagentMaxConcurrent ?? DEFAULT_SUBAGENT_LIMITS.maxConcurrent,
     maxSpawnsPerParent: s.subagentMaxSpawns ?? DEFAULT_SUBAGENT_LIMITS.maxSpawnsPerParent,
     budget: s.subagentBudgetTokens ?? DEFAULT_SUBAGENT_LIMITS.budget,
-    idleMs: s.subagentIdleMinutes !== undefined ? s.subagentIdleMinutes * 60_000 : DEFAULT_SUBAGENT_LIMITS.idleMs,
+    idleMs,
+    noticeMs: s.subagentIdleNoticeMinutes !== undefined ? s.subagentIdleNoticeMinutes * 60_000 : noticeMsFor(idleMs),
     maxMs: s.subagentMaxMinutes !== undefined ? s.subagentMaxMinutes * 60_000 : DEFAULT_SUBAGENT_LIMITS.maxMs,
   };
 }
@@ -89,6 +102,8 @@ export interface SubagentRecord {
   deliveredAt?: number;
   /** When pi's process last said anything (any event), or when it started: the idle watchdog's clock. */
   lastEventAt: number;
+  /** The parent has had this run's one notice about the silent stretch it is in now: a fresh event starts a new one. */
+  idleNoticed?: boolean;
   /** Assistant messages so far. */
   turns: number;
   /** Tokens counted against the budget so far (see messageTokens). */
@@ -298,6 +313,29 @@ export function watchdogBreach(c: WatchdogCheck): string | undefined {
     return `stopped: it produced nothing for ${minutes(c.idleMs)} (stuck in a tool call?)`;
   }
   return undefined;
+}
+
+export interface NoticeCheck {
+  now: number;
+  lastEventAt: number;
+  /** How long the run may be silent before its parent hears about it (0 = no notice). */
+  noticeMs: number;
+  /** The idle limit the watchdog will stop it at, for the notice's wording. */
+  idleMs: number;
+  handle: number;
+  /** The notice for this silent stretch already went out. */
+  noticed: boolean;
+}
+
+/**
+ * The one early warning a parent gets about a subagent that has gone quiet, and undefined when none is due:
+ * the stop is coming, so the parent can stop it, or nudge it, first (ticket 431).
+ */
+export function noticeBreach(c: NoticeCheck): string | undefined {
+  if (c.noticeMs <= 0 || c.idleMs <= 0 || c.noticed || c.now - c.lastEventAt < c.noticeMs) {
+    return undefined;
+  }
+  return `Subagent #${c.handle} has been idle ${minutes(c.now - c.lastEventAt)} with no output - the watchdog stops it after ${minutes(c.idleMs)} of silence; consider toriel_agents stop #${c.handle}.`;
 }
 
 /** What a tool shows for one record. */

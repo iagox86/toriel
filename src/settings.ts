@@ -153,6 +153,8 @@ export interface TorielSettings {
   subagentKeepMinutes?: number;
   /** A running subagent silent this many minutes (no event at all) is stopped as stuck (default 15, 0 = never; read when the daemon starts; TORIEL_SUBAGENT_IDLE_MS wins). */
   subagentIdleMinutes?: number;
+  /** A running subagent silent this many minutes gets its parent one notice before the watchdog stops it (default half of subagentIdleMinutes, at least 1; 0 = no notice; read when the daemon starts; TORIEL_SUBAGENT_IDLE_NOTICE_MS wins). */
+  subagentIdleNoticeMinutes?: number;
   /** A background subagent still running after this many minutes is stopped (default 0 = no cap; read when the daemon starts; TORIEL_SUBAGENT_MAX_MS wins). */
   subagentMaxMinutes?: number;
 }
@@ -192,10 +194,10 @@ export function settingsMtime(file: string = settingsFile()): number | null {
   }
 }
 
-const NUMBER_KEYS = ["summaryIntervalMinutes", "summaryMinNewMessages", "scheduleUsagePause", "scheduleDailyLimit", "permissionGrantLimit", "trashRetentionDays", "subagentMaxConcurrent", "subagentMaxDepth", "subagentMaxSpawns", "subagentBudgetTokens", "subagentKeepMinutes", "subagentIdleMinutes", "subagentMaxMinutes"] as const;
+const NUMBER_KEYS = ["summaryIntervalMinutes", "summaryMinNewMessages", "scheduleUsagePause", "scheduleDailyLimit", "permissionGrantLimit", "trashRetentionDays", "subagentMaxConcurrent", "subagentMaxDepth", "subagentMaxSpawns", "subagentBudgetTokens", "subagentKeepMinutes", "subagentIdleMinutes", "subagentIdleNoticeMinutes", "subagentMaxMinutes"] as const;
 const BOOLEAN_KEYS = ["warnNoPermissionSystem", "preventSleep", "showExternalSessions", "autoName", "pasteTldr", "fileFreshness", "permissionNotifications", "permissionNotificationsCritical", "codemode", "tips"] as const;
 /** Number settings where 0 is a meaningful "off". */
-const ZERO_OK: readonly string[] = ["summaryIntervalMinutes", "scheduleUsagePause", "trashRetentionDays", "subagentKeepMinutes", "subagentIdleMinutes", "subagentMaxMinutes"];
+const ZERO_OK: readonly string[] = ["summaryIntervalMinutes", "scheduleUsagePause", "trashRetentionDays", "subagentKeepMinutes", "subagentIdleMinutes", "subagentIdleNoticeMinutes", "subagentMaxMinutes"];
 /** The shortest and longest a prompt may wait before it is denied for nobody answering it (ticket 88). */
 export const minDenyMs = (): number => Number(process.env.TORIEL_DENY_MIN_MS) || 10_000; // the env var is for tests
 export const MAX_DENY_MS = 24 * 3_600_000;
