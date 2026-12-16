@@ -6,7 +6,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { computeToolHashes, learnSummaries, loadExploreRecords, mcpExploreAllFirstLine, MCP_FILE_ENV, MCP_RECORDS_ENV, MCP_SUMMARIES_ENV, piConfig, saveExploreRecords, summaryLine } from "../pi/extensions/lib/mcp-config.ts";
-import { mcpExplorePrompt } from "../src/mcp-explore-prompt.ts";
+import { mcpExploreAllPrompt, mcpExplorePrompt } from "../src/mcp-explore-prompt.ts";
 import setup, { addToolSearchGuideline, describeOutcomes, loadServers, loadSummaries, reconcile, recordSummaries, saveSummaries, TOOL_SEARCH_GUIDELINE, UP_COMMAND } from "../pi/extensions/toriel-mcp.ts";
 
 async function listener(): Promise<{ port: number; close(): Promise<void> }> {
@@ -326,6 +326,24 @@ describe("explore records (ticket 308)", () => {
     await x.handlers[1]?.({ messageType: "user", prompt: mcpExplorePrompt("git") }, {} as never);
     await x.handlers[3]?.({ type: "agent_settled", aborted: true }, {} as never);
     assert.deepEqual(loadExploreRecords(file).explored, records.explored, "an aborted explore run does not mark the skill written");
+  });
+
+  it("stamps explored when the run opens with a command's generated prompt, which arrives as a custom message (tickets 302, 381)", async () => {
+    const file = recordsFile();
+    const tools = [rtool("mcp__git__git_read", "git", { type: "object" }), rtool("mcp__claude_code__claude_start", "claude-code")];
+    const x = load(yamlFile("servers:\n  git: { command: g }\n  claude-code: { command: c }\n"), undefined, tools, file);
+    // ticket 302: the daemon delivers a command prompt as a toriel-command-prompt custom message, whose text the run opens with
+    await x.handlers[1]?.({ messageType: "custom", message: mcpExploreAllPrompt(["git", "claude-code"]) }, {} as never);
+    await x.handlers[2]?.({ type: "agent_before_settle", outcome: "completed" }, {} as never);
+    await x.handlers[3]?.({ type: "agent_settled" }, {} as never);
+    const records = loadExploreRecords(file);
+    assert.deepEqual(Object.keys(records.explored).sort(), ["claude-code", "git"], "the custom-message explore is recorded like a user-message one");
+    assert.equal(records.explored.git?.hash, computeToolHashes(tools).git);
+    // a custom message that is not an explore prompt opens no explore
+    await x.handlers[1]?.({ messageType: "custom", message: "write a haiku" }, {} as never);
+    await x.handlers[2]?.({ type: "agent_before_settle", outcome: "completed" }, {} as never);
+    await x.handlers[3]?.({ type: "agent_settled" }, {} as never);
+    assert.deepEqual(loadExploreRecords(file).explored, records.explored);
   });
 
   it("writes nothing at the settle when the run records nothing new", async () => {

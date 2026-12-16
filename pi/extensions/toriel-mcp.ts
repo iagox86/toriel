@@ -154,13 +154,12 @@ export function recordSummaries(file: string, mcpFile: string, tools: readonly T
   }
 }
 
-/** The server names the run's opening prompt asks to explore (ticket 308), or undefined when the run was not opened by an /mcp explore prompt. Never throws. */
+/** The server names the run's opening prompt asks to explore (ticket 308), or undefined when the run was not opened by an /mcp explore prompt. A command's generated prompt arrives as a custom message, not a user message (ticket 302), so both shapes are read. Never throws. */
 export function explorePromptServers(event: unknown): string[] | undefined {
   try {
-    if ((event as { messageType?: string } | undefined)?.messageType !== "user") {
-      return undefined;
-    }
-    const names = explorePromptServerNames((event as { prompt?: string } | undefined)?.prompt);
+    const e = event as { messageType?: string; prompt?: string; message?: unknown } | undefined;
+    const text = e?.messageType === "user" ? e.prompt : e?.messageType === "custom" && typeof e.message === "string" ? e.message : undefined;
+    const names = explorePromptServerNames(text);
     return names.length > 0 ? names : undefined;
   } catch {
     return undefined;
