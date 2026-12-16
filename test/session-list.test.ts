@@ -159,6 +159,14 @@ describe("buildSessionList", () => {
     assert.equal(rows[0].note, "waiting on permission");
   });
 
+  it("notes a held context, and says it holds an untrusted prompt when the session marks it so (ticket 429)", () => {
+    const [held] = build({ daemon: [meta({ sessionFile: "/a", staged: true })], files: [local("/a")] });
+    assert.equal(held?.note, "staged context - prompt to send it");
+    const [untrusted] = build({ daemon: [meta({ sessionFile: "/a", staged: true, stagedUntrusted: true })], files: [local("/a")] });
+    assert.equal(untrusted?.note, "untrusted prompt held - review, then send it with your first prompt");
+    assert.match(untrusted?.description ?? "", /untrusted prompt held/);
+  });
+
   it("assigns the group from the session id", () => {
     const rows = build({
       files: [local("/a")],

@@ -7,7 +7,7 @@ import * as path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import { parseAgent, suppliedAgent } from "../src/agents.ts";
 import { META_MAX_KEYS, metaProblem } from "../src/shared.ts";
-import { type Client, type Harness, type Msg, startDaemon } from "./helpers.ts";
+import { type Client, type Harness, type Msg, startDaemon, until } from "./helpers.ts";
 
 let harness: Harness | undefined;
 afterEach(async () => {
@@ -79,6 +79,74 @@ describe("daemon: plan mode at spawn (ticket 419)", () => {
     harness = await startDaemon();
     const c = await harness.connect();
     await assert.rejects(c.request({ type: "spawn", cwd: harness.dir, sessionFile: path.join(harness.dir, "x.jsonl"), plan: true }), /only taken by a new session/);
+  });
+});
+
+describe("daemon: an untrusted context hold (ticket 429)", () => {
+  it("marks the held context at spawn, keeps the marking through a refused prompt, and drops it once the text is sent", async () => {
+    harness = await startDaemon();
+    const c = await harness.connect();
+    const { sessionId } = await c.request({ type: "spawn", cwd: harness.dir, ready: true, context: "CTX", untrustedContext: true });
+    await c.request({ type: "list" });
+    assert.equal(metaOf(c, sessionId)?.staged, true);
+    assert.equal(metaOf(c, sessionId)?.stagedContext, "CTX");
+    assert.equal(metaOf(c, sessionId)?.stagedUntrusted, true, "the session says the hold is untrusted");
+
+    await assert.rejects(c.request({ type: "prompt", session: sessionId, message: "reject-prompt" }), /prompt rejected/);
+    // the spawn already broadcast this session as staged, so a waitFor would match that one: a fresh list is the current state
+    await c.request({ type: "list" });
+    assert.equal(metaOf(c, sessionId)?.staged, true, "the context came back when the prompt was refused");
+    assert.equal(metaOf(c, sessionId)?.stagedUntrusted, true, "the context came back with its marking");
+
+    await c.request({ type: "prompt", session: sessionId, message: "hi" });
+    const reply = await c.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && m.event.message?.role === "assistant");
+    assert.equal(reply.event.message.content[0].text, "echo: CTX\n\nhi");
+    await c.waitFor((m) => m.type === "sessions" && !m.sessions.some((s: Msg) => s.id === sessionId && s.staged === true));
+    assert.equal(metaOf(c, sessionId)?.stagedUntrusted, undefined, "nothing is held any more, so nothing to review");
+  });
+
+  it("brings the marking back when a prompt that carried the hold is refused on release", async () => {
+    harness = await startDaemon({ FAKE_PI_COMPACT_MS: "600" });
+    const c = await harness.connect();
+    const { sessionId } = await c.request({ type: "spawn", cwd: harness.dir, ready: true, context: "CTX", untrustedContext: true });
+    void c.request({ type: "compact", session: sessionId }).catch(() => {});
+    await c.waitFor((m) => m.type === "event" && m.session === sessionId && m.event?.type === "compaction_start");
+    // the user's prompt arrives during the compaction: it queues, carrying the hold
+    assert.equal((await c.request({ type: "prompt", session: sessionId, message: "reject-prompt" })).disposition, "queued");
+    const end = await c.waitFor((m) => m.type === "event" && m.session === sessionId && m.event?.type === "compaction_end");
+    // the queued prompt already took the hold off the session, so a session listed after the compaction ends can only be the failed release putting it back
+    await until(
+      () =>
+        c.messages
+          .slice(c.messages.indexOf(end))
+          .some((m) => m.type === "sessions" && m.sessions.some((s: Msg) => s.id === sessionId && s.staged === true && s.stagedUntrusted === true)),
+      20_000,
+    );
+    await c.request({ type: "list" });
+    assert.equal(metaOf(c, sessionId)?.staged, true, "the hold came back when the release failed");
+    assert.equal(metaOf(c, sessionId)?.stagedUntrusted, true, "still marked untrusted, not ordinary staged context");
+  });
+
+  it("drops the marking with the context on stage_clear", async () => {
+    harness = await startDaemon();
+    const c = await harness.connect();
+    const { sessionId } = await c.request({ type: "spawn", cwd: harness.dir, ready: true, context: "CTX", untrustedContext: true });
+    assert.equal((await c.request({ type: "stage_clear", session: sessionId })).cleared, true);
+    await c.request({ type: "list" });
+    assert.equal(metaOf(c, sessionId)?.staged, undefined);
+    assert.equal(metaOf(c, sessionId)?.stagedUntrusted, undefined);
+  });
+
+  it("carries no marking on a context that runs at once, or on one nobody marked", async () => {
+    harness = await startDaemon();
+    const c = await harness.connect();
+    const { sessionId: run } = await c.request({ type: "spawn", cwd: harness.dir, ready: true, context: "CTX", runContext: true, untrustedContext: true });
+    const { sessionId: plain } = await c.request({ type: "spawn", cwd: harness.dir, ready: true, context: "CTX" });
+    await c.request({ type: "list" });
+    assert.equal(metaOf(c, run)?.staged, undefined, "it ran instead of being held");
+    assert.equal(metaOf(c, run)?.stagedUntrusted, undefined);
+    assert.equal(metaOf(c, plain)?.staged, true);
+    assert.equal(metaOf(c, plain)?.stagedUntrusted, undefined);
   });
 });
 

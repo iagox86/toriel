@@ -129,8 +129,10 @@ function printableLines(text: string): string {
 }
 
 /** The context a session holds for its first prompt. It came from another app, so it is made safe to draw. */
-export function stagedRow(context: string): OtherItem {
-  return { kind: "other", component: new Text(dim(`toriel: staged context, sent with your first prompt\n\n${printableLines(context)}`), 1, 0) };
+export function stagedRow(context: string, untrusted = false): OtherItem {
+  // an untrusted hold names itself: the caller handed over text it did not vouch for, and a human decides when it runs
+  const lead = untrusted ? "UNTRUSTED (via MCP) - review, then send it with your first prompt" : "staged context, sent with your first prompt";
+  return { kind: "other", component: new Text(dim(`toriel: ${lead}\n\n${printableLines(context)}`), 1, 0) };
 }
 
 /** Why a turn that ended on the output-token limit shows nothing: the model spent it all (usually thinking). */

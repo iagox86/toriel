@@ -1421,10 +1421,11 @@ class Controller {
     this.syncCommands();
     this.chatRoot.clear();
     const view = this.viewing ? this.views.get(this.viewing) : undefined;
-    const staged = this.viewing ? this.metaForPath(this.viewing)?.stagedContext : undefined;
+    const meta = this.viewing ? this.metaForPath(this.viewing) : undefined;
+    const staged = meta?.stagedContext;
     // an echo already shows the context as part of the prompt
     if (staged !== undefined && !view?.echoes.length) {
-      this.chatRoot.addChild(stagedRow(staged).component);
+      this.chatRoot.addChild(stagedRow(staged, meta?.stagedUntrusted === true).component);
     }
     if (view) {
       markLatestRun(view);

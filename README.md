@@ -170,7 +170,9 @@ External apps can drive toriel over MCP: an MCP client runs `bin/toriel-mcp` as 
 subprocess and gets tools that talk to the daemon - `toriel_list_sessions`,
 `toriel_create_session` (with `context` to pre-populate a session, a "send to Toriel" button:
 by default the context is held staged and delivered with the first prompt the session gets,
-`run: true` starts on it at once - plus `name`, `group`, `agent`, `model` and `preset`;
+`run: true` starts on it at once, and `untrustedPrompt: true` holds a prompt it does not vouch for
+for your review instead of running it (an MCP prompt cannot release the hold - you send it) -
+plus `name`, `group`, `agent`, `model` and `preset`;
 `plan: true` starts the session in plan mode, `meta` stamps opaque pairs on it, and
 `agent_path` / `agent_profile` supply the agent profile),
 `toriel_session_status` (its `settles` and `lastSettledAt` say when a run has finished), `toriel_send_prompt`, `toriel_read_history`, `toriel_abort`,

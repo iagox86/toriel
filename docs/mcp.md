@@ -64,11 +64,9 @@ or `claude mcp add toriel -- /home/you/projects/toriel/bin/toriel-mcp`. The path
 |------|--------------|
 | `toriel_list_sessions` | id, name, group, state, model, cwd, staged-context marker, `meta` and last-settle per session. |
 | `toriel_list_groups` | the switcher's groups, for picking a `group`. |
-| `toriel_create_session` | spawn a session: `cwd` (required), optional `name`, `agent`, `model`, `preset`, and `group` (created when new, via the shared groups file). With `context` the session is pre-populated - see "Staged context" below. `plan: true` starts it in plan mode, `meta` stamps opaque pairs on it, and `agent_path` / `agent_profile` supply the agent profile - see "Plan mode, meta, supplied profiles and the settle signal" below. |
-| `toriel_session_status` | one session's full live meta (state, model, streaming, tokens, cost, goal, staged marker, `plan`, `meta`, and the settle signal: `settles`, `lastSettledAt`, `lastSettleAborted`). |
-| `toriel_create_session` | spawn a session: `cwd` (required), optional `name`, `agent`, `model`, `preset`, and `group` (created when new, via the shared groups file). Optional `prompt`, `context` and `run` decide what the session starts with - see "Starting a session" below. Returns `sessionId`, `uuid` and `staged`. |
-| `toriel_session_status` | one session's full live meta (state, model, streaming, tokens, cost, goal, staged marker and the staged text). |
-| `toriel_send_prompt` | send a prompt; wakes a sleeping session, `source: "mcp"`. |
+| `toriel_create_session` | spawn a session: `cwd` (required), optional `name`, `agent`, `model`, `preset`, and `group` (created when new, via the shared groups file). Optional `prompt`, `context` and `run` decide what the session starts with - see "Starting a session" below; `untrustedPrompt: true` holds a prompt you do not vouch for for review instead of running it. `plan: true` starts it in plan mode, `meta` stamps opaque pairs on it, and `agent_path` / `agent_profile` supply the agent profile - see "Plan mode, meta, supplied profiles and the settle signal" below. Returns `sessionId`, `uuid` and `staged`. |
+| `toriel_session_status` | one session's full live meta (state, model, streaming, tokens, cost, goal, staged marker and the staged text, `plan`, `meta`, and the settle signal: `settles`, `lastSettledAt`, `lastSettleAborted`). |
+| `toriel_send_prompt` | send a prompt; wakes a sleeping session, `source: "mcp"` (refused while the session holds an untrusted prompt - a human releases that). |
 | `toriel_read_history` | the session's turns (`last` limits the count). |
 | `toriel_abort` | abort the session's running turn. |
 | `toriel_stop_session` | stop the session's pi child (it respawns on the next prompt). |
@@ -83,11 +81,15 @@ or `claude mcp add toriel -- /home/you/projects/toriel/bin/toriel-mcp`. The path
 | `context` | held staged, nothing runs until a prompt arrives. |
 | `context` + `prompt` | the agent starts at once on the context followed by the prompt, as one message. |
 | `context` + `run: true` | the agent starts at once on the context alone. |
+| `context` + `prompt` + `untrustedPrompt: true` | nothing runs: the context followed by the prompt is held staged for review and sent with the user's first prompt (`staged` comes back true). |
+| `untrustedPrompt: true` with `prompt` only | the prompt alone is held staged the same way. |
+| `untrustedPrompt: true` with `context` only | the context alone is held staged and marked untrusted (no prompt to hold). |
 | `prompt` + `run: true` | refused; no session is created. |
+| `untrustedPrompt: true` + `run: true` | refused ("untrustedPrompt holds the prompt; not with run: true"); no session is created. `untrustedPrompt` with neither `prompt` nor `context` is refused too, it must be a boolean, and held text starting with `/` is refused (it would run as a command). |
 
 If the session is created but the `prompt` cannot be sent, the result is an error that names the session id: retry with `toriel_send_prompt` rather than creating another. A staged context is still held then, so the retry carries it. If the session's child fails to start, the call fails before the context is staged: nothing holds it, so send it again.
 
-A prompt starting with `/` runs as a command on its own and leaves the context staged for the next prompt. `context` is limited to 256 KB. The server does not stay attached to the sessions it creates or prompts, so you can type in them, and their permission dialogs are not sent to it.
+A prompt starting with `/` runs as a command on its own and leaves the context staged for the next prompt; held text that starts with `/` is refused instead (it would run as a command the moment the user fires it). The held text - `context` plus `prompt`, or either alone under `untrustedPrompt` - is limited to 256 KB like `context`. The server does not stay attached to the sessions it creates or prompts, so you can type in them, and their permission dialogs are not sent to it.
 
 ```json
 { "cwd": "/home/you/projects/app", "context": "Crash report: ...", "prompt": "What caused this?" }
@@ -95,7 +97,9 @@ A prompt starting with `/` runs as a command on its own and leaves the context s
 
 ### Staged context (the "send to Toriel" flow)
 
-`context` without `prompt` or `run` **stages** the context: the daemon holds it, the switcher row says so ("staged context - prompt to send it"), the transcript view shows the full text, and the first prompt to reach the session (from anyone - the desktop, the chat bridge, another MCP client; a `/` command does not count) carries it first, in one run. If that prompt does not get through, the context is staged again. `toriel_clear_staged_context` drops it unsent. Staged context is daemon memory only: a daemon restart loses it (the session is brand new and has no file yet anyway).
+`context` without `prompt` or `run` **stages** the context: the daemon holds it, the switcher row says so ("staged context - prompt to send it"), the transcript view shows the full text, and the first prompt to reach the session (from anyone - the desktop, the chat bridge, another MCP client; a `/` command does not count) carries it first, in one run - except a hold marked untrusted, which an MCP prompt cannot release (below). If that prompt does not get through, the context is staged again. `toriel_clear_staged_context` drops it unsent. Staged context is daemon memory only: a daemon restart loses it (the session is brand new and has no file yet anyway).
+
+**Holding a prompt you do not vouch for (ticket 429).** `untrustedPrompt: true` is for a caller forwarding a prompt it is skeptical of - untrusted data riding along with a prompt it does control (binary-analysis output, a page of text, anything from outside). The server never sends that prompt: it composes the held text exactly the way delivery would have merged it (`context`, a blank line, then `prompt`; the prompt alone when there is no context) and hands it to the daemon as staged context marked untrusted (`spawn`'s `untrustedContext`, `SessionMeta.stagedUntrusted`). Nothing runs until a human prompts the session, and the hold says so where you look: the switcher row reads "untrusted prompt held - review, then send it with your first prompt" and the transcript's first row reads "toriel: UNTRUSTED (via MCP) - review, then send it with your first prompt". The hold waits for a person: while it is in place the daemon refuses a prompt whose `source` is `mcp` (`toriel_send_prompt`, or any MCP client's prompt), so the caller that made the hold cannot release it itself - desktop and chat prompts release it as usual. `source` is what the caller says about itself, so the refusal shows intent and is not a security boundary. **Holding does not sanitize anything.** The model sees the same text it would have seen at once - the flag buys a human a look at it first, and `toriel_clear_staged_context` still drops it unsent; it means "a human chose to run this", not "this is safe". The plan-mode and permission gates still apply when it does run.
 
 ### Plan mode, meta, supplied profiles and the settle signal (tickets 419-422)
 

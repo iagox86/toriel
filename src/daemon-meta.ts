@@ -73,6 +73,7 @@ function metaFor(s: DaemonSession, socket: net.Socket, presence: Presence, usage
     lastSettledAt: s.lastSettledAt,
     lastSettleAborted: s.lastSettledAt !== undefined && s.lastSettleAborted ? true : undefined,
     stagedContext: s.stagedContext,
+    stagedUntrusted: s.stagedUntrusted === true ? true : undefined,
     subagent: sub ? { state: sub.state, delivered: sub.deliveredAt !== undefined, parent: sub.parent, tokens: sub.tokens, budget: sub.budget, turns: sub.turns, maxTurns: sub.maxTurns, note: sub.note || undefined } : undefined,
   };
 }

@@ -79,7 +79,8 @@ export function buildSessionList(inp: ListInputs): SwitcherSession[] {
     if (meta?.pendingDialog) {
       note = WAITING_NOTE;
     } else if (meta?.staged) {
-      note = "staged context - prompt to send it";
+      // an untrusted hold says so: the text came from outside and a human still has to send it
+      note = meta.stagedUntrusted ? "untrusted prompt held - review, then send it with your first prompt" : "staged context - prompt to send it";
     } else if (meta?.externallyLive) {
       note = "live in pi - /adopt to fork";
     } else if (meta?.attachedElsewhere) {

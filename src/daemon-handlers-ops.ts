@@ -457,7 +457,7 @@ export async function handleThink(
  *  was delivered live (ticket 302): as its custom message, never back as the user's own text. */
 async function releaseHeld(ctx: DaemonContext, s: DaemonSession, held: HeldPrompt[]): Promise<void> {
   ctx.hub.announceQueue(s.id, []);
-  for (const { text, images, injected, command, staged } of held) {
+  for (const { text, images, injected, command, staged, stagedUntrusted } of held) {
     try {
       if (!s.child) {
         throw new Error("the session stopped before the message could be sent");
@@ -473,6 +473,8 @@ async function releaseHeld(ctx: DaemonContext, s: DaemonSession, held: HeldPromp
       log(`session ${s.id}: message held during compaction was not delivered: ${err}`);
       if (staged !== undefined) {
         s.stagedContext = staged;
+        // an untrusted hold comes back still untrusted, so the marking comes back with the text
+        s.stagedUntrusted = stagedUntrusted === true ? true : undefined;
         ctx.hub.broadcastSessions();
       }
     }
