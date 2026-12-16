@@ -103,7 +103,7 @@ function createContext(shutdown: () => void): DaemonContext {
   const startSettings = loadSettings().settings;
   const fromSettings = subagentLimitsFrom(startSettings);
   // the environment wins over the settings (mainly for tests, which cannot wait out minutes)
-  const subagentLimits = { ...fromSettings, idleMs: keepMsFrom(process.env.TORIEL_SUBAGENT_IDLE_MS, fromSettings.idleMs), maxMs: keepMsFrom(process.env.TORIEL_SUBAGENT_MAX_MS, fromSettings.maxMs) };
+  const subagentLimits = { ...fromSettings, idleMs: keepMsFrom(process.env.TORIEL_SUBAGENT_IDLE_MS, fromSettings.idleMs), noticeMs: keepMsFrom(process.env.TORIEL_SUBAGENT_IDLE_NOTICE_MS, fromSettings.noticeMs), maxMs: keepMsFrom(process.env.TORIEL_SUBAGENT_MAX_MS, fromSettings.maxMs) };
   const bridges = new BridgeTracker();
   const grants = new GrantStore(PERMISSIONS_FILE, Date.now, { perSession: loadSettings().settings.permissionGrantLimit ?? DEFAULT_GRANT_LIMITS.perSession });
   // presets by reference (tickets 364-367): read once now, then changed only by user commands; a session on a preset has its grants live
@@ -274,7 +274,7 @@ async function main(): Promise<void> {
   subagentKeeper.unref();
   sweepSubagents();
   // a subagent wedged inside one tool call never ends a message, so the turn and token limits cannot see it
-  const watchdogEvery = [ctx.subagents.limits.idleMs, ctx.subagents.limits.maxMs].filter((ms) => ms > 0);
+  const watchdogEvery = [ctx.subagents.limits.idleMs, ctx.subagents.limits.noticeMs, ctx.subagents.limits.maxMs].filter((ms) => ms > 0);
   if (watchdogEvery.length > 0) {
     const watchdog = setInterval(() => ctx.subagents.checkWatchdog(), Math.max(100, Math.min(30_000, Math.min(...watchdogEvery) / 4)));
     watchdog.unref();

@@ -28,6 +28,7 @@ import {
   expiredSubagents,
   abnormalEnd,
   limitBreach,
+  noticeBreach,
   watchdogBreach,
   subagentResultText,
   messageTokens,
@@ -190,17 +191,19 @@ export class SubagentManager {
     settle?.();
   }
 
-  /** Any event arrived from `s`'s process: the idle watchdog's clock. */
+  /** Any event arrived from `s`'s process: the idle watchdog's clock, and a new silent stretch for the notice. */
   onActivity(s: DaemonSession): void {
     const rec = this.book.bySession(s.id);
     if (rec?.state === "running") {
       rec.lastEventAt = Date.now();
+      rec.idleNoticed = false;
     }
   }
 
   /**
-   * Stop the running subagents that have gone quiet for too long, or (background only) run too long. A subagent
-   * waiting on a permission dialog is not stuck: its clock restarts when the dialog is answered.
+   * Stop the running subagents that have gone quiet for too long, or (background only) run too long, and warn a run's
+   * parent once before that happens so it can stop or nudge the run itself. A subagent waiting on a permission dialog
+   * is not stuck: its clock restarts when the dialog is answered.
    */
   checkWatchdog(now = Date.now()): void {
     const ctx = this.ctx();
@@ -212,6 +215,15 @@ export class SubagentManager {
       const why = watchdogBreach({ now, startedAt: rec.startedAt, lastEventAt: rec.lastEventAt, background: rec.background, idleMs: this.limits.idleMs, maxMs: this.limits.maxMs });
       if (why) {
         void this.stop(rec, why, "stopped");
+        continue;
+      }
+      // the notice only makes sense while there is still something to act on: not once the stop is already going out
+      if (!this.stopping.has(rec.handle)) {
+        const notice = noticeBreach({ now, lastEventAt: rec.lastEventAt, handle: rec.handle, noticeMs: this.limits.noticeMs, idleMs: this.limits.idleMs, noticed: rec.idleNoticed === true });
+        if (notice !== undefined) {
+          rec.idleNoticed = true;
+          void this.tellParent(rec.parent, notice);
+        }
       }
     }
   }
