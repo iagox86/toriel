@@ -83,7 +83,7 @@ import { ClipboardTerminal } from "./clipboard-terminal.ts";
 import { InfoPanel } from "./info-panel.ts";
 import { decorateMatch, type Match, TranscriptSearch } from "./transcript-search.ts";
 import type { ToolRun } from "./tool-run.ts";
-import { accent, assertTruecolor, attention, dim, OSC_RESET_BG, OSC_SET_BG, streaming } from "./theme.ts";
+import { accent, assertTruecolor, attention, dim, OSC_RESET_BG, OSC_SET_BG, streaming, themeProblem } from "./theme.ts";
 import { Switcher, } from "./switcher.ts";
 import {
   applyEvent,
@@ -1528,7 +1528,7 @@ class Controller {
       activity: key ? this.views.get(key)?.activity?.label : undefined,
       width,
       // a clipboard problem is worth a standing note while the switcher is up; it is not an error
-      notice: (this.link.down ? "daemon connection lost - reconnecting (your input is kept)" : "") || this.resourceNotice || settingsNotice(this.sessions.values(), settingsMtime()) || bridgeNotice(this.sessions.values()) || (this.clip.clipboard.problem ? `clipboard: ${this.clip.clipboard.problem}` : ""),
+      notice: (this.link.down ? "daemon connection lost - reconnecting (your input is kept)" : "") || this.resourceNotice || themeProblem() || settingsNotice(this.sessions.values(), settingsMtime()) || bridgeNotice(this.sessions.values()) || (this.clip.clipboard.problem ? `clipboard: ${this.clip.clipboard.problem}` : ""),
     });
     this.statusLine.setText(truncateToWidth(`${this.statusTags()}${status}`, width));
     this.tui.requestRender();

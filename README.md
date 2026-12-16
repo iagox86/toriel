@@ -229,7 +229,9 @@ toriel's defaults as they improve): models (`provider`, `model`, `thinking`, `su
 prompts, subagent limits, permissions, the command sandbox and an optional Chatto chat bridge (`chatto:`;
 `/publish` shows a session in a channel there, so you can follow it and answer from a phone). Edits apply to sessions started
 afterwards. Environment variables (`TORIEL_*`) override it. A `settings.json` from an earlier
-version is still read; `toriel doctor --fix` converts it. Full list and semantics:
+version is still read; `toriel doctor --fix` converts it. `theme` picks the colors: the name of a theme
+file in the checkout's `pi/themes/` (default `solarized-dark`); restart toriel and its daemon
+(`toriel kill-server`) after changing it. Full list and semantics:
 [docs/reference.md](docs/reference.md).
 
 ### Sandboxing agent commands (optional)

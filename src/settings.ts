@@ -97,6 +97,8 @@ export interface TorielSettings {
   summaryModel?: string;
   /** The group /park files sessions under, and that a new session is never spawned into (default "Archive"; TORIEL_ARCHIVEGROUP overrides). */
   archiveGroup?: string;
+  /** The controller's theme (ticket 413): the name of a theme file in the checkout's pi/themes/, which every color of the switcher and the session view comes from (default "solarized-dark"; theme-name.ts). */
+  theme?: string;
   /** Name an unnamed session from its first message with the summary model once its first turn ends (default true; a failure leaves it unnamed). */
   autoName?: boolean;
   /** Show a one-line tl;dr, from the summary model, under the chat box for each large paste in it (default true; ticket 394). */
@@ -202,7 +204,7 @@ const ZERO_OK: readonly string[] = ["summaryIntervalMinutes", "scheduleUsagePaus
 export const minDenyMs = (): number => Number(process.env.TORIEL_DENY_MIN_MS) || 10_000; // the env var is for tests
 export const MAX_DENY_MS = 24 * 3_600_000;
 
-const STRING_KEYS = ["provider", "model", "thinking", "piCli", "summaryModel", "archiveGroup"] as const;
+const STRING_KEYS = ["provider", "model", "thinking", "piCli", "summaryModel", "archiveGroup", "theme"] as const;
 /** Every key the file may hold; the commented template (settings-file.ts) must cover all of them. */
 export const SETTING_KEYS: readonly string[] = ["steeringMode", "chatto", "permissionGrantDurations", "permissionDenyAfter", "sandbox", "sandboxWritable", "bundledPackagesOff", "scopeGuardAcceptedAllows", "agentLanes", ...BOOLEAN_KEYS, ...STRING_KEYS, ...NUMBER_KEYS];
 /** The surfaces a scopeGuardAcceptedAllows entry may name ("*" is the config fallback). */
@@ -345,6 +347,8 @@ function parseSettingsFile(file: string): LoadedSettings {
       } else {
         problems.push(`${key} must be true or false`);
       }
+    } else if (key === "theme" && typeof value === "string" && /[/\\]/.test(value)) {
+      problems.push(`theme must be a bare theme name such as "solarized-dark", without / or \\`);
     } else if ((STRING_KEYS as readonly string[]).includes(key)) {
       if (typeof value === "string" && value.length > 0) {
         settings[key as (typeof STRING_KEYS)[number]] = value;

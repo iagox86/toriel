@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { Document, isScalar, isSeq, parseDocument } from "yaml";
 import { DEFAULT_PI_CLI } from "./config.ts";
 import { legacySettingsFile, SETTING_KEYS, yamlSettingsFile } from "./settings.ts";
+import { DEFAULT_THEME_NAME } from "./theme-name.ts";
 import { writeFileAtomic } from "./util.ts";
 
 interface Entry {
@@ -34,6 +35,12 @@ export const SETTINGS_TEMPLATE: readonly Group[] = [
       { key: "summaryModel", value: "litellm/local-model", comment: ["The cheap model /summarize, /why and the switcher's automatic summaries use (provider/id).", "Its default is a local litellm route: change it to a model you have."] },
       { key: "agentLanes", example: "{ cheap: litellm/local-model, medium: anthropic/claude-sonnet-5-5 }", comment: ["Which model each tier of agent profile uses. A profile says `model: cheap`, `medium` or `expensive`;", "a tier left out here means the session's default model. Models are provider/id. The shipped cheap-lane agents", "(explore, summarize, triage, test-runner, implement) ask for `cheap`, so set it to a model you have."] },
       { key: "piCli", example: DEFAULT_PI_CLI, comment: ["Path of pi's cli.js, when it is not where toriel expects it."] },
+    ],
+  },
+  {
+    heading: "Look",
+    entries: [
+      { key: "theme", value: DEFAULT_THEME_NAME, comment: ["The controller's theme: the name of a theme file in the toriel checkout's pi/themes/ directory", "(themes/<name>.json). Every color of the switcher and of the session view comes from it, and pi's own", "components draw with the same one. Put a theme you wrote there and name it here; toriel doctor checks it.", "A change takes effect after restarting toriel and its daemon (toriel kill-server)."] },
     ],
   },
   {

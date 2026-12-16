@@ -160,6 +160,28 @@ describe("doctor checks", () => {
     assert.deepEqual(found.map((f) => f.message), ['the "git" MCP skill is stale: explored 40 days ago - /mcp explore git'], "the disabled off server is not flagged");
   });
 
+  it("theme-file: the theme setting names a file that is not there (ticket 413)", () => {
+    const found = collectFindings(setup({ settings: '{"theme":"night-city"}' }).opts).filter((f) => f.id === "theme-file");
+    assert.equal(found.length, 1);
+    assert.equal(found[0]?.level, "recommended");
+    assert.match(found[0]?.message ?? "", /"night-city"/);
+    assert.match(found[0]?.message ?? "", /night-city\.json/);
+    assert.ok(found[0]?.manual, "the theme file is one you write: doctor does not invent one");
+    // quiet when the setting is out, blank, or the shipped name padded with spaces
+    for (const settings of [undefined, '{"theme":"  "}', '{"theme":"solarized-dark "}']) {
+      assert.deepEqual(collectFindings(setup({ settings }).opts).filter((f) => f.id === "theme-file"), [], String(settings));
+    }
+  });
+
+  it("theme-file: accepts a custom theme file that has what toriel draws with, and flags one that does not", () => {
+    const { opts } = setup({ settings: '{"theme":"mine"}' });
+    const file = path.join(opts.root as string, "themes", "mine.json");
+    fs.copyFileSync(path.join(import.meta.dirname, "..", "pi", "themes", "solarized-dark.json"), file);
+    assert.deepEqual(collectFindings(opts).filter((f) => f.id === "theme-file"), []);
+    fs.writeFileSync(file, "{ broken");
+    assert.equal(collectFindings(opts).filter((f) => f.id === "theme-file").length, 1);
+  });
+
   it("finds nothing wrong with a complete setup", () => {
     const { opts, agentDir } = setup();
     fs.mkdirSync(path.join(agentDir, "feedback"), { recursive: true });
@@ -331,6 +353,7 @@ describe("doctor checks", () => {
       setup({ piMcpJson: { mcpServers: { freecad: { url: "http://127.0.0.1:39280/mcp" } } } }).opts,
       setup({ config: { authorizerChain: ["toriel-grants"], permission: { "*": "allow", external_directory_write: { "/tmp/*": "allow" }, path: { "*": "ask", [GRANTS_RULE]: "ask" } } }, settings: JSON.stringify({ scopeGuardAcceptedAllows: [{ surface: "external_directory_write", pattern: "/tmp/*" }, { surface: "*", pattern: "*" }] }) }).opts,
       { ...setup({ settings: '{"chatto":{"url":"https://chat.example.com","tokenFile":"/nonexistent/chatto.token","group":"Toriel","allowedUser":"u1"}}' }).opts, chatClientInstalled: () => false },
+      setup({ settings: '{"theme":"night-city"}' }).opts,
       { ...setup({ settings: '{"chatto":{"url":"https://chat.example.com","tokenEnv":"CHAT_T","group":"Toriel","allowedUser":"u1"}}' }).opts, env: { ...process.env, CHAT_T: "t" }, chatClientInstalled: () => true, probeChat: () => ["the inbox name is taken"] },
     ];
     const seen = new Set<string>();
@@ -1054,7 +1077,7 @@ describe("doctor report", () => {
   it("leaves the passing checks out of the compact report and counts them", () => {
     const text = renderDoctor(runDoctor({ ...setup({ config: {} }).opts, mcpUsage: () => ({ sessions: 0, byServer: {}, declared: {} }), cacheReport: () => ({ byModel: {} }) }), { compact: true });
     assert.match(text, /Required: all 5 ok/);
-    assert.match(text, /Recommended: all 7 ok/);
+    assert.match(text, /Recommended: all 8 ok/);
     assert.doesNotMatch(text, / ok {7}/);
     assert.match(text, /Optional features[\s\S]*PROBLEM {2}permission grants[\s\S]*\(23 ok\)/);
   });

@@ -36,6 +36,18 @@ describe("loadSettings", () => {
     assert.deepEqual(problems, []);
   });
 
+  it("reads the theme name as a string, rejecting anything else", () => {
+    const { settings, problems } = loadSettings(tmp('{"theme":"solarized-light"}'));
+    assert.deepEqual(settings, { theme: "solarized-light" });
+    assert.deepEqual(problems, []);
+    assert.match(loadSettings(tmp('{"theme":7}')).problems[0] as string, /theme must be a non-empty string/);
+    for (const json of ['{"theme":"../x"}', '{"theme":"a\\\\b"}']) {
+      const loaded = loadSettings(tmp(json));
+      assert.equal(loaded.settings.theme, undefined);
+      assert.match(loaded.problems[0] as string, /bare theme name/);
+    }
+  });
+
   it("lets the summary interval be 0 to turn it off, but not the message threshold", () => {
     assert.deepEqual(loadSettings(tmp('{"summaryIntervalMinutes":0}')).settings, { summaryIntervalMinutes: 0 });
     assert.match(loadSettings(tmp('{"summaryMinNewMessages":0}')).problems[0] as string, /at least 1/);

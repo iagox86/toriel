@@ -8,7 +8,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { parseArgs } from "node:util";
 import { acquireLock, chooseSteps, pickLines, signalExitCode, type Step, type TestSummary, testSummaryLines } from "./check-lib.ts";
-import { allTestFiles, fileArgFrom, REPO_ROOT, resolveFileArg, withoutSessionEnv } from "./test-env.ts";
+import { allTestFiles, fileArgFrom, REPO_ROOT, resolveFileArg, testRunEnv, withoutSessionEnv } from "./test-env.ts";
 
 const HELP = `usage: npm run check [-- [--typecheck] [--lint] [--tests] [--name <pattern>] [test files...]]
 
@@ -44,10 +44,10 @@ function parse(): { steps: Step[]; files: string[]; name?: string } | undefined 
 }
 
 /** Run `cmd` in the repo with the clean env, appending its output to the log; resolves with the exit code and the output. */
-function run(cmd: string, args: string[], log: fs.WriteStream): Promise<{ code: number; output: string }> {
+function run(cmd: string, args: string[], log: fs.WriteStream, env: NodeJS.ProcessEnv = withoutSessionEnv(process.env)): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
     log.write(`\n$ ${[cmd, ...args].join(" ")}\n`);
-    const child = spawn(cmd, args, { cwd: REPO_ROOT, env: withoutSessionEnv(process.env) });
+    const child = spawn(cmd, args, { cwd: REPO_ROOT, env });
     let output = "";
     const take = (chunk: Buffer): void => {
       output += chunk.toString();
@@ -85,7 +85,9 @@ async function tests(args: { files: string[]; name?: string }, log: fs.WriteStre
     ...(args.name !== undefined ? ["--test-name-pattern", args.name] : []),
     ...files,
   ];
-  const { code } = await run(process.execPath, nodeArgs, log);
+  const configHome = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-test-config-"));
+  process.on("exit", () => fs.rmSync(configHome, { recursive: true, force: true }));
+  const { code } = await run(process.execPath, nodeArgs, log, testRunEnv(process.env, configHome));
   release();
   let summary: TestSummary = { passed: 0, failed: 0, skipped: 0, failures: [] };
   try {

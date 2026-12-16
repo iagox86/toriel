@@ -1,22 +1,25 @@
 // All colors come from the pi theme file (pi/themes/<THEME_NAME>.json),
 // the same file pi's own components render with, so the switcher, session
 // view and chrome cannot drift apart. Add new UI colors by pointing at an
-// existing theme token (or a var), never by hardcoding an escape sequence.
-import { readFileSync } from "node:fs";
+// existing theme token (or a var), never by hardcoding an escape sequence,
+// and add it to the required list in theme-name.ts.
 import { join } from "node:path";
 import { visibleWidth } from "@earendil-works/pi-tui";
+import { loadTheme } from "./theme-name.ts";
 
-export const THEME_NAME = "solarized-dark";
 // The repo pi/ dir doubles as a fake agent dir (it has themes/), see pi-theme.ts.
 export const AGENT_DIR = join(import.meta.dirname, "..", "pi");
 
-interface ThemeFile {
-  vars: Record<string, string>;
-  colors: Record<string, string>;
-  export: { pageBg: string };
-}
+// The daemon imports this module too (through transcript.ts), so a bad `theme` setting must not throw here.
+const loaded = loadTheme(AGENT_DIR);
+const file = loaded.theme;
+/** The theme actually loaded: the `theme` setting, or the shipped default (see theme-name.ts). */
+export const THEME_NAME = loaded.name;
 
-const file: ThemeFile = JSON.parse(readFileSync(join(AGENT_DIR, "themes", `${THEME_NAME}.json`), "utf8"));
+/** Why the `theme` setting's theme is not the one drawn; undefined when it is. */
+export function themeProblem(): string | undefined {
+  return loaded.problem;
+}
 
 function hex(ref: string): [number, number, number] {
   const value = file.vars[ref] ?? ref;
