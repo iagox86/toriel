@@ -22,6 +22,16 @@ export function withoutSessionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return clean;
 }
 
+/**
+ * The env for a test run: the session variables dropped, and the config directory pointed at `configHome` (an empty
+ * directory). Tests import modules that read the settings file at import time (theme.ts), so the user's own must be out of reach.
+ */
+export function testRunEnv(env: NodeJS.ProcessEnv, configHome: string): NodeJS.ProcessEnv {
+  const clean = withoutSessionEnv(env);
+  delete clean.TORIEL_SETTINGS;
+  return { ...clean, XDG_CONFIG_HOME: configHome };
+}
+
 /** The repository root (this file lives in `<root>/scripts`). */
 export const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 

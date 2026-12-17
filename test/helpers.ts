@@ -61,6 +61,8 @@ export async function startDaemon(extraEnv: Record<string, string> = {}): Promis
     TORIEL_BUNDLED_ROOT: path.join(dir, "no-bundled-packages"),
     // settings come from XDG_CONFIG_HOME, so pin it too: a test daemon must not read the user's real settings file
     XDG_CONFIG_HOME: path.join(dir, "config"),
+    // an inherited TORIEL_SETTINGS would win over XDG_CONFIG_HOME under a plain `node --test` (spawn leaves undefined out)
+    TORIEL_SETTINGS: undefined,
     // a test daemon must not take real logind sleep locks
     TORIEL_NO_INHIBIT: "1",
     TORIEL_PI_CLI: FAKE_PI,

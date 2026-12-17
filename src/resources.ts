@@ -100,7 +100,7 @@ export const RESOURCES: readonly Resource[] = [
   { kind: "skill", path: "skills/pi-permission-system", why: "agents are not told how to add a permission rule for an MCP server or tool (ticket 391)" },
   { kind: "skill", path: "skills/wire-up-an-mcp", why: "agents are not given the sequence for adding a new MCP server (ticket 391)" },
   { kind: "skill", path: "skills/write-a-macro", why: "agents are not told how to write a macros.yaml command for the user (ticket 406)" },
-  { kind: "theme", path: "themes/solarized-dark.json", why: "the controller reads the theme at startup: without it toriel does not start" },
+  { kind: "theme", path: "themes/solarized-dark.json", why: "the shipped theme, which toriel also falls back to when the \"theme\" setting's file cannot be used: without it toriel does not start unless that setting names a usable theme" },
 ];
 
 /**

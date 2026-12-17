@@ -8,7 +8,15 @@ import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
 import { acquireLock, chooseSteps, firstLine, LOCK_NAME, LOCK_STALE_MS, lockIsStale, MAX_FAILURES_SHOWN, pickLines, realDeps, readOwner, signalExitCode, TOKEN_NAME, type LockDeps, type LockOwner, testSummaryLines, type TestSummary } from "../scripts/check-lib.ts";
 import checkReporter, { type EventData } from "../scripts/check-reporter.ts";
-import { fileArgFrom, isTestFileArg, REPO_ROOT, resolveFileArg } from "../scripts/test-env.ts";
+import { fileArgFrom, isTestFileArg, REPO_ROOT, resolveFileArg, SESSION_ENV, testRunEnv } from "../scripts/test-env.ts";
+
+describe("the env of a test run", () => {
+  it("has none of the session variables or the user's settings file, and its own config directory", () => {
+    const inherited = Object.fromEntries(SESSION_ENV.map((k) => [k, "inherited"]));
+    const env = testRunEnv({ ...inherited, TORIEL_SETTINGS: "/home/u/settings.yaml", XDG_CONFIG_HOME: "/home/u/.config", PATH: "/bin" }, "/tmp/empty");
+    assert.deepEqual(env, { PATH: "/bin", XDG_CONFIG_HOME: "/tmp/empty" });
+  });
+});
 
 /** A provably dead pid: a child node process that has already exited (asserted dead, so a freak pid reuse fails loudly). */
 const deadPid = async (): Promise<number> => {

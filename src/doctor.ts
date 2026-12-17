@@ -21,6 +21,7 @@ import { piAgentDir } from "./pi-dir.ts";
 import { startupProblems } from "./preflight.ts";
 import { type AuditOptions, auditFindings, type Finding, type Fix, type Level, PI_RESOURCES_DIR } from "./resources.ts";
 import { legacySettingsFile, loadSettings, resolveChildConfig, settingsFile, yamlSettingsFile } from "./settings.ts";
+import { DEFAULT_THEME_NAME, readTheme, wantedTheme } from "./theme-name.ts";
 import { addMcpServer, importMcpJson, readMcpYaml, redactEntry, renderMcpYaml, setMcpServerKey } from "./mcp-config.ts";
 import { type CacheReport, LONG_SESSION_CALLS, LONG_SESSION_CONTEXT, uncachedModels } from "./cache-reporting.ts";
 import { DIRECT_SHARE, exposureAdvice, type McpUsage, USAGE_WINDOW_DAYS } from "./mcp-usage.ts";
@@ -92,7 +93,8 @@ export const CATALOG: readonly CatalogEntry[] = [
   { id: "agent-lanes", level: "feature", title: "every model tier in agentLanes (cheap, medium, expensive) names a provider pi knows (models.json or a login)" },
   { id: "litellm-models", level: "feature", title: "pi's models.json matches what the litellm proxy says about each route (context window, output limit, cost)", needsProbe: "litellm" },
   { id: "bifrost-models", level: "feature", title: "pi's models.json matches what the bifrost gateway says about each route (context window, output limit)", needsProbe: "bifrost" },
-  { id: "mcp-yaml", level: "recommended", title: "toriel's mcp.yaml (the MCP servers) is valid" },
+  { id: "theme-file", level: "recommended", title: 'the "theme" setting names a usable theme file in the checkout\'s pi/themes/ (else toriel draws with the shipped one)' },
+  { id: "mcp-yaml", level: "recommended",title: "toriel's mcp.yaml (the MCP servers) is valid" },
   { id: "mcp-exposure", level: "recommended", title: "each MCP server's exposure fits how often sessions use it (declared at once when most do, found with tool_search otherwise; ticket 304)" },
   { id: "cache-reporting", level: "recommended", title: "every model with long sessions reports prompt-cache reads (else the cost, toriel_usage and subagent budgets count the whole context on every call; ticket 311)" },
   { id: "mcp-json", level: "recommended", title: "pi's own mcp.json holds no servers (toriel keeps them in mcp.yaml and pi would start the old ones itself)" },
@@ -328,6 +330,20 @@ export function collectFindings(opts: DoctorOptions = {}): Finding[] {
     out.push({ id: "settings", level: "recommended", message: `toriel settings: ${problem}`, manual: "the settings file is yours; doctor will not guess which value you meant" });
   }
   out.push(...settingsFileFindings(opts.settingsFile, env));
+  // the controller's whole look comes from the theme file the "theme" setting names (ticket 413); it draws the
+  // shipped one when that cannot be used (the shipped file itself is the resource audit's to check)
+  const theme = wantedTheme(loaded.settings.theme);
+  if (theme !== DEFAULT_THEME_NAME) {
+    const check = readTheme(opts.root ?? PI_RESOURCES_DIR, theme);
+    if (!check.ok) {
+      out.push({
+        id: "theme-file",
+        level: "recommended",
+        message: `${check.problem}: toriel draws with ${DEFAULT_THEME_NAME} instead (fix the theme file, or take the "theme" setting out)`,
+        manual: "which theme you run is your choice, and its file is one you write: doctor does not invent a theme",
+      });
+    }
+  }
   if (loaded.settings.chatto) {
     // the chat bridge (ticket 271): only when it is configured, so a machine that never uses it hears nothing
     const token = readToken(loaded.settings.chatto, env);
