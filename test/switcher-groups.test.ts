@@ -238,3 +238,41 @@ describe("/cd in the switcher", () => {
     assert.match(sw.hint, new RegExp(`new sessions start in ${process.cwd()}`));
   });
 });
+
+describe("/new --goal (ticket 438)", () => {
+  const spawning = () => {
+    const requests: Array<Record<string, unknown>> = [];
+    const harness = setup(async (cmd) => {
+      requests.push(cmd);
+      if (cmd.type === "goal") {
+        return { text: cmd.text, setAt: 1 };
+      }
+      return { sessionId: 5, uuid: "u-1" };
+    });
+    return { ...harness, requests };
+  };
+
+  it("sets the goal on the spawned session like a /goal set would", async () => {
+    const { actions, requests } = spawning();
+    await actions.runCommand('/new --goal "finish the mealie import"', undefined);
+    assert.equal(requests[0]?.type, "spawn");
+    assert.deepEqual(requests[1], { type: "goal", action: "set", sessionId: "u-1", text: "finish the mealie import" });
+  });
+
+  it("sends no goal request without --goal", async () => {
+    const { actions, requests } = spawning();
+    await actions.runCommand("/new", undefined);
+    assert.deepEqual(requests.map((r) => r.type), ["spawn"]);
+  });
+
+  it("puts the --goal back in the editor line when the spawn fails", async () => {
+    const { sw, host, actions } = setup(async () => {
+      throw new Error("boom");
+    });
+    let text = "";
+    host.editor = { getText: () => text, setText: (t?: string) => { if (t !== undefined) { text = t; } } };
+    await actions.runCommand('/new --goal "finish the build" go', undefined);
+    assert.match(sw.hint, /spawn failed: boom/);
+    assert.equal(text, '/new --goal "finish the build" go', "re-entered, it re-issues the same spawn");
+  });
+});

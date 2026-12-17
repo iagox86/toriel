@@ -256,7 +256,7 @@ export class SwitcherActions {
   }
 
   /** Spawn a session; `firstMessage` is prompted once it is entered. `restoreText` (default: `firstMessage`) is what a failed spawn puts back into the editor. The new session joins the group of the highlighted row, if any (ticket 326). */
-  async newSession(firstMessage?: string, name?: string, cwd = this.defaultCwd, agent?: string, model?: string, restoreText?: string, extra: { preset?: string } = {}): Promise<void> {
+  async newSession(firstMessage?: string, name?: string, cwd = this.defaultCwd, agent?: string, model?: string, restoreText?: string, extra: { preset?: string; goal?: string } = {}): Promise<void> {
     // Capture now: the highlight can move (keys, a list refresh) while the spawn is in flight.
     const group = groupForSpawn(this.h.switcher.spawnAnchor(), archiveGroupName(loadSettings().settings.archiveGroup));
     try {
@@ -271,6 +271,14 @@ export class SwitcherActions {
             this.placeNewSession(data.uuid, group);
           } else {
             this.h.notify(`new session not added to group "${group}": the daemon did not report its id`);
+          }
+        }
+        if (extra.goal) {
+          // set it like a /goal in the new session would (ticket 438): the goal event lands in the transcript and the goal reminder sees it
+          if (data.uuid) {
+            this.h.notify(await requestGoal(this.h, data.uuid, "set", extra.goal));
+          } else {
+            this.h.notify("goal not set: the daemon did not report the new session's id");
           }
         }
         const meta = this.h.sessions.get(data.sessionId);
@@ -474,7 +482,7 @@ export class SwitcherActions {
   }
 
   /** The /new line that re-enters as the same spawn: only the options the user gave (in the /new spec order), each value quoted to re-parse, and `--` before a prompt that contains a word starting with -. */
-  private restoreNewLine(args: string[], name: string | undefined, cwd: string | undefined, agent: string | undefined, model: string | undefined, preset?: string): string {
+  private restoreNewLine(args: string[], name: string | undefined, cwd: string | undefined, agent: string | undefined, model: string | undefined, preset?: string, goal?: string): string {
     const parts = ["/new"];
     if (name !== undefined) {
       parts.push(`-n ${this.quoteValue(name)}`);
@@ -490,6 +498,9 @@ export class SwitcherActions {
     }
     if (preset !== undefined) {
       parts.push(`--permissions ${this.quoteValue(preset)}`);
+    }
+    if (goal !== undefined) {
+      parts.push(`--goal ${this.quoteValue(goal)}`);
     }
     if (args.length > 0) {
       const words = args.map((a) => this.quoteValue(a)).join(" ");
@@ -545,8 +556,9 @@ export class SwitcherActions {
           const agent = call.opts.agent as string | undefined;
           const model = call.opts.model as string | undefined;
           const preset = call.opts.permissions as string | undefined;
+          const goal = call.opts.goal as string | undefined;
           // a macro's failed spawn puts the macro line back, not the /new it expanded into
-          await this.newSession(prompt || undefined, name, dir.cwd, agent, model, call.typed ?? this.restoreNewLine(call.args, name, dir.cwd, agent, model, preset), { preset });
+          await this.newSession(prompt || undefined, name, dir.cwd, agent, model, call.typed ?? this.restoreNewLine(call.args, name, dir.cwd, agent, model, preset, goal), { preset, goal });
         }
       },
       // a fresh session whose first message is the init prompt: /init is usually the first thing done in a project
