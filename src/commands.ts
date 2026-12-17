@@ -179,7 +179,7 @@ export const SWITCHER_COMMANDS = [
   {
     name: "new",
     description: "start a new session (with a prompt: it is sent as the first message)",
-    help: "Starts a session and opens it. With a prompt the new session starts working on it at once: the trailing text is sent as its first message. It runs in the directory toriel was started from (or the one /cd set) unless -C says otherwise.\n\nExamples:\n  /new\n  /new -n \"Mealie import\" -C ~/projects/mealie\n  /new -a explore          (a read-only agent profile; see /agents)\n  /new -m litellm/z-ai/glm-5.3-flash   (start on that model; same ids as /model, which also takes words)\n  /new -a code-review --permissions github-review   (a reviewer that has its preset's grants from the start)\n  /new -n \"Fix the import\" finish the mealie import\n  /new rename the -C option   (options come before the prompt: a dash word inside it is prompt text)\n  /new -- -v is a flag, not an option   (put -- before a prompt that starts with -)",
+    help: "Starts a session and opens it. With a prompt the new session starts working on it at once: the trailing text is sent as its first message. It runs in the directory toriel was started from (or the one /cd set) unless -C says otherwise.\n\nExamples:\n  /new\n  /new -n \"Mealie import\" -C ~/projects/mealie\n  /new -a explore          (a read-only agent profile; see /agents)\n  /new -m litellm/z-ai/glm-5.3-flash   (start on that model; same ids as /model, which also takes words)\n  /new -a code-review --permissions github-review   (a reviewer that has its preset's grants from the start)\n  /new --goal \"import the mealie recipes\" get going   (starts with that goal already set, like /goal in it)\n  /new -n \"Fix the import\" finish the mealie import\n  /new rename the -C option   (options come before the prompt: a dash word inside it is prompt text)\n  /new -- -v is a flag, not an option   (put -- before a prompt that starts with -)",
     build: (cmd) => {
       cmd
         // options only before the prompt (ticket 328): a dash word inside the prompt is prompt text
@@ -189,6 +189,7 @@ export const SWITCHER_COMMANDS = [
         .option("-C, --cwd <dir>", "working directory for the new session (default: where toriel was started, or the /cd directory)")
         .option("-a, --agent <name>", "start it as an agent profile (see /agents; tab completes the name after -a)")
         .option("--permissions <preset>", "start it on a permission preset: the preset's grants apply from its first prompt (see /permissions presets; tab completes the name)")
+        .option("--goal <text>", "set this as the new session's goal, like /goal <text> in it (shows on the switcher row and in the transcript, and the idle goal reminder sees it)")
         .argument("[prompt...]", "first message for the new session, after any options (a dash word inside it is text); put -- before one that starts with -");
     },
     // flags are not completed in general; these values are worth it
