@@ -281,7 +281,7 @@ describe("/new --goal (ticket 438)", () => {
   it("refuses an empty --goal before spawning", async () => {
     const { sw, actions, requests } = spawning();
     await actions.runCommand("/new --goal ''", undefined);
-    assert.match(sw.hint, /new: --goal needs text/);
+    assert.ok(sw.render(80).some((l) => /new: --goal needs text/.test(l)), "the refusal shows in red");
     assert.deepEqual(requests, []);
   });
 

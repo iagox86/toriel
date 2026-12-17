@@ -558,7 +558,7 @@ export class SwitcherActions {
           const preset = call.opts.permissions as string | undefined;
           const goal = call.opts.goal as string | undefined;
           if (goal !== undefined && goal.trim() === "") {
-            this.h.switcher.hint = "new: --goal needs text";
+            this.h.switcher.alert("new: --goal needs text");
             return;
           }
           // a macro's failed spawn puts the macro line back, not the /new it expanded into
