@@ -557,6 +557,10 @@ export class SwitcherActions {
           const model = call.opts.model as string | undefined;
           const preset = call.opts.permissions as string | undefined;
           const goal = call.opts.goal as string | undefined;
+          if (goal !== undefined && goal.trim() === "") {
+            this.h.switcher.hint = "new: --goal needs text";
+            return;
+          }
           // a macro's failed spawn puts the macro line back, not the /new it expanded into
           await this.newSession(prompt || undefined, name, dir.cwd, agent, model, call.typed ?? this.restoreNewLine(call.args, name, dir.cwd, agent, model, preset, goal), { preset, goal });
         }

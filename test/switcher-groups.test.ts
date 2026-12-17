@@ -240,23 +240,29 @@ describe("/cd in the switcher", () => {
 });
 
 describe("/new --goal (ticket 438)", () => {
-  const spawning = () => {
+  const spawning = (spawnReply: Record<string, unknown> = { sessionId: 5, uuid: "u-1" }, failGoal = false) => {
     const requests: Array<Record<string, unknown>> = [];
+    const notes: string[] = [];
     const harness = setup(async (cmd) => {
       requests.push(cmd);
       if (cmd.type === "goal") {
+        if (failGoal) {
+          throw new Error("boom");
+        }
         return { text: cmd.text, setAt: 1 };
       }
-      return { sessionId: 5, uuid: "u-1" };
+      return spawnReply;
     });
-    return { ...harness, requests };
+    (harness.host as { notify: (m: string) => void }).notify = (m: string) => notes.push(m);
+    return { ...harness, requests, notes };
   };
 
   it("sets the goal on the spawned session like a /goal set would", async () => {
-    const { actions, requests } = spawning();
+    const { host, actions, requests, notes } = spawning();
     await actions.runCommand('/new --goal "finish the mealie import"', undefined);
     assert.equal(requests[0]?.type, "spawn");
     assert.deepEqual(requests[1], { type: "goal", action: "set", sessionId: "u-1", text: "finish the mealie import" });
+    assert.deepEqual(notes, ["goal set: finish the mealie import"]);
   });
 
   it("sends no goal request without --goal", async () => {
@@ -265,8 +271,31 @@ describe("/new --goal (ticket 438)", () => {
     assert.deepEqual(requests.map((r) => r.type), ["spawn"]);
   });
 
-  it("puts the --goal back in the editor line when the spawn fails", async () => {
-    const { sw, host, actions } = setup(async () => {
+  it("says why when the daemon did not report the new session's id", async () => {
+    const { actions, requests, notes } = spawning({ sessionId: 5 });
+    await actions.runCommand('/new --goal "finish it"', undefined);
+    assert.deepEqual(requests.map((r) => r.type), ["spawn"]);
+    assert.deepEqual(notes, ["goal not set: the daemon did not report the new session's id"]);
+  });
+
+  it("refuses an empty --goal before spawning", async () => {
+    const { sw, actions, requests } = spawning();
+    await actions.runCommand("/new --goal ''", undefined);
+    assert.match(sw.hint, /new: --goal needs text/);
+    assert.deepEqual(requests, []);
+  });
+
+  it("still enters the session when the goal request fails", async () => {
+    const { host, actions, notes } = spawning({ sessionId: 5, uuid: "u-1" }, true);
+    await actions.runCommand('/new --goal "finish it"', undefined);
+    assert.deepEqual(notes, ["goal failed: boom"]);
+    assert.equal((host as { pendingEnterId?: number }).pendingEnterId, 5);
+  });
+
+  it("puts the --goal back in the editor line when the spawn fails, and sets nothing", async () => {
+    const requests: Array<Record<string, unknown>> = [];
+    const { sw, host, actions } = setup(async (cmd) => {
+      requests.push(cmd);
       throw new Error("boom");
     });
     let text = "";
@@ -274,5 +303,6 @@ describe("/new --goal (ticket 438)", () => {
     await actions.runCommand('/new --goal "finish the build" go', undefined);
     assert.match(sw.hint, /spawn failed: boom/);
     assert.equal(text, '/new --goal "finish the build" go', "re-entered, it re-issues the same spawn");
+    assert.deepEqual(requests.map((r) => r.type), ["spawn"], "a failed spawn sets no goal");
   });
 });
