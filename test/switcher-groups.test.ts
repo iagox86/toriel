@@ -258,7 +258,7 @@ describe("/new --goal (ticket 438)", () => {
   };
 
   it("sets the goal on the spawned session like a /goal set would", async () => {
-    const { host, actions, requests, notes } = spawning();
+    const { actions, requests, notes } = spawning();
     await actions.runCommand('/new --goal "finish the mealie import"', undefined);
     assert.equal(requests[0]?.type, "spawn");
     assert.deepEqual(requests[1], { type: "goal", action: "set", sessionId: "u-1", text: "finish the mealie import" });
