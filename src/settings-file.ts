@@ -78,7 +78,8 @@ export const SETTINGS_TEMPLATE: readonly Group[] = [
     entries: [
       { key: "subagentMaxConcurrent", value: 3, comment: ["Subagents running at once, across all sessions. Read when the daemon starts."] },
       { key: "subagentMaxDepth", value: 1, comment: ["How many subagent links may sit above a session that spawns: 1 = only your own sessions start subagents, 2 = they may start one more level. At most 2."] },
-      { key: "subagentMaxSpawns", value: 20, comment: ["Subagents one session may start over its lifetime in this daemon."] },
+      { key: "subagentMaxSpawns", value: 10, comment: ["Subagents one session may start within the rolling window subagentSpawnWindowMinutes sets."] },
+      { key: "subagentSpawnWindowMinutes", value: 60, comment: ["The rolling window, in minutes, that subagentMaxSpawns counts over."] },
       { key: "subagentBudgetTokens", value: 150000, comment: ["Token budget of one subagent whose agent profile sets none."] },
       { key: "subagentIdleMinutes", value: 15, comment: ["Stop a running subagent that has produced no event at all for this many minutes (a run wedged inside one tool call).", "A permission prompt waiting for you does not count. 0 = never. TORIEL_SUBAGENT_IDLE_MS, if set, wins."] },
       { key: "subagentIdleNoticeMinutes", example: "8", comment: ["Send the parent one notice about a running subagent this long silent, so it can stop or nudge the run before the watchdog does.", "Unset = half of subagentIdleMinutes, never less than a minute. 0 = no notice. TORIEL_SUBAGENT_IDLE_NOTICE_MS, if set, wins."] },

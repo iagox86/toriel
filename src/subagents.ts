@@ -9,8 +9,10 @@ export interface SubagentLimits {
   maxDepth: number;
   /** Subagents running at once, daemon-wide. */
   maxConcurrent: number;
-  /** Spawns one session may make over its lifetime in this daemon. */
+  /** Spawns one session may make within a rolling window (spawnWindowMs). */
   maxSpawnsPerParent: number;
+  /** The sliding window maxSpawnsPerParent counts over (ms): at most that many spawns in any windowMs stretch. */
+  spawnWindowMs: number;
   /** Default token budget of one subagent when its profile sets none. */
   budget: number;
   /** A running subagent that has produced no event for this long is stopped (ms; 0 = never). A pending permission dialog does not count as quiet. */
@@ -27,7 +29,7 @@ export const DEFAULT_IDLE_MS = 15 * 60_000;
 /** `maxDepth` may be raised, but never past this. */
 export const HARD_MAX_DEPTH = 2;
 
-export const DEFAULT_SUBAGENT_LIMITS: SubagentLimits = { maxDepth: 1, maxConcurrent: 3, maxSpawnsPerParent: 20, budget: 150_000, idleMs: DEFAULT_IDLE_MS, noticeMs: DEFAULT_IDLE_MS / 2, maxMs: 0 };
+export const DEFAULT_SUBAGENT_LIMITS: SubagentLimits = { maxDepth: 1, maxConcurrent: 3, maxSpawnsPerParent: 10, spawnWindowMs: 60 * 60_000, budget: 150_000, idleMs: DEFAULT_IDLE_MS, noticeMs: DEFAULT_IDLE_MS / 2, maxMs: 0 };
 
 /** The notice threshold when the settings do not say: half the idle limit, never less than a minute. */
 function noticeMsFor(idleMs: number): number {
@@ -51,6 +53,7 @@ export interface SubagentSettings {
   subagentMaxConcurrent?: number;
   subagentMaxDepth?: number;
   subagentMaxSpawns?: number;
+  subagentSpawnWindowMinutes?: number;
   subagentBudgetTokens?: number;
   subagentKeepMinutes?: number;
   subagentIdleMinutes?: number;
@@ -65,6 +68,7 @@ export function subagentLimitsFrom(s: SubagentSettings): SubagentLimits {
     maxDepth: Math.min(s.subagentMaxDepth ?? DEFAULT_SUBAGENT_LIMITS.maxDepth, HARD_MAX_DEPTH),
     maxConcurrent: s.subagentMaxConcurrent ?? DEFAULT_SUBAGENT_LIMITS.maxConcurrent,
     maxSpawnsPerParent: s.subagentMaxSpawns ?? DEFAULT_SUBAGENT_LIMITS.maxSpawnsPerParent,
+    spawnWindowMs: s.subagentSpawnWindowMinutes !== undefined ? s.subagentSpawnWindowMinutes * 60_000 : DEFAULT_SUBAGENT_LIMITS.spawnWindowMs,
     budget: s.subagentBudgetTokens ?? DEFAULT_SUBAGENT_LIMITS.budget,
     idleMs,
     noticeMs: s.subagentIdleNoticeMinutes !== undefined ? s.subagentIdleNoticeMinutes * 60_000 : noticeMsFor(idleMs),
@@ -151,6 +155,8 @@ export class SubagentBook {
   private readonly records: SubagentRecord[] = [];
   private readonly queue: QueuedSpawn[] = [];
   private readonly cancels = new Map<QueuedSpawn, () => void>();
+  /** Spawn times per parent for the sliding-window spawn cap: the keep window prunes the records before the spawn window would, so the ledger outlives them. */
+  private readonly spawnTimes = new Map<string, number[]>();
   private nextHandle = 1;
   private nextQueued = 1;
 
@@ -189,7 +195,19 @@ export class SubagentBook {
   add(init: Omit<SubagentRecord, "handle" | "state" | "startedAt" | "lastEventAt" | "turns" | "tokens">, now = Date.now()): SubagentRecord {
     const rec: SubagentRecord = { ...init, handle: this.nextHandle++, state: "running", startedAt: now, lastEventAt: now, turns: 0, tokens: 0 };
     this.records.push(rec);
+    const times = this.spawnTimes.get(init.parent) ?? [];
+    times.push(now);
+    this.spawnTimes.set(init.parent, times);
     return rec;
+  }
+
+  /** The parent's spawn times within the sliding window ending at `now`, dropping the older ones from the ledger.
+   *  Ledger entries prune only when that parent spawns again; a quiet parent's timestamps live until the daemon
+   *  restarts. Bounded by the spawns actually made, so that is fine. */
+  spawnsInWindow(parent: string, now: number, windowMs: number): number[] {
+    const kept = (this.spawnTimes.get(parent) ?? []).filter((t) => now - t < windowMs);
+    this.spawnTimes.set(parent, kept);
+    return kept;
   }
 
   get(handle: number): SubagentRecord | undefined {
@@ -224,6 +242,8 @@ export interface SpawnContext {
   parentDepth: number;
   /** Slots promised to spawns that are about to create their record (ticket 341): they count as running. */
   reserved?: number;
+  /** The clock the spawn-window count uses (default Date.now()). */
+  now?: number;
 }
 
 /** Whether another subagent may start now: fewer running (or about to) than the concurrency limit. */
@@ -245,9 +265,9 @@ export function refuseSpawn(c: SpawnContext): string | undefined {
   if (c.parentDepth >= maxDepth) {
     return `Subagents may not start subagents here (depth limit ${maxDepth}). Do the work yourself.`;
   }
-  const spawned = c.book.ofParent(c.parent).length;
-  if (spawned >= c.limits.maxSpawnsPerParent) {
-    return `This session has already started ${spawned} subagents (limit ${c.limits.maxSpawnsPerParent}). Do the rest yourself or ask the user.`;
+  const recent = c.book.spawnsInWindow(c.parent, c.now ?? Date.now(), c.limits.spawnWindowMs);
+  if (recent.length >= c.limits.maxSpawnsPerParent) {
+    return `This session has started ${recent.length} subagents in ${windowPhrase(c.limits.spawnWindowMs)} (limit ${c.limits.maxSpawnsPerParent}). Wait for the window to free up or do the work yourself.`;
   }
   // a session the user started waits for a free slot instead (ticket 341); a subagent cannot, since the slots may all be
   // held by subagents waiting on children of their own, so it is refused at once and told not to retry
@@ -298,6 +318,19 @@ export interface WatchdogCheck {
 
 function minutes(ms: number): string {
   return ms % 60_000 === 0 ? `${ms / 60_000} min` : `${Math.round(ms / 1000)} s`;
+}
+
+/** The spawn-window length as the phrase a refusal uses ("the last hour", "the last 30 minutes", "the last 45 seconds"). */
+function windowPhrase(ms: number): string {
+  if (ms % 3_600_000 === 0) {
+    const hours = ms / 3_600_000;
+    return hours === 1 ? "the last hour" : `the last ${hours} hours`;
+  }
+  if (ms % 60_000 === 0) {
+    const mins = ms / 60_000;
+    return mins === 1 ? "the last minute" : `the last ${mins} minutes`;
+  }
+  return `the last ${Math.round(ms / 1000)} seconds`;
 }
 
 /**

@@ -147,8 +147,10 @@ export interface TorielSettings {
   subagentMaxConcurrent?: number;
   /** How many subagent links may sit above a session that spawns (default 1: only your own sessions spawn; at most 2; read when the daemon starts). */
   subagentMaxDepth?: number;
-  /** Subagents one session may start over its lifetime in this daemon (default 20; read when the daemon starts). */
+  /** Subagents one session may start within a rolling window (default 10; the window is subagentSpawnWindowMinutes; read when the daemon starts). */
   subagentMaxSpawns?: number;
+  /** The rolling window, in minutes, that subagentMaxSpawns counts over (default 60; read when the daemon starts). */
+  subagentSpawnWindowMinutes?: number;
   /** Token budget of one subagent whose profile sets none (default 150000; read when the daemon starts). */
   subagentBudgetTokens?: number;
   /** A finished subagent stays in the switcher this many minutes before it is deleted to the trash (default 30; 0 = at once; read when the daemon starts; TORIEL_SUBAGENT_KEEP_MS wins). */
@@ -196,7 +198,7 @@ export function settingsMtime(file: string = settingsFile()): number | null {
   }
 }
 
-const NUMBER_KEYS = ["summaryIntervalMinutes", "summaryMinNewMessages", "scheduleUsagePause", "scheduleDailyLimit", "permissionGrantLimit", "trashRetentionDays", "subagentMaxConcurrent", "subagentMaxDepth", "subagentMaxSpawns", "subagentBudgetTokens", "subagentKeepMinutes", "subagentIdleMinutes", "subagentIdleNoticeMinutes", "subagentMaxMinutes"] as const;
+const NUMBER_KEYS = ["summaryIntervalMinutes", "summaryMinNewMessages", "scheduleUsagePause", "scheduleDailyLimit", "permissionGrantLimit", "trashRetentionDays", "subagentMaxConcurrent", "subagentMaxDepth", "subagentMaxSpawns", "subagentSpawnWindowMinutes", "subagentBudgetTokens", "subagentKeepMinutes", "subagentIdleMinutes", "subagentIdleNoticeMinutes", "subagentMaxMinutes"] as const;
 const BOOLEAN_KEYS = ["warnNoPermissionSystem", "preventSleep", "showExternalSessions", "autoName", "pasteTldr", "fileFreshness", "permissionNotifications", "permissionNotificationsCritical", "codemode", "tips"] as const;
 /** Number settings where 0 is a meaningful "off". */
 const ZERO_OK: readonly string[] = ["summaryIntervalMinutes", "scheduleUsagePause", "trashRetentionDays", "subagentKeepMinutes", "subagentIdleMinutes", "subagentIdleNoticeMinutes", "subagentMaxMinutes"];
