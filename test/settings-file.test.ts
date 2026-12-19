@@ -73,6 +73,7 @@ describe("the settings template", () => {
       subagentMaxConcurrent: DEFAULT_SUBAGENT_LIMITS.maxConcurrent,
       subagentMaxDepth: DEFAULT_SUBAGENT_LIMITS.maxDepth,
       subagentMaxSpawns: DEFAULT_SUBAGENT_LIMITS.maxSpawnsPerParent,
+      subagentSpawnWindowMinutes: DEFAULT_SUBAGENT_LIMITS.spawnWindowMs / 60_000,
       subagentBudgetTokens: DEFAULT_SUBAGENT_LIMITS.budget,
       subagentKeepMinutes: DEFAULT_KEEP_MS / 60_000,
       subagentIdleMinutes: DEFAULT_SUBAGENT_LIMITS.idleMs / 60_000,
@@ -189,8 +190,8 @@ describe("updateSettings", () => {
 
 describe("subagent settings", () => {
   it("apply to the limits, with the depth held to the hard maximum", () => {
-    const limits = subagentLimitsFrom({ subagentMaxConcurrent: 6, subagentMaxDepth: 9, subagentMaxSpawns: 50, subagentBudgetTokens: 1000 });
-    assert.deepEqual(limits, { maxConcurrent: 6, maxDepth: HARD_MAX_DEPTH, maxSpawnsPerParent: 50, budget: 1000, idleMs: DEFAULT_SUBAGENT_LIMITS.idleMs, noticeMs: DEFAULT_SUBAGENT_LIMITS.noticeMs, maxMs: 0 });
+    const limits = subagentLimitsFrom({ subagentMaxConcurrent: 6, subagentMaxDepth: 9, subagentMaxSpawns: 50, subagentSpawnWindowMinutes: 30, subagentBudgetTokens: 1000 });
+    assert.deepEqual(limits, { maxConcurrent: 6, maxDepth: HARD_MAX_DEPTH, maxSpawnsPerParent: 50, spawnWindowMs: 1_800_000, budget: 1000, idleMs: DEFAULT_SUBAGENT_LIMITS.idleMs, noticeMs: DEFAULT_SUBAGENT_LIMITS.noticeMs, maxMs: 0 });
     assert.deepEqual(subagentLimitsFrom({}), DEFAULT_SUBAGENT_LIMITS);
   });
 

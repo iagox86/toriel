@@ -8,7 +8,7 @@ import { REQUEST_TYPES } from "../pi/extensions/toriel-session-bridge.ts";
 
 const L = DEFAULT_SUBAGENT_LIMITS;
 const profile = (over: Partial<AgentProfile> = {}): AgentProfile => ({ name: "explore", description: "d", prompt: "", canSpawn: false, minimal: true, extensions: true, source: "built-in", file: "x", ...over });
-const add = (book: SubagentBook, parent = "p", session = 1) => book.add({ parent, session, agent: "explore", description: "look", background: false, budget: 1000 });
+const add = (book: SubagentBook, parent = "p", session = 1, now?: number) => book.add({ parent, session, agent: "explore", description: "look", background: false, budget: 1000 }, now);
 
 describe("refuseSpawn", () => {
   it("allows a session the user started", () => {
@@ -27,7 +27,7 @@ describe("refuseSpawn", () => {
     assert.match(refuseSpawn({ ...base, limits: { ...L, maxDepth: 9 }, parentDepth: 2 }) ?? "", /depth limit 2/);
   });
 
-  it("refuses a fourth concurrent subagent only to a subagent (a session the user started waits instead), and the twenty-first for one parent", () => {
+  it("refuses a fourth concurrent subagent only to a subagent (a session the user started waits instead), and the eleventh spawn within the hour for one parent", () => {
     const book = new SubagentBook();
     for (let i = 0; i < 3; i++) {
       add(book, `q${i}`, i);
@@ -40,12 +40,35 @@ describe("refuseSpawn", () => {
     assert.match(refuseSpawn({ ...nested, reserved: 1 }) ?? "", /3 subagents are already running .*retrying will not help/);
     assert.ok(slotFree(2, 0, L) && !slotFree(2, 1, L));
     const many = new SubagentBook();
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 10; i++) {
       const rec = add(many, "p", i);
       rec.state = "done";
     }
-    assert.match(refuseSpawn({ limits: L, book: many, parent: "p", parentDepth: 0 }) ?? "", /already started 20/);
+    assert.match(refuseSpawn({ limits: L, book: many, parent: "p", parentDepth: 0 }) ?? "", /has started 10 subagents in the last hour \(limit 10\)/);
     assert.equal(refuseSpawn({ limits: L, book: many, parent: "other", parentDepth: 0 }), undefined);
+  });
+
+  it("counts spawns in a sliding window and lets them go as time passes, so a long session recovers", () => {
+    const book = new SubagentBook();
+    const t0 = 1_000_000;
+    for (let i = 0; i < 10; i++) {
+      add(book, "p", i, t0 + i * 1000);
+    }
+    const ctx = { limits: L, book, parent: "p", parentDepth: 0 };
+    assert.match(refuseSpawn({ ...ctx, now: t0 + 9000 }) ?? "", /has started 10 subagents in the last hour/);
+    assert.equal(refuseSpawn({ ...ctx, now: t0 + 3_600_000 }), undefined, "the oldest spawn left the window, so the cap frees a slot");
+    add(book, "p", 99, t0 + 3_600_000);
+    assert.match(refuseSpawn({ ...ctx, now: t0 + 3_600_000 }) ?? "", /has started 10 subagents/, "the freed slot took the new spawn, and the window is full again");
+  });
+
+  it("honours a custom spawn window in the refusal's words", () => {
+    const book = new SubagentBook();
+    const t0 = 1_000_000;
+    add(book, "p", 1, t0);
+    add(book, "p", 2, t0 + 1000);
+    const limits = { ...L, maxSpawnsPerParent: 2, spawnWindowMs: 30 * 60_000 };
+    assert.match(refuseSpawn({ limits, book, parent: "p", parentDepth: 0, now: t0 + 60_000 }) ?? "", /has started 2 subagents in the last 30 minutes \(limit 2\)/);
+    assert.equal(refuseSpawn({ limits, book, parent: "p", parentDepth: 0, now: t0 + 31 * 60_000 }), undefined);
   });
 });
 
