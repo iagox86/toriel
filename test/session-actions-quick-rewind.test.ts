@@ -371,6 +371,7 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     const sending = t.sa.prompt("one");
     await t.settle();
     t.meta.streaming = false;
+    t.notices.length = 0;
     t.sa.keys(ESC);
     await t.settle();
     reject(new Error("session is attached to another controller"));
@@ -379,8 +380,32 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
       !t.order.includes("deactivate") && !t.order.includes("rewind:u1") && !t.order.includes("abort") && !t.order.includes("clear_queue"),
       "nothing was stopped or restarted",
     );
-    assert.match(t.notices.at(-1) ?? "", /prompt failed/, "the refusal was told");
+    // the take-back's early notice is followed by the refused send's own notice, and nothing else claims the text (no "unsent")
+    assert.deepEqual(t.notices, ["taking the message back...", "prompt failed: session is attached to another controller"], "the refusal was told");
     assert.equal(t.text(), "one", "give-back put the text in the editor");
+    await sending;
+  });
+
+  it("hands a refused send back to the up-arrow history when the box is not empty, and says so", async () => {
+    const t = setup(sessionFile([]), { typed: "mine" });
+    let reject: (reason: unknown) => void = () => undefined;
+    const slow = (t.sa as unknown as { h: { request: (c: { type: string }) => Promise<unknown> } }).h;
+    const real = slow.request;
+    slow.request = (c) => (c.type === "prompt" ? new Promise((_, rej) => (reject = rej)) : real(c));
+    const sending = t.sa.prompt("one");
+    await t.settle();
+    t.meta.streaming = false;
+    t.notices.length = 0;
+    t.sa.keys(ESC);
+    await t.settle();
+    reject(new Error("session is attached to another controller"));
+    await t.settle();
+    assert.deepEqual(
+      t.notices,
+      ["taking the message back...", "prompt failed: session is attached to another controller", "not sent - it is in the up-arrow history"],
+      "the refusal's own give-back notice follows the take-back's",
+    );
+    assert.equal(t.text(), "mine", "what was typed stays in the box");
     await sending;
   });
 
@@ -408,6 +433,61 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     assert.equal(t.order.filter((o) => o === "rewind:u1").length, 1, "the take-back ran once");
     assert.equal(t.text(), "one", "the text is back once, not duplicated");
     assert.match(t.notices.at(-1) ?? "", /^unsent/);
+    await sending;
+  });
+
+  it("does not unqueue behind the take-back it follows: the queued message comes back with the text, once (ticket 440)", async () => {
+    const file = sessionFile([]);
+    const t = setup(file, { queued: ["and two"] });
+    let release: () => void = () => undefined;
+    const slow = (t.sa as unknown as { h: { views: Map<string, { echoes: Array<{ text: string; context?: string }>; queue: string[] }>; request: (c: { type: string }) => Promise<unknown> } }).h;
+    const real = slow.request;
+    slow.request = (c) => (c.type === "prompt" ? new Promise((r) => (release = () => r({}))) : real(c));
+    const sending = t.sa.prompt("one");
+    await t.settle();
+    t.meta.streaming = true;
+    slow.views.get(file)!.queue = ["and two"]; // a message queued behind the run
+    t.order.length = 0;
+    t.notices.length = 0;
+    assert.equal(t.sa.keys(UP), true, "the first up starts the take-back");
+    assert.equal(t.sa.keys(UP), true, "a second up is swallowed, not handed to unqueue");
+    await t.settle();
+    assert.deepEqual(t.order, [], "neither press ran clear_queue while the send was in flight");
+    t.wrote({ id: "u1", role: "user", text: "one" });
+    release();
+    await t.settle();
+    assert.equal(t.order.filter((o) => o === "clear_queue").length, 1, "the take-back took the queue, and only it");
+    assert.equal(t.notices.filter((n) => /^unqueued/.test(n)).length, 0, "nothing was unqueued on the way");
+    assert.equal(t.text(), "one\n\nand two", "the message and the queued one are back, once each");
+    assert.match(t.notices.at(-1) ?? "", /^unsent/);
+    await sending;
+  });
+
+  it("leaves another session's up to history while a take-back of the first settles (ticket 440)", async () => {
+    const file = sessionFile([]);
+    const other = sessionFile([]);
+    const t = setup(file);
+    let release: () => void = () => undefined;
+    const slow = (t.sa as unknown as {
+      h: { viewing: string; views: Map<string, { echoes: Array<{ text: string; context?: string }>; queue: string[] }>; request: (c: { type: string }) => Promise<unknown> };
+    }).h;
+    const real = slow.request;
+    slow.request = (c) => (c.type === "prompt" ? new Promise((r) => (release = () => r({}))) : real(c));
+    const sending = t.sa.prompt("one");
+    await t.settle();
+    t.meta.streaming = true;
+    assert.equal(t.sa.keys(UP), true, "the up on the first session starts its take-back");
+    slow.views.set(other, { echoes: [], queue: [] });
+    slow.viewing = other;
+    assert.equal(t.sa.keys(UP), false, "the second session's up is history, not swallowed by the first session's take-back");
+    slow.views.get(other)!.queue = ["queued there"];
+    assert.equal(t.sa.keys(UP), true, "and its own queued message is its own to unqueue");
+    t.wrote({ id: "u1", role: "user", text: "one" });
+    await t.settle();
+    release();
+    await t.settle();
+    assert.equal(t.order.filter((o) => o === "rewind:u1").length, 1, "the first session's take-back ran on its own");
+    assert.equal(t.text(), "one");
     await sending;
   });
 
