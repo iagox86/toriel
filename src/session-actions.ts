@@ -197,6 +197,12 @@ export class SessionActions {
         void this.quickRewind(meta.id);
         return true;
       }
+      // a take-back is already settling (a send still in flight): swallow the press so it does not fall through to editor history and
+      // pull the just-sent message into the box while the take-back puts it back too, leaving the text twice (ticket 416). esc does
+      // the same, so the up branch matches it.
+      if (this.quickRewinding) {
+        return true;
+      }
       if (meta?.id !== undefined && meta.attachedToYou && (view?.queue.length ?? 0) > 0) {
         void this.unqueue(meta.id);
         return true;
@@ -241,6 +247,9 @@ export class SessionActions {
       return;
     }
     this.quickRewinding = true;
+    // say so at once: a send still in flight makes the take-back wait out (up to SEND_SETTLE_MS) before it acts, and silence
+    // meanwhile reads as a dropped press (ticket 416).
+    this.h.notify("taking the message back...");
     let queued: string[] = [];
     let restore: string | undefined;
     const ahead = sent.context === undefined ? "" : `${editorSafe(sent.context, true)}\n\n`;

@@ -384,6 +384,33 @@ describe("esc or up soon after sending takes the message back (ticket 404)", () 
     await sending;
   });
 
+  it("swallows a second up while the take-back settles, and says so at once (ticket 416)", async () => {
+    const t = setup(sessionFile([]));
+    let release: () => void = () => undefined;
+    const slow = (t.sa as unknown as { h: { request: (c: { type: string }) => Promise<unknown> } }).h;
+    const real = slow.request;
+    slow.request = (c) => (c.type === "prompt" ? new Promise((r) => (release = () => r({}))) : real(c));
+    const sending = t.sa.prompt("one");
+    await t.settle();
+    t.meta.streaming = true;
+    t.order.length = 0;
+    t.notices.length = 0;
+    assert.equal(t.sa.keys(UP), true, "the first up starts the take-back");
+    assert.ok(t.notices.includes("taking the message back..."), "the press is acknowledged at once, before the send settles");
+    assert.equal(t.sa.keys(UP), true, "a second up is swallowed: it must not fall through to editor history");
+    assert.equal(t.sa.keys(ESC), true, "esc stays quiet while the take-back runs, like up");
+    await t.settle();
+    assert.deepEqual(t.order, [], "nothing ran again while the send was in flight");
+    t.wrote({ id: "u1", role: "user", text: "one" });
+    release();
+    await t.settle();
+    assert.equal(t.order.filter((o) => o === "clear_queue").length, 1, "the queue was taken once, not once per press");
+    assert.equal(t.order.filter((o) => o === "rewind:u1").length, 1, "the take-back ran once");
+    assert.equal(t.text(), "one", "the text is back once, not duplicated");
+    assert.match(t.notices.at(-1) ?? "", /^unsent/);
+    await sending;
+  });
+
   it("does not clear the refilled box when the send's own answer arrives after the take-back", async () => {
     const file = sessionFile([]);
     const t = setup(file);
