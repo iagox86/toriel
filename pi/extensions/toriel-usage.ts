@@ -14,6 +14,9 @@
 //   LiteLLM             GET <origin>/key/info                        (spend vs max_budget)
 //                       or, when the key may not call that route, the x-litellm-key-spend
 //                       header on every ordinary response (spend only; the budget is unknown)
+//   AgentGateway        GET <origin>/api/budgets/status              (per-key budgets, USD or Tokens,
+//                       decimals as strings; the key as bearer, which the gateway's UI access
+//                       policy must accept, or the endpoint only answers a login redirect)
 // Bifrost has no documented read endpoint for a virtual key's usage yet.
 //
 // The same numbers are offered to the agent as the `toriel_usage` tool, so it can
@@ -48,27 +51,30 @@ export interface UsageWindow {
   label: string;
   pct: number;
   resetsAt?: number;
-  /** Credits used and the window's allowance, when the provider says (z.ai plans are credit-based). */
+  /** Credits used and the window's allowance, when the provider says (z.ai plans are credit-based, AgentGateway budgets their unit). */
   used?: number;
   limit?: number;
+  /** The unit of used/limit when they are money or tokens (AgentGateway budgets), or credits when absent (z.ai). */
+  unit?: "usd" | "tokens";
 }
 
 export interface UsageReport {
   v: 1;
   provider: string;
-  source: "zai" | "litellm";
+  source: "zai" | "litellm" | "agentgateway";
   plan?: string;
   windows: UsageWindow[];
   spend?: { used: number; max?: number; resetsAt?: number };
   at: number;
 }
 
-export type AdapterName = "zai" | "litellm";
+export type AdapterName = "zai" | "litellm" | "agentgateway";
 
 /**
  * Which adapter, if any, serves a provider. z.ai is recognised by its hosts;
- * LiteLLM by the provider id or host containing "litellm" (it is a self-hosted
- * proxy, so there is no fixed host to match).
+ * LiteLLM and AgentGateway by the provider id or host containing "litellm"
+ * or "agentgateway" (both are self-hosted proxies, so there is no fixed host
+ * to match).
  */
 export function adapterFor(provider: string, baseUrl: string | undefined): AdapterName | undefined {
   let url: URL;
@@ -82,6 +88,9 @@ export function adapterFor(provider: string, baseUrl: string | undefined): Adapt
   }
   if (/litellm/i.test(provider) || /litellm/i.test(url.hostname)) {
     return "litellm";
+  }
+  if (/agentgateway|agent-gateway/i.test(provider) || /agentgateway|agent-gateway/i.test(url.hostname)) {
+    return "agentgateway";
   }
   return undefined;
 }
@@ -120,6 +129,41 @@ export function parseLitellm(json: unknown): { used: number; max?: number; reset
   };
 }
 
+/**
+ * AgentGateway /api/budgets/status: every budget the gateway tracks, decimals arriving as
+ * strings (camelCase). A budget without a window never resets, and an expired one reports
+ * zero use. Rows that cannot be parsed are skipped, and no usable budget, no report. The
+ * USD budget that is the furthest along carries the $spend figure (the binding one when a
+ * key has several); token budgets render as windows only.
+ */
+export function parseAgentgateway(json: unknown): { windows: UsageWindow[]; spend?: { used: number; max: number; resetsAt?: number } } | undefined {
+  const rows = (json as { budgets?: unknown } | undefined)?.budgets;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return undefined;
+  }
+  const budgets: Array<{ name: string; unit: "usd" | "tokens"; amount: number; used: number; resetsAt?: number }> = [];
+  for (const row of rows) {
+    const r = row as { name?: unknown; limit?: { unit?: unknown; amount?: unknown }; usage?: { used?: unknown }; window?: { end?: unknown } } | null | undefined;
+    const amount = Number(r?.limit?.amount);
+    const used = Number(r?.usage?.used);
+    const unit = /usd/i.test(String(r?.limit?.unit)) ? "usd" : "tokens";
+    const resetsAt = typeof r?.window?.end === "number" && r.window.end > 0 ? r.window.end : undefined;
+    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(used) || used < 0) {
+      continue;
+    }
+    // CLI-made budget names lead with the unit ("usd-24h", "tokens-24h"); the label is the window
+    const name = typeof r?.name === "string" && r.name.trim() !== "" ? r.name.trim() : "";
+    budgets.push({ name: name.replace(/^(usd|tokens)[-._\s]+/i, "") || name || "budget", unit, amount, used, resetsAt });
+  }
+  if (budgets.length === 0) {
+    return undefined;
+  }
+  const windows = budgets.map((b) => ({ label: b.name, unit: b.unit, pct: (b.used / b.amount) * 100, used: b.used, limit: b.amount, resetsAt: b.resetsAt }));
+  const usd = budgets.filter((b) => b.unit === "usd");
+  const spend = usd.length === 0 ? undefined : usd.reduce((a, b) => (b.used / b.amount > a.used / a.amount ? b : a));
+  return { windows, spend: spend ? { used: spend.used, max: spend.amount, resetsAt: spend.resetsAt } : undefined };
+}
+
 const fmtLeft = (ms: number): string => {
   const m = Math.max(0, Math.round(ms / 60_000));
   if (m < 60) {
@@ -137,6 +181,25 @@ export function describeUsage(report: UsageReport, now = Date.now()): string {
     for (const w of report.windows) {
       const credits = w.used !== undefined && w.limit !== undefined ? ` (${w.used.toLocaleString("en-US")} of ${w.limit.toLocaleString("en-US")} credits, ${Math.max(0, w.limit - w.used).toLocaleString("en-US")} left)` : "";
       lines.push(`- ${w.label} window: ${Math.round(w.pct)}% used${credits}${reset(w.resetsAt)}`);
+    }
+  } else if (report.source === "agentgateway") {
+    if (report.windows.length > 0) {
+      for (const w of report.windows) {
+        const figure =
+          w.unit === "usd" && w.used !== undefined && w.limit !== undefined
+            ? `$${w.used.toFixed(2)} of $${w.limit.toFixed(2)} used`
+            : w.used !== undefined && w.limit !== undefined
+              ? `${w.used.toLocaleString("en-US")} of ${w.limit.toLocaleString("en-US")} tokens used`
+              : "";
+        lines.push(`- ${w.label}: ${figure}${figure ? " " : ""}(${Math.round(w.pct)}%)${reset(w.resetsAt)}`);
+      }
+    } else if (report.spend) {
+      const { used, max, resetsAt } = report.spend;
+      lines.push(
+        max
+          ? `- budget: $${used.toFixed(2)} of $${max.toFixed(2)} used (${Math.round((used / max) * 100)}%)${reset(resetsAt)}`
+          : `- spend: $${used.toFixed(2)} so far in the current budget period (no budget limit set)${reset(resetsAt)}`,
+      );
     }
   } else if (report.spend) {
     const { used, max, resetsAt } = report.spend;
@@ -168,8 +231,8 @@ export function reportFromHeaders(provider: string, headers: Record<string, stri
   return { v: 1, provider, source: "litellm", windows, spend: { used, max, resetsAt }, at: now };
 }
 
-async function getJson(url: string, headers: Record<string, string>): Promise<unknown | undefined> {
-  const res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+async function getJson(url: string, headers: Record<string, string>, opts: { redirect?: "follow" | "error" | "manual" } = {}): Promise<unknown | undefined> {
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS), redirect: opts.redirect });
   if (!res.ok) {
     return res.status === 401 ? Symbol.for("unauthorized") : undefined;
   }
@@ -179,6 +242,13 @@ async function getJson(url: string, headers: Record<string, string>): Promise<un
 export async function fetchReport(adapter: AdapterName, provider: string, baseUrl: string, key: string): Promise<UsageReport | undefined> {
   const origin = new URL(baseUrl).origin;
   const now = Date.now();
+  if (adapter === "agentgateway") {
+    // UI/admin API on the gateway's own origin. It sits behind the UI access policy: a request it
+    // will not take answers a redirect to the login page, so redirects are followed to nothing
+    const json = await getJson(`${origin}/api/budgets/status`, { Authorization: `Bearer ${key}` }, { redirect: "manual" });
+    const parsed = typeof json === "object" && json !== null ? parseAgentgateway(json) : undefined;
+    return parsed ? { v: 1, provider, source: "agentgateway", ...parsed, at: now } : undefined;
+  }
   if (adapter === "zai") {
     const url = `${origin}/api/monitor/usage/quota/limit`;
     // docs disagree on whether the key takes a Bearer prefix: try it, then the bare key
@@ -270,7 +340,7 @@ export default function (pi: Pi) {
       const provider = ctx.model?.provider ?? "unknown";
       const quota = report
         ? describeUsage(report)
-        : `No quota or budget information is available for provider ${provider} (only z.ai and LiteLLM are supported; for LiteLLM the figure appears after the first model response, and the key needs no special route).`;
+        : `No quota or budget information is available for provider ${provider} (only z.ai, LiteLLM and AgentGateway are supported; for LiteLLM the figure appears after the first model response, and the key needs no special route; for AgentGateway the gateway's budgets API must accept this key as the bearer and the key must carry budgets).`;
       return { content: [{ type: "text", text: `${quota}\n${session}` }], details: { report } };
     },
   });

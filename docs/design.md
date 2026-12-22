@@ -834,6 +834,28 @@ NOT yet run against a live account - first run is the real test):
   settings. The adapter hides itself on any non-200. Fallbacks if it does not
   work: a user-supplied URL/headers setting, or reading spend from the daemon's
   own message_end usage totals.
+- **AgentGateway** (ticket 442): `GET <ui-origin>/api/budgets/status` with the
+  virtual key as Bearer, decimals arriving as strings (camelCase):
+  `{budgets: [{apiKeyName, name, limit: {unit: "USD"|"Tokens", amount}, usage:
+  {used, remaining, exceeded}, window: {start, end, durationMs, expired},
+  onBudgetExceeded}]}` (from `crates/agentgateway/src/http/budget/status.rs`;
+  documented as the UI/analytics API the `agctl standalone budgets` command
+  calls). Every budget of the gateway becomes a window (`usd-24h` -> label
+  `24h`, `window.end` the reset, expired counters report zero use); the USD
+  budget furthest along also carries the $spend figure, token budgets are
+  windows only. The endpoint is served by the UI/admin API on the gateway's
+  own traffic origin (same origin as `/v1`; the loopback admin port 15000 keeps
+  another copy, unauthenticated but localhost-only), so a secured gateway shows
+  it only to a `ui.policies` that accepts the key as bearer (an apiKey policy
+  holding the same value along a login policy); a redirect to the UI login, a
+  401, or an agentgateway without this API yields no report, like litellm's
+  hides-itself-on-non-200. UNVERIFIED against a live gateway: tried against
+  stand-in servers only; whether Ron's UI policies can be made to accept the
+  virtual key on the API path is his config call (an oidc `sessionOrBearer`
+  takes ID tokens from the IdP, not virtual keys).
+  Follow-up: the `/api/costs/catalog` pricing endpoint could someday power a
+  doctor cost check; agentgateway's model resources carry no `contextWindow`,
+  so the model-metadata drift check stays litellm/bifrost-only.
 - **Bifrost**: NO documented read endpoint for a virtual key's usage (the UI's
   key info sheet shows it; create/update endpoints return `current_usage`
   fields under `/api/governance/virtual-keys`). Not implemented. Candidates to

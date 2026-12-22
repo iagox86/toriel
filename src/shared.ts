@@ -83,6 +83,11 @@ export interface UsageWindow {
   pct: number;
   /** When the window resets (ms since epoch). */
   resetsAt?: number;
+  /** Credits used and the window's allowance, when the provider says (z.ai plans are credit-based, AgentGateway budgets their unit). */
+  used?: number;
+  limit?: number;
+  /** The unit of used/limit when they are money or tokens (AgentGateway budgets), or credits when absent (z.ai). */
+  unit?: "usd" | "tokens";
 }
 
 /**
@@ -94,7 +99,7 @@ export interface UsageWindow {
 export interface UsageReport {
   v: 1;
   provider: string;
-  /** Which adapter produced it ("zai", "litellm", later "claude-code"). */
+  /** Which adapter produced it ("zai", "litellm", "agentgateway", later "claude-code"). */
   source: string;
   plan?: string;
   windows: UsageWindow[];
