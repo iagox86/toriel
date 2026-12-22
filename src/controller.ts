@@ -588,6 +588,8 @@ class Controller {
       }
       this.switching.close();
     }
+    // a session that left the list keeps no stale wait: the broadcast always carries every session, so rebuild from it
+    this.slotWaits.clear();
     for (const meta of metas) {
       this.syncDialog(meta);
       const view = this.views.get(this.keyFor(meta));

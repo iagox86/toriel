@@ -422,8 +422,9 @@ describe("daemon: subagents", () => {
       const done = await b.c.request({ type: "agents_op", from: b.uuid, action: "wait", ref: "#2", timeoutMs: 8000 });
       assert.doesNotMatch(done.text, /stopped/, "the parent stop did not stop it");
       assert.match(await listText(b.c, b.uuid), /#2 worker: moved \[done, background/, "the moved spawn ran to its end anyway (ticket 436)");
-      // its result's delivery may wake the stopped parent: let every start finish before the harness removes the directory
-      await until(() => pids(harness as Harness).length >= 3 && pids(harness as Harness).filter(alive).length <= 1);
+      // its result's delivery wakes the stopped parent; the delivered message means that start is over, so the directory can go
+      await b.c.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && JSON.stringify(m.event.message).includes("Subagent #2 (worker: moved) finished"));
+      await until(() => pids(harness as Harness).filter(alive).length <= 1);
     } finally {
       fs.rmSync(config, { recursive: true, force: true });
     }
@@ -441,8 +442,9 @@ describe("daemon: subagents", () => {
       const c2 = await parentSession(harness);
       const caller = await harness.connect();
       const callB = caller.request({ type: "agent_spawn", from: b.uuid, agent: "worker", task: "dig", description: "one" });
-      const callC = caller.request({ type: "agent_spawn", from: c2.uuid, agent: "worker", task: "dig", description: "two" });
       await until(() => b.c.sessions().some((s) => s.spawnsQueued === 1));
+      // sent after B's landed, so the ids say who is who: B's is the first in the line, C's the second
+      const callC = caller.request({ type: "agent_spawn", from: c2.uuid, agent: "worker", task: "dig", description: "two" });
       await until(() => c2.c.sessions().some((s) => s.spawnsQueued === 1));
       await b.c.request({ type: "background", session: b.session });
       const answerB = await callB;
