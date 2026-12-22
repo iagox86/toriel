@@ -106,6 +106,7 @@ const goalSpec = (scope: "session" | "switcher") =>
   ({
     name: "goal",
     description: scope === "session" ? "set, show, mark done or clear this session's goal" : "set, show, mark done or clear the highlighted session's goal",
+    textAfter: 1,
     needsSession: scope === "switcher",
     help: `A goal is one short line saying what a session is working towards: the switcher row flags it (dimmed once it is done or failed), and the agent can read or mark it through its toriel_goal tool: done, failed (it cannot be achieved, with why: a red x on the row) or needs help (it cannot go on without you, with what it needs: an amber ? on the row, back to open once you open the session or write to it). It is kept across restarts, deleted with the session, and a fork copies it.
 
@@ -179,6 +180,7 @@ export const SWITCHER_COMMANDS = [
   {
     name: "new",
     description: "start a new session (with a prompt: it is sent as the first message)",
+    textAfter: 0,
     help: "Starts a session and opens it. With a prompt the new session starts working on it at once: the trailing text is sent as its first message. It runs in the directory toriel was started from (or the one /cd set) unless -C says otherwise.\n\nExamples:\n  /new\n  /new -n \"Mealie import\" -C ~/projects/mealie\n  /new -a explore          (a read-only agent profile; see /agents)\n  /new -m litellm/z-ai/glm-5.3-flash   (start on that model; same ids as /model, which also takes words)\n  /new -a code-review --permissions github-review   (a reviewer that has its preset's grants from the start)\n  /new --goal \"import the mealie recipes\" get going   (starts with that goal already set, like /goal in it)\n  /new -n \"Fix the import\" finish the mealie import\n  /new rename the -C option   (options come before the prompt: a dash word inside it is prompt text)\n  /new -- -v is a flag, not an option   (put -- before a prompt that starts with -)",
     build: (cmd) => {
       cmd
@@ -639,6 +641,7 @@ export const SESSION_COMMANDS = [
   {
     name: "fork",
     description: "continue in a copy of this session, listed right below it",
+    textAfter: 0,
     help: "Makes a copy of this session's file and continues in the copy; the original is untouched. The copy knows it is a fork, but is an ordinary session in the list (not nested). With a prompt the copy starts working on it at once.\n\nA session that is busy can be forked too: the copy has everything up to the last finished step (a tool call still running is left out), and the original carries on untouched. The copy stays on the same permission preset as the original (if it works on one) and starts with none of the original's own grants unless you pass --keep-permissions, which copies the ones that are active now (with their expiry times).\n\nExamples:\n  /fork\n  /fork --keep-permissions\n  /fork -n \"Try the other approach\" --no-switch\n  /fork -- -v is the flag I meant",
     build: (cmd) => {
       cmd

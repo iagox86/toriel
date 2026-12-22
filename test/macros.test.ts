@@ -99,17 +99,52 @@ describe("macros.yaml loading", () => {
   it("refuses a macro whose prompt lands together with leftover target free text, and drops it", () => {
     const { macros, problems } = parseMacros("spill:\n  target: [new, --goal, Complete the work, review it, merge]\n  prompt: Start working\n", BUILTINS);
     assert.equal(macros.size, 0);
-    assert.match(problems.join("\n"), /\/new reads 2 target item\(s\) as free text while this macro also has a prompt/);
+    assert.match(problems.join("\n"), /macro spill: \/new reads 2 of its target's item\(s\) as free text/);
     assert.match(problems.join("\n"), /write it as one quoted item/);
   });
 
-  it("keeps leftover free text legal with no prompt and behind a literal --", () => {
-    const noPrompt = parseMacros("a:\n  target: [new, --name, x, run, the, tests]\n", BUILTINS);
+  it("refuses the spill also when rest is declared, since rest only feeds its placeholder", () => {
+    const { macros, problems } = parseMacros("spill:\n  target: [new, --goal, Complete the work, review it]\n  rest: true\n  prompt: Start \${rest}\n", BUILTINS);
+    assert.equal(macros.size, 0);
+    assert.match(problems.join("\n"), /\/new reads 1 of its target's item\(s\) as free text/);
+  });
+
+  it("keeps prompt macros whose target items are real arguments: the goal action, a loop gap, an every interval", () => {
+    const legal = parseMacros(
+      "setgoal:\n  scope: session\n  target: [goal, set]\n  prompt: fix the flaky build\n" +
+        "loopfive:\n  scope: session\n  target: [loop, 5m]\n  prompt: check the gate\n" +
+        "nightly:\n  scope: session\n  target: [every, weekday, 9am]\n  prompt: summarize the board\n",
+      BUILTINS,
+    );
+    assert.deepEqual(legal.problems, []);
+    assert.equal(legal.macros.size, 3);
+  });
+
+  it("refuses leftover items that spill into a sibling macro's rest", () => {
+    const { macros, problems } = parseMacros(
+      "inner:\n  target: [new, --name, scratch]\n  rest: true\n  prompt: \"Forward: \${rest}\"\nouter:\n  target: [inner, hello, there]\n  prompt: go\n",
+      BUILTINS,
+    );
+    assert.deepEqual([...macros.keys()], ["inner"]);
+    assert.match(problems.join("\n"), /macro outer: \/inner reads 2 of its target's item\(s\) as free text/);
+  });
+
+  it("reports one problem when the target itself refuses the macro's items", () => {
+    const { problems } = parseMacros("thinkhigh:\n  scope: session\n  target: [think, high]\n  prompt: hi\n", BUILTINS);
+    assert.equal(problems.length, 1);
+    assert.match(problems.join("\n"), /too many arguments/);
+  });
+
+  it("keeps leftover free text legal with no prompt, including behind a literal --", () => {
+    const noPrompt = parseMacros("a:\n  target: [new, --name, x, run, the, tests]\nb:\n  target: [new, --, -v]\n", BUILTINS);
     assert.deepEqual(noPrompt.problems, []);
-    assert.equal(noPrompt.macros.size, 1);
-    const dash = parseMacros("b:\n  target: [new, --, -v]\n", BUILTINS);
-    assert.deepEqual(dash.problems, []);
-    assert.equal(dash.macros.size, 1);
+    assert.equal(noPrompt.macros.size, 2);
+  });
+
+  it("refuses a literal -- prompt and the macro's prompt in one macro, since the two end up in one text", () => {
+    const { macros, problems } = parseMacros("b:\n  target: [new, --, -v]\n  prompt: hi\n", BUILTINS);
+    assert.equal(macros.size, 0);
+    assert.match(problems.join("\n"), /free text/);
   });
 
   it("treats an empty or whitespace-only prompt as no prompt for the leftover check", () => {

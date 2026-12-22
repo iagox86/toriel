@@ -37,6 +37,8 @@ export interface CommandSpec {
   description: string;
   /** Declare options and arguments on the commander Command. */
   build?: (cmd: Command) => void;
+  /** Positionals before the command's free-text tail, where the boundary is commander-declared (/new 0, /fork 0, /goal 1): the macro load check reads it to refuse target items that would join the prompt. Commands without it are not checked. */
+  textAfter?: number;
   /** Longer explanation and examples, printed after the options by --help. Every command that is not obvious from its description should have one. */
   help?: string;
   /** Switcher command that acts on the highlighted session, so it makes no sense while a group heading is highlighted. */

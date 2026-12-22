@@ -77,7 +77,7 @@ A bad entry (an unknown key, a bad target, a placeholder nothing declares) is le
 2. `toriel doctor` in a shell (or `/doctor`) - the `macros-yaml` check names the same problems, and also an unreadable file.
 3. The macro itself with `--help` (`/review --help`): usage, options and choices as the user will see them. Then one real run. For a macro that starts a session, say what to expect (the name, the agent, the first message), so they can tell if it is right.
 
-If `/macros` reports a problem, read the message, fix that entry and ask them to look again. A target is checked when the file loads: an unknown command, an option the command does not have, or too many arguments. A value the command checks for itself (a model id, a preset or agent name) is only checked when the macro runs, so a first real run matters.
+If `/macros` reports a problem, read the message, fix that entry and ask them to look again. A target is checked when the file loads: an unknown command, an option the command does not have, too many arguments, or items that would run as the target's free text together with the macro's prompt (write a value that contains commas as one quoted item, or put its text in the prompt). A value the command checks for itself (a model id, a preset or agent name) is only checked when the macro runs, so a first real run matters.
 
 ## Mistakes
 
