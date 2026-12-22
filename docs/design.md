@@ -1775,3 +1775,8 @@ Parked:
 ## Quick take-back: what the settle window still leaves open (ticket 440; built 2026-12-19)
 
 - Parked (ticket 440): the esc side of the double-press ticket 416 closed for up. Once the abort inside `quickRewind` lands, the daemon stops reporting the session as streaming and the echoes are gone, so the session reads idle while the take-back is still settling, and an esc then takes one of the idle esc branches in keys() (below the working branch: the box-text clear and the esc-esc rewind arming): it clears the box text the take-back has not put back yet, or with an empty box arms the `esc esc` rewind list. Same bug class, rare - the box has to be empty and the window between the abort and the `finally` that clears `quickRewindingKey` narrow. Closing it would mean treating esc as swallowed for the whole take-back, not only while the session looks busy.
+
+## Subagents: what the queued-spawn work still leaves open (ticket 436; built 2026-12-22)
+
+- Parked (ticket 436): when one session has some subagents running and more of its foreground calls still queued, the strip's queued wording (`waiting for a subagent slot (position N of M)`) drops the fact that other calls are running - the wait numbers are truthful for the queued calls, but a wording naming both (like `running toriel_agent (N waiting for a slot, position P of M)`, on a meta flag saying the parent has running foreground subagents) would be exact for the mixed case.
+- Parked (ticket 436): a controller opened (or a view rebuilt) while a spawn waits shows `working` (the reconnect floor) instead of the queued wording, until the next event or broadcast reapplies it; carrying the wait into the history rebuild would close it.

@@ -176,7 +176,7 @@ daemon's word overrides the events for a queued subagent (ticket 436): while a
 foreground toriel_agent call waits for a free slot the strip says `waiting for
 a subagent slot (position N of M)` instead of `running toriel_agent`, and says
 `running toriel_agent` again once the spawn starts or ctrl-b moves it
-(`queuedActivity` in `activity.ts`, from `SessionMeta.subagentSlotWait`):
+(`queuedActivity` in `activity.ts`, from `SessionMeta.subagentSlotWait`).
 - `up`/`down` select, `enter`/`right` open, `esc` cancels a typed command
   (no-op otherwise), `left` no-op
 - `left`/`right`/`enter` on a group header fold/unfold it (`left` folds, `right` unfolds, `enter` toggles; remembered across runs; dragging a session into a folded group unfolds it): a folded group shows `▸`, hides its sessions and gives a one-line summary (count, working/idle, newest age); a filter unfolds everything while it is on

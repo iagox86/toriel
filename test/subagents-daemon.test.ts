@@ -374,6 +374,9 @@ describe("daemon: subagents", () => {
       assert.equal(answer.state, "waiting");
       assert.equal(answer.ref, "#q1");
       assert.match(answer.text, /moved this worker subagent to the background while it waited for a free slot/);
+      assert.match(answer.text, /#q1/, "the model reads only the text, so the move names the ref there too");
+      // the move cut both close listeners: a caller that hangs up after the answer still gets its spawn run
+      caller.close();
       await until(() => slotWait() === undefined);
       assert.equal(slotWait(), undefined, "the moved spawn no longer holds a call the strip would call a wait");
       const notice = await b.c.waitFor((m) => m.type === "notice" && /moved to the background: subagent #q1 \(worker\)/.test(m.text));
@@ -385,6 +388,80 @@ describe("daemon: subagents", () => {
       const got = await b.c.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && JSON.stringify(m.event.message).includes("Subagent #2 (worker: look) finished"));
       assert.match(JSON.stringify(got.event.message), /echo: dig/);
       assert.match(await listText(b.c, b.uuid), /#2 worker: look \[(done|running), background/, "the moved spawn counts as background");
+    } finally {
+      fs.rmSync(config, { recursive: true, force: true });
+    }
+  });
+
+  it("a spawn moved while queued is background from its record on, and survives its parent stopping while it starts (ticket 436)", async () => {
+    const config = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-cfg-"));
+    fs.mkdirSync(path.join(config, "toriel"), { recursive: true });
+    fs.writeFileSync(path.join(config, "toriel", "settings.yaml"), "subagentMaxConcurrent: 1\n");
+    try {
+      harness = await startDaemon({ XDG_CONFIG_HOME: config, FAKE_PI_STARTUP_MS: "700" });
+      const a = await parentSession(harness);
+      await spawn(a.c, a.uuid, { task: "[hang] holder", background: true });
+      const b = await parentSession(harness);
+      const caller = await harness.connect();
+      const call = caller.request({ type: "agent_spawn", from: b.uuid, agent: "worker", task: "dig", description: "moved" });
+      await until(() => b.c.sessions().some((s) => s.spawnsQueued === 1));
+      await b.c.request({ type: "background", session: b.session });
+      assert.match((await call).text, /#q1/);
+      caller.close();
+      // the freed slot starts the moved spawn; its child takes the fake pi's start-up to come up, so the record sits
+      // there a while first
+      await a.c.request({ type: "agents_op", from: a.uuid, action: "stop", ref: "#1" });
+      let list = "";
+      for (let i = 0; i < 100 && !list.includes("#2 worker: moved"); i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        list = await listText(b.c, b.uuid);
+      }
+      assert.match(list, /#2 worker: moved \[running, background/, "a moved spawn is a background subagent from the record on");
+      // the parent stops while the child is still starting: a background one is not stopped with it
+      await b.c.request({ type: "deactivate", session: b.session });
+      const done = await b.c.request({ type: "agents_op", from: b.uuid, action: "wait", ref: "#2", timeoutMs: 8000 });
+      assert.doesNotMatch(done.text, /stopped/, "the parent stop did not stop it");
+      assert.match(await listText(b.c, b.uuid), /#2 worker: moved \[done, background/, "the moved spawn ran to its end anyway (ticket 436)");
+      // its result's delivery may wake the stopped parent: let every start finish before the harness removes the directory
+      await until(() => pids(harness as Harness).length >= 3 && pids(harness as Harness).filter(alive).length <= 1);
+    } finally {
+      fs.rmSync(config, { recursive: true, force: true });
+    }
+  });
+
+  it("a ctrl-b press moves only its own session's queued spawns, and a stop after the move stays silent (ticket 436)", async () => {
+    const config = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-cfg-"));
+    fs.mkdirSync(path.join(config, "toriel"), { recursive: true });
+    fs.writeFileSync(path.join(config, "toriel", "settings.yaml"), "subagentMaxConcurrent: 1\n");
+    try {
+      harness = await startDaemon({ XDG_CONFIG_HOME: config });
+      const a = await parentSession(harness);
+      await spawn(a.c, a.uuid, { task: "[hang] holder", background: true });
+      const b = await parentSession(harness);
+      const c2 = await parentSession(harness);
+      const caller = await harness.connect();
+      const callB = caller.request({ type: "agent_spawn", from: b.uuid, agent: "worker", task: "dig", description: "one" });
+      const callC = caller.request({ type: "agent_spawn", from: c2.uuid, agent: "worker", task: "dig", description: "two" });
+      await until(() => b.c.sessions().some((s) => s.spawnsQueued === 1));
+      await until(() => c2.c.sessions().some((s) => s.spawnsQueued === 1));
+      await b.c.request({ type: "background", session: b.session });
+      const answerB = await callB;
+      assert.match(answerB.text, /#q1/);
+      assert.match(await listText(c2.c, c2.uuid), /^#q\d+ \(waiting\) worker: two /m, "the press took B's spawn only");
+      await c2.c.request({ type: "background", session: c2.session });
+      const answerC = await callC;
+      assert.match(answerC.text, /#q2/, "each session's press names its own spawn");
+      // a stop after the move: the line entry goes, and the parent that was answered hears nothing more
+      const stopped = await c2.c.request({ type: "agents_op", from: c2.uuid, action: "stop", ref: "#q2" });
+      assert.equal(stopped.state, "cancelled");
+      await until(() => c2.c.sessions().every((s) => s.id !== c2.session || s.spawnsQueued === undefined));
+      assert.doesNotMatch(await listText(c2.c, c2.uuid), /#q2|worker: two/, "it left the line and never started");
+      // the holder's stop frees the slot: B's moved spawn starts and finishes; C's stays gone
+      await a.c.request({ type: "agents_op", from: a.uuid, action: "stop", ref: "#1" });
+      const got = await b.c.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && JSON.stringify(m.event.message).includes("Subagent #2 (worker: one) finished"));
+      assert.match(JSON.stringify(got.event.message), /echo: dig/);
+      const log = fs.readFileSync(path.join(harness.dir, "daemon.log"), "utf8");
+      assert.doesNotMatch(log, /two\) did not start/, "a stop after the move was answered there, not by a message to the parent (ticket 436)");
     } finally {
       fs.rmSync(config, { recursive: true, force: true });
     }

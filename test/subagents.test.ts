@@ -139,17 +139,6 @@ describe("records", () => {
     assert.equal(book.cancelQueued(b), true);
     assert.deepEqual(cancelled, ["b"]);
   });
-
-  it("finds a waiting spawn by its #q id, whatever session asked, and not one that left the line (ticket 436)", () => {
-    const book = new SubagentBook();
-    const a = book.enqueue({ parent: "p", agent: "worker", description: "a", since: 0 }, () => undefined);
-    const b = book.enqueue({ parent: "other", agent: "worker", description: "b", since: 0 }, () => undefined);
-    assert.equal(book.queuedById(a.id), a);
-    assert.equal(book.queuedById(b.id), b, "the line is global, not one session's");
-    assert.equal(book.queuedById(b.id + 1), undefined);
-    book.dequeue(a);
-    assert.equal(book.queuedById(a.id), undefined, "a spawn that started or was dropped is gone");
-  });
 });
 
 describe("subagentDepth", () => {

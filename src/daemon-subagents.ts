@@ -65,8 +65,8 @@ export class SubagentManager {
   private readonly releasers = new Map<number, () => void>();
   /** Handles whose ctrl-b came while the subagent was still starting, before its call was waiting: released the moment it waits. */
   private readonly early = new Set<number>();
-  /** Detach hooks of foreground spawns waiting for a free slot (ticket 436), by #q id: ctrl-b answers their calls through these. */
-  private readonly detachables = new Map<number, { parent: string; detach: () => void }>();
+  /** Detach hooks of foreground spawns waiting for a free slot (ticket 436), by #q id: ctrl-b answers their calls through these. The caller drops the hook again in the end (dropDetach), so one never outlives its call. */
+  private readonly detachables = new Map<number, () => void>();
   /** The outcome a stop asked for, by handle: it wins over the settle the abort causes. */
   private readonly forced = new Map<number, { state: SubagentState; note: string }>();
   /** Spawns from top-level sessions waiting for a free slot, first come first served (ticket 341). */
@@ -173,10 +173,13 @@ export class SubagentManager {
   }
 
   /** A foreground spawn waits for a free slot (ticket 341): remember the hook that answers its toriel_agent call at once when ctrl-b comes (ticket 436). */
-  registerDetach(id: number, parent: string, detach: () => void): void {
-    this.detachables.set(id, { parent, detach });
-    // the strip says the parent's toriel_agent call waits for a slot instead of running one (ticket 436): tell the controllers now
-    this.ctx().hub.broadcastSessions();
+  registerDetach(id: number, detach: () => void): void {
+    this.detachables.set(id, detach);
+  }
+
+  /** The spawn's call is over (it started, was stopped while queued, or its caller went): the hook's job is done. */
+  dropDetach(id: number): void {
+    this.detachables.delete(id);
   }
 
   /** Where a foreground spawn `parent` is still waiting on its call for a free slot (ticket 436): its place in the whole line and the line's length. Spawns ctrl-b already moved hold no call, so they do not count; undefined when none waits. */
@@ -191,12 +194,7 @@ export class SubagentManager {
    * spawns moved.
    */
   detachQueuedForeground(parent: string): QueuedSpawn[] {
-    // entries whose id left the line started or were cancelled already: their calls were answered or rejected through other paths
-    for (const id of this.detachables.keys()) {
-      if (this.book.queuedById(id) === undefined) {
-        this.detachables.delete(id);
-      }
-    }
+    // only the spawns still queued that still hold a call (an answered, stopped or dropped one had its hook removed) move
     const moved: QueuedSpawn[] = [];
     for (const { spawn } of this.book.queuedFor(parent)) {
       const hook = this.detachables.get(spawn.id);
@@ -204,7 +202,7 @@ export class SubagentManager {
         continue;
       }
       this.detachables.delete(spawn.id);
-      hook.detach();
+      hook();
       moved.push(spawn);
     }
     if (moved.length > 0) {
@@ -464,8 +462,8 @@ export class SubagentManager {
     }
   }
 
-  /** Create, launch and prompt a subagent for `parent`; the record is returned running (or already failed). */
-  async start(parent: DaemonSession, cmd: Cmd<"agent_spawn">, signal?: AbortSignal, onQueued?: (id: number) => void): Promise<SubagentRecord> {
+  /** Create, launch and prompt a subagent for `parent`; the record is returned running (or already failed). `onQueued` tells the caller its spawn was queued for a slot; `isDetached` answers "did the call already answer at once (a background one, or one ctrl-b moved)", so a record created after the answer is born a background one (ticket 436). */
+  async start(parent: DaemonSession, cmd: Cmd<"agent_spawn">, signal?: AbortSignal, onQueued?: (id: number) => void, isDetached?: () => boolean): Promise<SubagentRecord> {
     const ctx = this.ctx();
     const parentUuid = parent.sessionId as string;
     // an explicit model replaces the profile's, so the profile's tier is not resolved (and not reported as unset) then
@@ -559,7 +557,7 @@ export class SubagentManager {
         childName: name,
         agent: base.name,
         description: cmd.description,
-        background: cmd.background === true,
+        background: cmd.background === true || (isDetached?.() ?? false),
         budget,
         maxTurns: base.maxTurns,
       });
@@ -690,6 +688,7 @@ export async function handleAgentSpawn(ctx: DaemonContext, cmd: Cmd<"agent_spawn
     stopWaiting();
   }
   let detached = false;
+  let queuedId: number | undefined;
   /** Answer the still-queued spawn once: its call is done with, and a close from now on must not stop the background spawn. */
   const answerQueued = (id: number, text: string): void => {
     if (detached) {
@@ -709,15 +708,16 @@ export async function handleAgentSpawn(ctx: DaemonContext, cmd: Cmd<"agent_spawn
       }
     : (id: number): void => {
         // a foreground call keeps waiting until the user moves it (ticket 436): ctrl-b reaches this hook through the manager
-        ctx.subagents.registerDetach(id, cmd.from, () =>
+        queuedId = id;
+        ctx.subagents.registerDetach(id, () =>
           answerQueued(
             id,
-            `The user moved this ${cmd.agent} subagent to the background while it waited for a free slot, so you are not waiting for it. Carry on with other work; it starts when a running subagent ends and its result arrives later as a message, and toriel_agents can list, wait for or stop it.`,
+            `The user moved this ${cmd.agent} subagent to the background while it waited for a free slot as #q${id}, so you are not waiting for it. Carry on with other work: it starts when a running subagent ends, its result arrives later as a message, and until then toriel_agents list shows it and toriel_agents stop #q${id} cancels it; once it has started it has a # handle you can wait for.`,
           ),
         );
       };
   try {
-    rec = await ctx.subagents.start(parent, cmd, waitAbort.signal, onQueued);
+    rec = await ctx.subagents.start(parent, cmd, waitAbort.signal, onQueued, () => detached);
   } catch (err) {
     socket.off("close", cancel);
     if (detached) {
@@ -732,11 +732,14 @@ export async function handleAgentSpawn(ctx: DaemonContext, cmd: Cmd<"agent_spawn
     throw err;
   } finally {
     socket.off("close", stopWaiting);
+    // the call is over whoever ended it (it answered, was stopped by #qN, went away): a hook still registered is done for
+    if (queuedId !== undefined) {
+      ctx.subagents.dropDetach(queuedId);
+    }
   }
   if (detached) {
-    // answered while it waited (a background spawn, or a foreground one ctrl-b moved): it is a background one now, like the
-    // started ones backgroundForeground makes, so its result reaches the parent as a message
-    rec.background = true;
+    // answered while it waited (a background spawn, or a foreground one ctrl-b moved): it is background from its record on
+    // (isDetached decided that when the answer came first), so its result reaches the parent as a message
     log(`subagent #${rec.handle} (${rec.agent}) started after waiting for a slot`);
     void ctx.subagents.whenEnded(rec).then(() => ctx.subagents.deliver(rec as SubagentRecord));
     return;

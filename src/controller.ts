@@ -212,6 +212,8 @@ class Controller {
   pendingEnterId: number | null = null;
   /** Prompt to send once pendingEnterId resolves, with a generated command, if any (ticket 302). */
   pendingPrompt: { text: string; command?: string } | null = null;
+  /** The last subagentSlotWait each session's meta carried (ticket 436): pi carries no meta, so events between two broadcasts take the wait from here for the strip's wording. */
+  private readonly slotWaits = new Map<string, { place: number; total: number }>();
   /** pi's slash commands for the viewed session (from the daemon). */
   piCommands: Array<{ name: string; description?: string }> = [];
   private commandsFor: string | null = null;
@@ -591,6 +593,13 @@ class Controller {
       const view = this.views.get(this.keyFor(meta));
       floorActivity(view, meta, wasStreaming.has(meta.id), Date.now());
       queuedActivity(view, meta);
+      // remember the daemon's wait word: the events until the next broadcast reapply it (ticket 436)
+      const key = this.keyFor(meta);
+      if (meta.subagentSlotWait) {
+        this.slotWaits.set(key, meta.subagentSlotWait);
+      } else {
+        this.slotWaits.delete(key);
+      }
     }
     if (this.switching.isOpen) {
       this.switching.refresh();
@@ -1026,6 +1035,12 @@ class Controller {
       cwd: this.cwdFor(key),
       addItem: (item) => this.addItem(view, key, item),
     });
+    // a tool event rewrites the strip's label after a broadcast reworded it (another call started, a sibling tool ended):
+    // put the daemon's queued-slot wording on again while a spawn still waits (ticket 436)
+    const wait = this.slotWaits.get(key);
+    if (wait !== undefined) {
+      queuedActivity(view, { subagentSlotWait: wait });
+    }
     if (effects.summary) {
       this.summaries.set(key, effects.summary);
     }
