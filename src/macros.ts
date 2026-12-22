@@ -302,8 +302,8 @@ function checkTargets(macros: Map<string, Macro>, builtins: BuiltinCommands, pro
         // a yaml flow list splits at commas, so an unquoted value (`--goal, Complete the work, review it`) leaves the items after it
         // for the target's free text: with a prompt they and the prompt end up in one message, silently. Declaring rest does not
         // take them (it only feeds ${rest}), so the check turns on a prompt alone. A prompt-less expansion stands in for the call
-        // (an empty prompt is not sent, so it is no reason), and one without args drops lone `${rest}` items: its args are exactly
-        // the items past the command's textAfter boundary.
+        // (an empty prompt is not sent, so it is no reason), and one without args drops lone `${rest}` items: its args are the
+        // target's own positionals, counted past the command's textAfter boundary.
         const y = expandCall({ ...m, prompt: undefined }, { args: [], opts });
         const yr = y.ok ? parseCommandWords(specs, y.name, y.words) : undefined;
         if (y.ok && yr?.kind === "run" && yr.call.args.length > textAfter) {

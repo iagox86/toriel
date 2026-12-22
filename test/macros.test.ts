@@ -147,6 +147,30 @@ describe("macros.yaml loading", () => {
     assert.match(problems.join("\n"), /free text/);
   });
 
+  it("keeps a rest-filled target item and a rest-filled flag pair: the empty stand-in drops them", () => {
+    const legal = parseMacros(
+      "restnew:\n  target: [new, '\${rest}']\n  rest: true\n  prompt: Send \${rest}\n" +
+        "restgoal:\n  target: [new, --goal, '\${rest}']\n  rest: true\n  prompt: Send \${rest}\n",
+      BUILTINS,
+    );
+    assert.deepEqual(legal.problems, []);
+    assert.equal(legal.macros.size, 2);
+  });
+
+  it("refuses leftovers past /goal's first word, /fork's and /watch's path", () => {
+    const refused = parseMacros(
+      "goalspill:\n  scope: session\n  target: [goal, 'Complete the work', review it]\n  prompt: set it\n" +
+        "forkspill:\n  scope: session\n  target: [fork, -n, x, extra]\n  prompt: go\n" +
+        "watchspill:\n  scope: session\n  target: [watch, logs, errors]\n  prompt: tell me\n",
+      BUILTINS,
+    );
+    assert.equal(refused.macros.size, 0);
+    const all = refused.problems.join("\n");
+    assert.match(all, /macro goalspill: \/goal reads 1 of its target's item\(s\)/);
+    assert.match(all, /forkspill: \/fork reads 1 of its target's item\(s\)/);
+    assert.match(all, /watchspill: \/watch reads 1 of its target's item\(s\)/);
+  });
+
   it("treats an empty or whitespace-only prompt as no prompt for the leftover check", () => {
     for (const prompt of ['""', '"   "']) {
       const { macros, problems } = parseMacros(`a:\n  target: [new, --goal, Complete the work, review it]\n  prompt: ${prompt}\n`, BUILTINS);
