@@ -106,7 +106,7 @@ session it stays ungrouped.
 | ctrl+z | session | undo in the chat box: typing, a clear, a large paste |
 | (a large paste) | session | shows as `[paste #1 +37 lines]` with a one-line tl;dr of it above the box (`Loading...` until the model answers; `pasteTldr` setting); the message keeps the whole paste |
 | shift+tab | session | the mode key: normal, then auto mode (`/auto`: permission prompts are allowed without asking, except credentials, destructive commands, pushes and the like), then plan mode (`/plan`: the agent can only look until you approve its plan), then back to normal. Auto and plan are exclusive here |
-| ctrl-b | session | while the agent waits for a subagent or a shell command: move it to the background (`/background`) |
+| ctrl-b | session | while the agent waits for a subagent (running, or still queued for a free slot) or a shell command: move it to the background (`/background`) |
 | esc esc | session | rewind to an earlier message |
 | ctrl-o, ctrl-t | session | expand tool output, show thinking |
 | ctrl-r | session | search prompt history |

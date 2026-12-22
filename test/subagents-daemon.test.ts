@@ -354,6 +354,42 @@ describe("daemon: subagents", () => {
     assert.match(JSON.stringify(got.event.message), /echo: dig/);
   });
 
+  it("moves a foreground spawn still waiting for a free slot to the background with ctrl-b (ticket 436)", async () => {
+    const config = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-cfg-"));
+    fs.mkdirSync(path.join(config, "toriel"), { recursive: true });
+    fs.writeFileSync(path.join(config, "toriel", "settings.yaml"), "subagentMaxConcurrent: 1\n");
+    try {
+      harness = await startDaemon({ XDG_CONFIG_HOME: config });
+      const a = await parentSession(harness);
+      await spawn(a.c, a.uuid, { task: "[hang] holder", background: true });
+      const b = await parentSession(harness);
+      const caller = await harness.connect();
+      const call = caller.request({ type: "agent_spawn", from: b.uuid, agent: "worker", task: "dig", description: "look" });
+      await until(() => b.c.sessions().some((s) => s.spawnsQueued === 1));
+      const slotWait = () => b.c.sessions().find((s) => s.id === b.session)?.subagentSlotWait;
+      await until(() => slotWait() !== undefined);
+      assert.deepEqual(slotWait(), { place: 1, total: 1 }, "the strip's queued-slot wording gets the spawn's place in the line");
+      await b.c.request({ type: "background", session: b.session });
+      const answer = await call;
+      assert.equal(answer.state, "waiting");
+      assert.equal(answer.ref, "#q1");
+      assert.match(answer.text, /moved this worker subagent to the background while it waited for a free slot/);
+      await until(() => slotWait() === undefined);
+      assert.equal(slotWait(), undefined, "the moved spawn no longer holds a call the strip would call a wait");
+      const notice = await b.c.waitFor((m) => m.type === "notice" && /moved to the background: subagent #q1 \(worker\)/.test(m.text));
+      assert.equal(notice.durable, true);
+      const listed = await listText(b.c, b.uuid);
+      assert.match(listed, /^#q1 \(waiting\) worker: look /m, "the spawn has not started; it still waits");
+      assert.doesNotMatch(listed, /^#2 /m);
+      await a.c.request({ type: "agents_op", from: a.uuid, action: "stop", ref: "#1" });
+      const got = await b.c.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && JSON.stringify(m.event.message).includes("Subagent #2 (worker: look) finished"));
+      assert.match(JSON.stringify(got.event.message), /echo: dig/);
+      assert.match(await listText(b.c, b.uuid), /#2 worker: look \[(done|running), background/, "the moved spawn counts as background");
+    } finally {
+      fs.rmSync(config, { recursive: true, force: true });
+    }
+  });
+
   it("answers a background spawn at once and delivers the result to the parent as a message", async () => {
     harness = await startDaemon();
     const { c, uuid } = await parentSession(harness);

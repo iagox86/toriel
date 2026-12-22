@@ -538,7 +538,7 @@ export const SESSION_COMMANDS = [
   { name: "abort", description: "interrupt the running agent",
     help: "Interrupts the agent's current turn, like esc. Messages still queued come back into the box." },
   { name: "background", description: "move the command the agent is waiting for to the background",
-    help: "Moves the subagent(s) the agent is waiting for to the background, or when there are none the bash command(s) it is running right now, like ctrl-b while the agent works. A subagent keeps running and its result arrives as a message; the first press moves subagents, the next one commands. The agent gets the output so far, carries on, and is told when the job exits; ask the agent to list, read or stop it (its toriel_job tool). Says so when nothing is running. A ! command of yours cannot be moved (esc stops it)." },
+    help: "Moves the subagent(s) the agent is waiting for to the background, or when there are none the bash command(s) it is running right now, like ctrl-b while the agent works. A subagent keeps running and its result arrives as a message; the first press moves subagents, the next one commands. A subagent still waiting for a free slot moves too: its toriel_agent call answers at once with its #q ref, and the spawn starts when a slot frees, its result arriving as a message. The agent gets the output so far, carries on, and is told when the job exits; ask the agent to list, read or stop it (its toriel_job tool). Says so when nothing is running. A ! command of yours cannot be moved (esc stops it)." },
   {
     name: "auto",
     description: "auto mode: allow this session's permission prompts without asking, except the sketchy ones (shift+tab cycles normal, auto, plan)",

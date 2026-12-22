@@ -192,6 +192,16 @@ export class SubagentBook {
     return this.queue.flatMap((spawn, i) => (spawn.parent === parent ? [{ spawn, place: i + 1 }] : []));
   }
 
+  /** The waiting spawn with this #q id, whatever session asked for it; undefined once it started or was dropped (ticket 436). */
+  queuedById(id: number): QueuedSpawn | undefined {
+    return this.queue.find((q) => q.id === id);
+  }
+
+  /** How many spawns of every session wait for a free slot: the line's total length, for the activity strip's "position N of M" (ticket 436). */
+  queuedTotal(): number {
+    return this.queue.length;
+  }
+
   add(init: Omit<SubagentRecord, "handle" | "state" | "startedAt" | "lastEventAt" | "turns" | "tokens">, now = Date.now()): SubagentRecord {
     const rec: SubagentRecord = { ...init, handle: this.nextHandle++, state: "running", startedAt: now, lastEventAt: now, turns: 0, tokens: 0 };
     this.records.push(rec);

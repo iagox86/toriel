@@ -94,10 +94,13 @@ export const BACKGROUND_COMMAND = "toriel-background";
  */
 export async function handleBackground(ctx: DaemonContext, cmd: Cmd<"background">, res: Responder): Promise<void> {
   const s = ctx.registry.live(cmd.session);
-  // a subagent the agent is waiting for moves first (ticket 212); one ctrl-b does one kind of thing, the next press moves a command too
+  // the subagents the agent is waiting for move first (ticket 212), together with the ones still waiting for a free slot
+  // (ticket 436); one ctrl-b does one kind of thing, the next press moves a command too
   const agents = s.sessionId ? ctx.subagents.backgroundForeground(s.sessionId) : [];
-  if (agents.length > 0) {
-    ctx.hub.broadcast({ type: "notice", session: s.id, text: `moved to the background: ${agents.map((r) => `subagent #${r.handle} (${r.agent})`).join(", ")}; the result arrives as a message`, durable: true });
+  const queued = s.sessionId ? ctx.subagents.detachQueuedForeground(s.sessionId) : [];
+  if (agents.length > 0 || queued.length > 0) {
+    const moved = [...agents.map((r) => `subagent #${r.handle} (${r.agent})`), ...queued.map((q) => `subagent #q${q.id} (${q.agent})`)];
+    ctx.hub.broadcast({ type: "notice", session: s.id, text: `moved to the background: ${moved.join(", ")}; the result arrives as a message`, durable: true });
     res(true);
     return;
   }

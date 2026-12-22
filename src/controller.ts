@@ -72,7 +72,7 @@ import { collectFindings } from "./doctor.ts";
 import { summarizeFindings } from "./resources.ts";
 import { clearTransient, viewFromHistory } from "./resync.ts";
 import { buildStatusLine, fleetStats, bridgeNotice, settingsNotice } from "./status.ts";
-import { ActivityLine, floorActivity } from "./activity.ts";
+import { ActivityLine, floorActivity, queuedActivity } from "./activity.ts";
 import { Dimmed } from "./components.ts";
 import { WindowedContainer } from "./windowed-container.ts";
 import { ChoicePanel } from "./choice-panel.ts";
@@ -588,7 +588,9 @@ class Controller {
     }
     for (const meta of metas) {
       this.syncDialog(meta);
-      floorActivity(this.views.get(this.keyFor(meta)), meta, wasStreaming.has(meta.id), Date.now());
+      const view = this.views.get(this.keyFor(meta));
+      floorActivity(view, meta, wasStreaming.has(meta.id), Date.now());
+      queuedActivity(view, meta);
     }
     if (this.switching.isOpen) {
       this.switching.refresh();

@@ -69,7 +69,7 @@ function createContext(shutdown: () => void): DaemonContext {
   const registry = new SessionRegistry();
   const presence = new Presence();
   const usage = new Map<string, UsageReport>();
-  const hub = new ClientHub((socket) => sessionMetas(registry, presence, usage, socket, ctx.scheduler, ctx.grants, ctx.subagents.book, (id) => watchHeldReason(ctx.watches?.problem(id)), ctx.published, ctx.goals), () => ctx.goals.summary(), {
+  const hub = new ClientHub((socket) => sessionMetas(registry, presence, usage, socket, ctx.scheduler, ctx.grants, ctx.subagents, (id) => watchHeldReason(ctx.watches?.problem(id)), ctx.published, ctx.goals), () => ctx.goals.summary(), {
     type: "hello",
     protocol: PROTOCOL,
     build: buildInfo(),

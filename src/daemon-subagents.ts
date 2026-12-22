@@ -65,6 +65,8 @@ export class SubagentManager {
   private readonly releasers = new Map<number, () => void>();
   /** Handles whose ctrl-b came while the subagent was still starting, before its call was waiting: released the moment it waits. */
   private readonly early = new Set<number>();
+  /** Detach hooks of foreground spawns waiting for a free slot (ticket 436), by #q id: ctrl-b answers their calls through these. */
+  private readonly detachables = new Map<number, { parent: string; detach: () => void }>();
   /** The outcome a stop asked for, by handle: it wins over the settle the abort causes. */
   private readonly forced = new Map<number, { state: SubagentState; note: string }>();
   /** Spawns from top-level sessions waiting for a free slot, first come first served (ticket 341). */
@@ -163,6 +165,47 @@ export class SubagentManager {
         }
         moved.push(rec);
       }
+    }
+    if (moved.length > 0) {
+      this.ctx().hub.broadcastSessions();
+    }
+    return moved;
+  }
+
+  /** A foreground spawn waits for a free slot (ticket 341): remember the hook that answers its toriel_agent call at once when ctrl-b comes (ticket 436). */
+  registerDetach(id: number, parent: string, detach: () => void): void {
+    this.detachables.set(id, { parent, detach });
+    // the strip says the parent's toriel_agent call waits for a slot instead of running one (ticket 436): tell the controllers now
+    this.ctx().hub.broadcastSessions();
+  }
+
+  /** Where a foreground spawn `parent` is still waiting on its call for a free slot (ticket 436): its place in the whole line and the line's length. Spawns ctrl-b already moved hold no call, so they do not count; undefined when none waits. */
+  slotWait(parent: string): { place: number; total: number } | undefined {
+    const waiting = this.book.queuedFor(parent).find(({ spawn }) => this.detachables.has(spawn.id));
+    return waiting === undefined ? undefined : { place: waiting.place, total: this.book.queuedTotal() };
+  }
+
+  /**
+   * ctrl-b: every foreground spawn `parent` is waiting for a free slot with becomes a background one (ticket 436): its call
+   * answers at once with its #q ref, the spawn starts when a slot frees, and its result then arrives as a message. Returns the
+   * spawns moved.
+   */
+  detachQueuedForeground(parent: string): QueuedSpawn[] {
+    // entries whose id left the line started or were cancelled already: their calls were answered or rejected through other paths
+    for (const id of this.detachables.keys()) {
+      if (this.book.queuedById(id) === undefined) {
+        this.detachables.delete(id);
+      }
+    }
+    const moved: QueuedSpawn[] = [];
+    for (const { spawn } of this.book.queuedFor(parent)) {
+      const hook = this.detachables.get(spawn.id);
+      if (!hook) {
+        continue;
+      }
+      this.detachables.delete(spawn.id);
+      hook.detach();
+      moved.push(spawn);
     }
     if (moved.length > 0) {
       this.ctx().hub.broadcastSessions();
@@ -647,17 +690,32 @@ export async function handleAgentSpawn(ctx: DaemonContext, cmd: Cmd<"agent_spawn
     stopWaiting();
   }
   let detached = false;
+  /** Answer the still-queued spawn once: its call is done with, and a close from now on must not stop the background spawn. */
+  const answerQueued = (id: number, text: string): void => {
+    if (detached) {
+      return;
+    }
+    detached = true;
+    socket.off("close", cancel);
+    socket.off("close", stopWaiting);
+    res(true, undefined, { state: "waiting", ref: `#q${id}`, text });
+  };
   const onQueued = cmd.background
     ? (id: number): void => {
-        detached = true;
-        socket.off("close", stopWaiting);
-        res(true, undefined, {
-          state: "waiting",
-          ref: `#q${id}`,
-          text: `Every subagent slot is taken, so this ${cmd.agent} subagent waits for one as #q${id}; it starts by itself when a running subagent ends (interrupting your turn no longer drops it). toriel_agents list shows it waiting and toriel_agents stop #q${id} cancels it before it starts; its result arrives later as a message.`,
-        });
+        answerQueued(
+          id,
+          `Every subagent slot is taken, so this ${cmd.agent} subagent waits for one as #q${id}; it starts by itself when a running subagent ends (interrupting your turn no longer drops it). toriel_agents list shows it waiting and toriel_agents stop #q${id} cancels it before it starts; its result arrives later as a message.`,
+        );
       }
-    : undefined;
+    : (id: number): void => {
+        // a foreground call keeps waiting until the user moves it (ticket 436): ctrl-b reaches this hook through the manager
+        ctx.subagents.registerDetach(id, cmd.from, () =>
+          answerQueued(
+            id,
+            `The user moved this ${cmd.agent} subagent to the background while it waited for a free slot, so you are not waiting for it. Carry on with other work; it starts when a running subagent ends and its result arrives later as a message, and toriel_agents can list, wait for or stop it.`,
+          ),
+        );
+      };
   try {
     rec = await ctx.subagents.start(parent, cmd, waitAbort.signal, onQueued);
   } catch (err) {
@@ -676,6 +734,9 @@ export async function handleAgentSpawn(ctx: DaemonContext, cmd: Cmd<"agent_spawn
     socket.off("close", stopWaiting);
   }
   if (detached) {
+    // answered while it waited (a background spawn, or a foreground one ctrl-b moved): it is a background one now, like the
+    // started ones backgroundForeground makes, so its result reaches the parent as a message
+    rec.background = true;
     log(`subagent #${rec.handle} (${rec.agent}) started after waiting for a slot`);
     void ctx.subagents.whenEnded(rec).then(() => ctx.subagents.deliver(rec as SubagentRecord));
     return;

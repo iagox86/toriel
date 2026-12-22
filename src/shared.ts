@@ -193,6 +193,8 @@ export interface SessionMeta {
   grantPreset?: string;
   /** Subagent spawns this session asked for that wait for a free slot (ticket 345): they have no session yet, so the row counts them. */
   spawnsQueued?: number;
+  /** A foreground toriel_agent spawn of this session still waiting for a free slot (ticket 436): its place in the line and the line's length; the activity strip says "waiting for a subagent slot" while it holds the call. */
+  subagentSlotWait?: { place: number; total: number };
   /** The session's child is being started (a prompt, message or schedule woke it; ticket 352): busy before it is active. */
   starting?: boolean;
   /** A subagent this daemon run started: how it stands, and whether its parent has the result (the row greys out when it ended and was delivered). */
