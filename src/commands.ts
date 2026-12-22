@@ -106,6 +106,7 @@ const goalSpec = (scope: "session" | "switcher") =>
   ({
     name: "goal",
     description: scope === "session" ? "set, show, mark done or clear this session's goal" : "set, show, mark done or clear the highlighted session's goal",
+    textAfter: 1,
     needsSession: scope === "switcher",
     help: `A goal is one short line saying what a session is working towards: the switcher row flags it (dimmed once it is done or failed), and the agent can read or mark it through its toriel_goal tool: done, failed (it cannot be achieved, with why: a red x on the row) or needs help (it cannot go on without you, with what it needs: an amber ? on the row, back to open once you open the session or write to it). It is kept across restarts, deleted with the session, and a fork copies it.
 
@@ -179,6 +180,7 @@ export const SWITCHER_COMMANDS = [
   {
     name: "new",
     description: "start a new session (with a prompt: it is sent as the first message)",
+    textAfter: 0,
     help: "Starts a session and opens it. With a prompt the new session starts working on it at once: the trailing text is sent as its first message. It runs in the directory toriel was started from (or the one /cd set) unless -C says otherwise.\n\nExamples:\n  /new\n  /new -n \"Mealie import\" -C ~/projects/mealie\n  /new -a explore          (a read-only agent profile; see /agents)\n  /new -m litellm/z-ai/glm-5.3-flash   (start on that model; same ids as /model, which also takes words)\n  /new -a code-review --permissions github-review   (a reviewer that has its preset's grants from the start)\n  /new --goal \"import the mealie recipes\" get going   (starts with that goal already set, like /goal in it)\n  /new -n \"Fix the import\" finish the mealie import\n  /new rename the -C option   (options come before the prompt: a dash word inside it is prompt text)\n  /new -- -v is a flag, not an option   (put -- before a prompt that starts with -)",
     build: (cmd) => {
       cmd
@@ -294,6 +296,7 @@ export const SWITCHER_COMMANDS = [
   },
   {
     name: "comment", needsSession: true,
+    textAfter: 0,
     description: "keep a note to yourself about the highlighted session (hidden, but found by the filter)",
     help: "Stores a longer note about why the session exists and where it stands. It is not drawn in the list; /filter and ctrl-f search it. With no text the current comment is put in the box to edit; /comment -c removes it.\n\nExamples:\n  /comment waiting on the vendor, retry the import after friday\n  /comment -c",
     build: (cmd) => {
@@ -320,6 +323,7 @@ export const SWITCHER_COMMANDS = [
   },
   {
     name: "feedback",
+    textAfter: 0,
     description: "record a note about a harness or extension problem, with a bundle (session copy, logs, state) for later investigation",
     help: "Saves a note to toriel's feedback log, with a bundle folder next to it: a full copy of this session, the logs around the note, the permission rules and decisions, the doctor report and the state of the session (auto mode, scope, sandbox, grants). Nothing leaves this machine. -l lists recent notes and their bundles.\n\nExample: /feedback -c tool-quirk the grep tool ignored my path",
     build: (cmd) => {
@@ -369,6 +373,7 @@ export type SwitcherCommandName = (typeof SWITCHER_COMMANDS)[number]["name"];
 export const SESSION_COMMANDS = [
   {
     name: "btw",
+    textAfter: 0,
     description: "ask a side question about this session; the answer pops up and the session never sees it",
     help: "Asks a copy of this session (it has read the whole conversation but has no tools) one question in the background, so you can keep working. The answer opens in a panel: c copies it, s saves it to a file, any other key closes. Nothing is added to the session and its own model is not interrupted. Uses the session's model unless -m is given.\n\nExamples:\n  /btw why did you choose sqlite over a json file?\n  /btw -m litellm/local-model what is left to do?",
     build: (cmd) => {
@@ -387,6 +392,7 @@ export const SESSION_COMMANDS = [
   },
   {
     name: "comment",
+    textAfter: 0,
     description: "keep a note to yourself about this session (hidden, but found by the switcher filter)",
     help: "Stores a longer note about why the session exists and where it stands. It is not drawn in the list; the switcher's /filter and ctrl-f search it. With no text the current comment is shown; /comment -c removes it.\n\nExamples:\n  /comment waiting on the vendor, retry the import after friday\n  /comment -c",
     build: (cmd) => {
@@ -484,6 +490,7 @@ export const SESSION_COMMANDS = [
   },
   {
     name: "watch",
+    textAfter: 1,
     description: "send a prompt to this session when a file or directory changes (/watch notes/review.md ...)",
     help: `Runs the prompt when the file is created or written, or when anything directly inside the directory changes (not its subdirectories). It is a schedule whose trigger is a file change instead of a time, so everything under /schedules applies: it waits until the session is idle and never interrupts a turn or a permission prompt, wakes a stopped session, counts against the daily run limit, and ends after 7 days unless --expires says otherwise. /schedules lists it, /pause, /resume and /cancel work on it.\n\nA relative path is relative to the session's directory; ~ works; the file need not exist yet but its directory must. One save is one prompt: it fires after --cooldown (default 2s) of quiet, and only once a minute even for a file that never stops changing. The prompt arrives with a first line naming the file; the file's content is not included, the agent reads it.\n\nLive only: changes while the machine sleeps or the daemon is down are not replayed. Anyone who can write the file can steer the session with what it says, as with anything the agent reads; watch paths you trust.\n\nExamples:\n  /watch /tmp/permissions.review.md read the review and apply the fixes\n  /watch --once build/report.txt summarize the report\n  /watch --on any notes/ tell me what changed in notes\n  /watch --cooldown 10s --name logs logs/app.log look for new errors${SCHEDULE_NOTE.replace("Recurring schedules end after 7 days unless --expires says otherwise. ", "")}`,
     build: (cmd) => {
@@ -639,6 +646,7 @@ export const SESSION_COMMANDS = [
   {
     name: "fork",
     description: "continue in a copy of this session, listed right below it",
+    textAfter: 0,
     help: "Makes a copy of this session's file and continues in the copy; the original is untouched. The copy knows it is a fork, but is an ordinary session in the list (not nested). With a prompt the copy starts working on it at once.\n\nA session that is busy can be forked too: the copy has everything up to the last finished step (a tool call still running is left out), and the original carries on untouched. The copy stays on the same permission preset as the original (if it works on one) and starts with none of the original's own grants unless you pass --keep-permissions, which copies the ones that are active now (with their expiry times).\n\nExamples:\n  /fork\n  /fork --keep-permissions\n  /fork -n \"Try the other approach\" --no-switch\n  /fork -- -v is the flag I meant",
     build: (cmd) => {
       cmd
@@ -652,6 +660,7 @@ export const SESSION_COMMANDS = [
   },
   {
     name: "feedback",
+    textAfter: 0,
     description: "record a note about a harness or extension problem, with a bundle (session copy, logs, state) for later investigation",
     help: "Saves a note to toriel's feedback log, with a bundle folder next to it: a full copy of this session, the logs around the note, the permission rules and decisions, the doctor report and the state of the session. Nothing leaves this machine. -l lists recent notes and their bundles.\n\nExample: /feedback -c ui the popup covers the input",
     build: (cmd) => {
@@ -676,6 +685,7 @@ export const SESSION_COMMANDS = [
   },
   {
     name: "continue",
+    textAfter: 0,
     description: "carry on after an accidental esc: tells the agent the interruption was a mistake (optional extra instruction)",
     help: "Sends the agent \"That interruption was accidental, please continue where you left off.\" as an ordinary prompt, so it also wakes a stopped session. Any text after the command is added as extra instruction.\n\nExamples:\n  /continue\n  /continue and focus on the tests",
     build: (cmd) => {
@@ -686,6 +696,7 @@ export const SESSION_COMMANDS = [
     help: "Empties the conversation but keeps the session, its name and model. The old contents go to trash; esc esc offers to undo it." },
   {
     name: "compact",
+    textAfter: 0,
     description: "summarize older context to free up the window",
     help: "Summarizes older context to free up the window. Messages you send meanwhile are held and delivered after. The focus text tells the summary what to keep.\n\nExample: /compact keep the schema decisions and the open questions",
     build: (cmd) => {

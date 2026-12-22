@@ -274,8 +274,9 @@ function pruneTargets(macros: Map<string, Macro>, builtins: BuiltinCommands, pro
 
 /**
  * Parses each macro's target as the command it names, with stand-in values, so an option that command does not have shows when the
- * file loads and not when the macro is first used. Only what is certainly wrong is reported (an unknown option, too many arguments):
- * a stand-in value cannot satisfy a command's own value checks, and a missing argument may be the prompt.
+ * file loads and not when the macro is first used. Certain wrongs are reported (an unknown option, too many arguments); so is one
+ * that needs a judgment: the target's items that would join the macro's prompt (below). A stand-in value cannot satisfy a command's
+ * own value checks, and a missing argument may be the prompt.
  */
 function checkTargets(macros: Map<string, Macro>, builtins: BuiltinCommands, problems: string[]): void {
   const bad: string[] = [];
@@ -291,11 +292,24 @@ function checkTargets(macros: Map<string, Macro>, builtins: BuiltinCommands, pro
       const targetSpec = builtins[scope].find((c) => c.name === t) ?? (macros.has(t) ? macroSpec(macros.get(t) as Macro) : undefined);
       m.valueFlags = targetSpec === undefined ? undefined : valueFlagsOf(targetSpec);
       const opts = Object.fromEntries(m.params.map((p) => [optionKey(p.name), p.choices?.[0] ?? p.default ?? "x"]));
+      const textAfter = targetSpec === undefined ? undefined : targetSpec.textAfter;
       const x = expandCall(m, { args: ["x"], opts });
       const r = x.ok ? parseCommandWords(specs, x.name, x.words) : undefined;
       if (x.ok && r?.kind === "error" && /unknown option|too many arguments|excess arguments/i.test(r.message)) {
         problems.push(`macro ${m.name}: /${x.name} would refuse its target: ${r.message}`);
         bad.push(m.name);
+      } else if (textAfter !== undefined && m.prompt !== undefined && m.prompt.trim() !== "") {
+        // a yaml flow list splits at commas, so an unquoted value (`--goal, Complete the work, review it`) leaves the items after it
+        // for the target's free text: with a prompt they and the prompt end up in one message, silently. Declaring rest does not
+        // take them (it only feeds ${rest}), so the check turns on a prompt alone. A prompt-less expansion stands in for the call
+        // (an empty prompt is not sent, so it is no reason), and one without args drops lone `${rest}` items: its args are the
+        // target's own positionals, counted past the command's textAfter boundary.
+        const y = expandCall({ ...m, prompt: undefined }, { args: [], opts });
+        const yr = y.ok ? parseCommandWords(specs, y.name, y.words) : undefined;
+        if (y.ok && yr?.kind === "run" && yr.call.args.length > textAfter) {
+          problems.push(`macro ${m.name}: /${y.name} reads ${yr.call.args.length - textAfter} of its target's item(s) as free text with this macro's prompt (they all end up in one text); a value with commas in it? write it as one quoted item, or move the text into the prompt`);
+          bad.push(m.name);
+        }
       }
     }
   }
@@ -481,6 +495,8 @@ export function macroSpec(m: Macro): CommandSpec {
     name: m.name,
     description: m.description || `macro: runs /${m.target.join(" ")}`,
     help: macroHelp(m),
+    // a macro's call takes its free text right away (rest takes all the words), so a target macro with rest has the boundary at 0
+    ...(m.rest ? { textAfter: 0 } : {}),
     build: (cmd: Command) => {
       // options come before the free text, as in /new: a dash word inside the text is text
       cmd.passThroughOptions();

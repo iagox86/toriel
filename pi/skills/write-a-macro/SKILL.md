@@ -77,7 +77,7 @@ A bad entry (an unknown key, a bad target, a placeholder nothing declares) is le
 2. `toriel doctor` in a shell (or `/doctor`) - the `macros-yaml` check names the same problems, and also an unreadable file.
 3. The macro itself with `--help` (`/review --help`): usage, options and choices as the user will see them. Then one real run. For a macro that starts a session, say what to expect (the name, the agent, the first message), so they can tell if it is right.
 
-If `/macros` reports a problem, read the message, fix that entry and ask them to look again. A target is checked when the file loads: an unknown command, an option the command does not have, or too many arguments. A value the command checks for itself (a model id, a preset or agent name) is only checked when the macro runs, so a first real run matters.
+If `/macros` reports a problem, read the message, fix that entry and ask them to look again. A target is checked when the file loads: an unknown command, an option the command does not have, too many arguments, or items that would run as the target's free text together with the macro's prompt (for `/new`, `/fork`, `/comment`, `/compact`, `/continue`, `/feedback`, `/btw`, `/goal` and `/watch`: write a value that contains commas as one quoted item, or put its text in the prompt). A value the command checks for itself (a model id, a preset or agent name) is only checked when the macro runs, so a first real run matters.
 
 ## Mistakes
 
@@ -86,6 +86,7 @@ If `/macros` reports a problem, read the message, fix that entry and ask them to
 - A param declared but never used in `target` or `prompt`, or `${focus}` used but never declared.
 - `scope` left out for a macro that targets `in` or `model`: those are session commands, so it needs `scope: session`.
 - A comma inside an unquoted flow-map value (`{ help: how long, e.g. 10m }`) splits it and drops that macro. Quote the text.
+- An unquoted comma inside a flow-list item (`target: [new, --goal, Complete the work, review it]`) splits it into separate items: the option takes the first fragment and the rest run as the target's free text together with the prompt, which the load check refuses. Quote the whole value as one item: `--goal, "text, with commas"`.
 - Things that break the whole file, not one macro: an unquoted `${...}` in a flow list (`target: [new, --name, ${x}]`; write `"${x}"`; a block list is fine), and an unquoted `: ` in a `description` or `prompt` (`description: spawn: a thing`), or in a flow-map value. Quote such text, or write a multi-line prompt as a `|` block. Also quote anything starting with `*`, `&`, `!` or `#`.
 - A secret or token in the prompt or target: the file is plain text, and macros have no environment expansion. Keep the secret where the tool that needs it reads it (`/login` for a provider key, `/mcp token` for an MCP server).
 - Naming an agent profile, a permission preset or a directory (`--agent`, `--permissions`, `-C`) the user did not ask for: a macro starts a session with those from its first prompt, so only name what they asked for, and tell them which you used.
