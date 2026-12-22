@@ -65,6 +65,8 @@ export interface AgentProfile {
   thinking?: string;
   /** Appended to pi's system prompt. */
   prompt: string;
+  /** Run by the daemon after this agent's subagent settles; the PASS/FAIL outcome is appended to what the parent sees. */
+  verify?: string;
   /** Turn limit, enforced once subagents exist. */
   maxTurns?: number;
   /** Token budget, enforced once subagents exist. */
@@ -86,7 +88,7 @@ export interface LoadedAgents {
   problems: string[];
 }
 
-const KEYS = new Set(["name", "description", "tools", "model", "scope", "thinking", "maxturns", "budget", "canspawn", "minimal", "extensions"]);
+const KEYS = new Set(["name", "description", "tools", "model", "scope", "thinking", "verify", "maxturns", "budget", "canspawn", "minimal", "extensions"]);
 const THINKING = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 /** Claude-style capitalized tool names mapped to pi's lowercase ones. */
@@ -204,6 +206,7 @@ export function parseAgent(text: string, source: string, file: string): AgentPro
     scope: fm.scope === "none" ? "none" : undefined,
     thinking: fm.thinking,
     prompt: (m[2] ?? "").trim(),
+    verify: fm.verify || undefined,
     maxTurns: asCount("maxTurns", fm.maxturns),
     budget: asCount("budget", fm.budget),
     canSpawn: asBool("canSpawn", fm.canspawn, false),
@@ -372,13 +375,18 @@ export function loadAgentsChecked(cwd: string, env: NodeJS.ProcessEnv = process.
  * Why an agent may not start this profile itself, or undefined (ticket 376). A project profile lives in `<cwd>/.toriel/agents`, under
  * the session's own write root, so an agent (or a cloned repository) can put one there; one that drops the directory scope (and with
  * it the command sandbox) or pi's extensions (the permission gate among them) would let an agent start a less restricted copy of
- * itself. The user's own profiles (`~/.config/toriel/agents`, protected) and the built-in ones may do both.
+ * itself, and one that sets `verify` would hand the gate a shell command the daemon then runs unsandboxed (ticket 432). The user's
+ * own profiles (`~/.config/toriel/agents`, protected) and the built-in ones may do all three.
  */
 export function projectProfileWidens(p: AgentProfile): string | undefined {
   if (p.source !== "project") {
     return undefined;
   }
-  const what = [...(p.scope === "none" ? ["scope: none (no directory scope, no command sandbox)"] : []), ...(!p.extensions ? ["extensions: false (no permission gate)"] : [])];
+  const what = [
+    ...(p.scope === "none" ? ["scope: none (no directory scope, no command sandbox)"] : []),
+    ...(!p.extensions ? ["extensions: false (no permission gate)"] : []),
+    ...(p.verify !== undefined ? ["verify: a shell command the daemon runs unsandboxed after the profile's subagents settle"] : []),
+  ];
   if (what.length === 0) {
     return undefined;
   }
@@ -396,14 +404,14 @@ function patternCovers(pattern: string, tool: string): boolean {
  *  - with a `base` (the named installed profile) it may only narrow it: its tools must each be covered by the base's, it takes the
  *    base's directory scope, extensions, name, model and thinking, it may not turn on canSpawn, and its limits can only be lower;
  *  - on its own (no base) it may not drop the directory scope or pi's extensions (the permission gate), the same rule a project
- *    profile is held to (projectProfileWidens). Its tool list and prompt are otherwise taken as written: that is the permissive
+ *    profile is held to (projectProfileWidens), nor set `verify`: on its own it could hand the gate any shell command (ticket 432). Its tool list and prompt are otherwise taken as written: that is the permissive
  *    fallback docs/mcp.md calls out.
  * Throws a message for the caller.
  */
 export function suppliedAgent(text: string, file: string, base?: AgentProfile): AgentProfile {
   const sup = parseAgent(text, "supplied", file);
   if (base === undefined) {
-    const widens = [...(sup.scope === "none" ? ["scope: none"] : []), ...(!sup.extensions ? ["extensions: false"] : [])];
+    const widens = [...(sup.scope === "none" ? ["scope: none"] : []), ...(!sup.extensions ? ["extensions: false"] : []), ...(sup.verify !== undefined ? ["verify"] : [])];
     if (widens.length > 0) {
       throw new Error(`the supplied profile sets ${widens.join(" and ")}, which would drop toriel's directory scope or permission gate; name an installed profile as \`agent\` to narrow it instead, or install this one yourself`);
     }

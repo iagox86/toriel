@@ -4,7 +4,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
 import { agentCompletions, agentListing } from "../src/agents-completion.ts";
-import { findAgent, loadAgents, mcpWarnings, mergeMcpServers, parseAgent, profileArgs, profileHasMcp, projectProfileWidens, readMcpServers, resolveModel, withResolvedModel } from "../src/agents.ts";
+import { findAgent, loadAgents, mcpWarnings, mergeMcpServers, parseAgent, profileArgs, profileHasMcp, projectProfileWidens, readMcpServers, resolveModel, suppliedAgent, withResolvedModel } from "../src/agents.ts";
+import { runVerify, verifyReport } from "../src/subagents.ts";
 
 const FILE = [
   "---",
@@ -61,16 +62,133 @@ describe("parseAgent", () => {
   });
 });
 
+describe("the verify gate (ticket 432)", () => {
+  it("reads a one-line verify command, and reads nothing when it is absent or empty", () => {
+    assert.equal(parse("---\nname: a\ndescription: d\nverify: npm run check\n---\n").verify, "npm run check");
+    assert.equal(parse("---\nname: a\ndescription: d\n---\n").verify, undefined);
+    assert.equal(parse("---\nname: a\ndescription: d\nverify:\n---\n").verify, undefined, "empty means no gate");
+  });
+
+  it("reads a multi-line verify command from a block scalar", () => {
+    const a = parse("---\nname: a\ndescription: d\nverify: |\n  npm run check\n  exit 1\n---\n");
+    assert.equal(a.verify, "npm run check\nexit 1");
+  });
+
+  it("still rejects a key it does not know next to verify", () => {
+    assert.throws(() => parse("---\nname: a\ndescription: d\nverifyable: yes\n---\n"), /unknown key: verifyable/);
+  });
+
+  it("renders the verify outcome as a PASS or FAIL line, the timeout marked and the output tail capped", () => {
+    assert.equal(verifyReport({ ok: true, exit: 0, timedOut: false, seconds: 12, out: "verify-ran" }), "verify: PASS (exit 0, 12s):\nverify-ran");
+    assert.equal(verifyReport({ ok: false, exit: 3, timedOut: false, seconds: 8, out: "boom" }), "verify: FAIL (exit 3, 8s):\nboom");
+    assert.equal(verifyReport({ ok: false, exit: undefined, timedOut: true, seconds: 300, out: "slow" }), "verify: FAIL (timed out, 300s):\nslow");
+    assert.equal(verifyReport({ ok: true, exit: 0, timedOut: false, seconds: 1, out: "" }), "verify: PASS (exit 0, 1s)");
+    // the shape finish() reports for a record it has no working directory for (the gate must never run in the daemon's cwd)
+    assert.equal(verifyReport({ ok: false, exit: undefined, timedOut: false, seconds: 0, out: "no working directory" }), "verify: FAIL (did not run, 0s):\nno working directory");
+    const out = `${"x".repeat(3000)}TAIL`;
+    assert.ok(verifyReport({ ok: false, exit: 1, timedOut: false, seconds: 1, out }).endsWith(`\n${"x".repeat(2996)}TAIL`), "only the last 3000 characters");
+  });
+
+  it("runs the gate: the exit code decides PASS/FAIL and the output tail is kept (ticket 432)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-verify-"));
+    const ok = await runVerify("echo verify-ran", tmp);
+    assert.equal(ok.ok, true);
+    assert.equal(ok.exit, 0);
+    assert.equal(ok.timedOut, false);
+    assert.ok(ok.seconds <= 2);
+    assert.match(ok.out, /verify-ran/);
+    const bad = await runVerify("echo boom; exit 3", tmp);
+    assert.deepEqual([bad.ok, bad.exit, bad.timedOut], [false, 3, false]);
+    assert.match(bad.out, /boom/);
+  });
+
+  it("keeps only the end of a command that never stops printing (ticket 432)", async () => {
+    const r = await runVerify("seq 1 200000", undefined, 5000);
+    assert.equal(r.ok, true);
+    assert.ok(r.out.length <= 8192, "the daemon only keeps the tail while the command runs");
+    assert.ok(!r.out.startsWith("1\n"), "the head was let go");
+    assert.ok(r.out.trimEnd().endsWith("200000"), "the tail keeps the END");
+  });
+
+  it("cuts a command past its timeout as a failure, and nothing survives the cut (ticket 432)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-verify-"));
+    const pidFile = path.join(tmp, "gate.pid");
+    const r = await runVerify(`echo $$ > ${pidFile}; sleep 30`, tmp, 50);
+    assert.deepEqual([r.ok, r.exit, r.timedOut], [false, undefined, true]);
+    const pid = Number(fs.readFileSync(pidFile, "utf8"));
+    assert.ok(Number.isInteger(pid) && pid > 0);
+    // the timeout kills the whole process group: the sleeping child is gone within moments, not after its 30 s
+    let gone = false;
+    for (let waited = 0; waited < 3000 && !gone; waited += 25) {
+      try {
+        process.kill(pid, 0);
+      } catch {
+        gone = true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(gone, "the timed-out gate's process group was killed");
+  });
+});
+
 describe("project profiles an agent may start (ticket 376)", () => {
   const profile = (front: string, source: string) => parseAgent(`---\nname: x\ndescription: d\n${front}---\nPrompt.`, source, "/repo/.toriel/agents/x.md");
   it("refuses a project profile that drops the scope or the extensions, and names the file", () => {
     assert.match(projectProfileWidens(profile("scope: none\n", "project")) ?? "", /comes from this project \(\/repo\/\.toriel\/agents\/x\.md\) and sets scope: none/);
     assert.match(projectProfileWidens(profile("extensions: false\n", "project")) ?? "", /extensions: false \(no permission gate\)/);
   });
+  it("refuses a project profile that sets verify: the gate would run its shell, and lets the user's own set one (ticket 432)", () => {
+    assert.match(projectProfileWidens(profile("verify: echo hi\n", "project")) ?? "", /sets verify: a shell command the daemon runs unsandboxed/);
+    assert.equal(projectProfileWidens(profile("verify: echo hi\n", "user")), undefined);
+  });
   it("lets an ordinary project profile through, and the user's own and built-in profiles do either", () => {
     assert.equal(projectProfileWidens(profile("", "project")), undefined);
     assert.equal(projectProfileWidens(profile("scope: none\nextensions: false\n", "user")), undefined);
     assert.equal(projectProfileWidens(profile("scope: none\n", "built-in")), undefined);
+  });
+});
+
+describe("supplied profiles and the verify gate (ticket 432)", () => {
+  const base = (front: string) => parseAgent(`---\nname: base\ndescription: b\n${front}---\nBase.`, "user", "/b.md");
+  const suppliedText = (front: string) => `---\nname: s\ndescription: d\n${front}---\nS.`;
+
+  it("rejects a standalone supplied profile that sets verify, and it cannot add a gate to a base either", () => {
+    assert.throws(() => suppliedAgent(suppliedText("verify: echo hi\n"), "/s.md"), /the supplied profile sets verify/);
+    const narrow = suppliedAgent(suppliedText(""), "/s.md", base("verify: npm test\n"));
+    assert.equal(narrow.verify, "npm test", "a base keeps its own gate: the supplied profile may not add or change it");
+  });
+
+  it("an unbased supplied profile without verify goes through untouched", () => {
+    assert.equal(suppliedAgent(suppliedText(""), "/s.md").verify, undefined);
+  });
+});
+
+describe("the shipped implement profile's verify command (ticket 432)", () => {
+  const file = path.join(import.meta.dirname, "..", "agents", "implement.md");
+  const gate = parseAgent(fs.readFileSync(file, "utf8"), "built-in", file).verify ?? "";
+
+  it("reads the pinned gate: cd to the git toplevel, the check-script typecheck, the stray-file scan", () => {
+    assert.match(gate, /^root="\$\(git rev-parse --show-toplevel 2>\/dev\/null\)"; if test -n "\$root"; then cd "\$root"; fi$/m);
+    assert.match(gate, /grep -q '"check":' package\.json; then npm run --silent check -- --typecheck \|\| exit \$\?; fi/);
+    assert.match(gate, /then echo "stray debug test files:"; ls test\/zz-\*\.test\.ts test\/\*-debug-\*\.test\.ts; exit 1; fi$/m);
+  });
+
+  it("fails with the stray file listed, skipping npm when package.json has no check script", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-gate-"));
+    fs.mkdirSync(path.join(tmp, "test"));
+    fs.writeFileSync(path.join(tmp, "package.json"), '{\n  "name": "x",\n  "version": "1.0.0"\n}\n');
+    fs.writeFileSync(path.join(tmp, "test", "zz-debug-hold.test.ts"), "// hold\n");
+    const r = await runVerify(gate, tmp);
+    assert.equal(r.ok, false);
+    assert.equal(r.exit, 1);
+    assert.match(r.out, /stray debug test files:\n.*zz-debug-hold\.test\.ts/s);
+  });
+
+  it("passes in a directory with neither package.json nor stray files", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "toriel-gate-"));
+    const r = await runVerify(gate, tmp);
+    assert.equal(r.ok, true);
+    assert.equal(r.exit, 0);
   });
 });
 
