@@ -149,8 +149,8 @@ describe("macros.yaml loading", () => {
 
   it("keeps a rest-filled target item and a rest-filled flag pair: the empty stand-in drops them", () => {
     const legal = parseMacros(
-      "restnew:\n  target: [new, '\${rest}']\n  rest: true\n  prompt: Send \${rest}\n" +
-        "restgoal:\n  target: [new, --goal, '\${rest}']\n  rest: true\n  prompt: Send \${rest}\n",
+      `restnew:\n  target: [new, '\${rest}']\n  rest: true\n  prompt: Send \${rest}\n` +
+        `restgoal:\n  target: [new, --goal, '\${rest}']\n  rest: true\n  prompt: Send \${rest}\n`,
       BUILTINS,
     );
     assert.deepEqual(legal.problems, []);
