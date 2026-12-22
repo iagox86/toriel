@@ -104,7 +104,7 @@ describe("macros.yaml loading", () => {
   });
 
   it("refuses the spill also when rest is declared, since rest only feeds its placeholder", () => {
-    const { macros, problems } = parseMacros("spill:\n  target: [new, --goal, Complete the work, review it]\n  rest: true\n  prompt: Start \${rest}\n", BUILTINS);
+    const { macros, problems } = parseMacros(`spill:\n  target: [new, --goal, Complete the work, review it]\n  rest: true\n  prompt: Start \${rest}\n`, BUILTINS);
     assert.equal(macros.size, 0);
     assert.match(problems.join("\n"), /\/new reads 1 of its target's item\(s\) as free text/);
   });
@@ -122,7 +122,7 @@ describe("macros.yaml loading", () => {
 
   it("refuses leftover items that spill into a sibling macro's rest", () => {
     const { macros, problems } = parseMacros(
-      "inner:\n  target: [new, --name, scratch]\n  rest: true\n  prompt: \"Forward: \${rest}\"\nouter:\n  target: [inner, hello, there]\n  prompt: go\n",
+      `inner:\n  target: [new, --name, scratch]\n  rest: true\n  prompt: "Forward: \${rest}"\nouter:\n  target: [inner, hello, there]\n  prompt: go\n`,
       BUILTINS,
     );
     assert.deepEqual([...macros.keys()], ["inner"]);
