@@ -81,8 +81,8 @@ export class SessionActions {
   private lastSend: QuickRewindMemo | undefined;
   /** Counts quick rewinds, so a send that finishes after one knows not to clear the box it just refilled. */
   private takenBack = 0;
-  /** A quick rewind is running: a second esc meanwhile is ignored. */
-  private quickRewinding = false;
+  /** The session a quick rewind is taking back, or undefined while none runs. While one runs esc is ignored, and up in that session is swallowed (ticket 416); another session's keys are left alone (ticket 440). */
+  private quickRewindingKey: string | undefined;
   /** Dialogs that already got a ui_response; an in-flight grant store must not answer one a second time. */
   private readonly answersSent = new WeakSet<DialogRequest>();
   /** Dialogs whose grant is being stored right now: a second press waits for the first (ticket 249). */
@@ -130,7 +130,7 @@ export class SessionActions {
         if (meta?.id !== undefined && meta.attachedToYou) {
           if (this.quickRewindable()) {
             void this.quickRewind(meta.id);
-          } else if (!this.quickRewinding) {
+          } else if (!this.quickRewindingKey) {
             void this.abortRestoringQueue(meta.id);
           }
         }
@@ -197,10 +197,12 @@ export class SessionActions {
         void this.quickRewind(meta.id);
         return true;
       }
-      // a take-back is already settling (a send still in flight): swallow the press so it does not fall through to editor history and
-      // pull the just-sent message into the box while the take-back puts it back too, leaving the text twice (ticket 416). esc does
-      // the same, so the up branch matches it.
-      if (this.quickRewinding) {
+      // a take-back of this same session is already settling (a send still in flight): swallow the press, so it does not fall
+      // through to editor history and pull the just-sent message into the box while the take-back puts it back too, leaving the
+      // text twice, and so it does not reach the unqueue below, which would take the queued messages out from under the take-back
+      // and announce them as its own (ticket 416). Only the session being taken back is swallowed (ticket 440): one still settling
+      // on another session leaves this view's history-up and unqueue alone. esc's guard is global.
+      if (this.quickRewindingKey === this.h.viewing) {
         return true;
       }
       if (meta?.id !== undefined && meta.attachedToYou && (view?.queue.length ?? 0) > 0) {
@@ -224,7 +226,7 @@ export class SessionActions {
       return false;
     }
     return (
-      !this.quickRewinding &&
+      !this.quickRewindingKey &&
       this.bangSession === undefined &&
       s.key === this.h.viewing &&
       Date.now() - s.at < QUICK_REWIND_MS &&
@@ -246,15 +248,16 @@ export class SessionActions {
     if (!sent || !key) {
       return;
     }
-    this.quickRewinding = true;
-    // say so at once: a send still in flight makes the take-back wait out (up to SEND_SETTLE_MS) before it acts, and silence
-    // meanwhile reads as a dropped press (ticket 416).
-    this.h.notify("taking the message back...");
     let queued: string[] = [];
     let restore: string | undefined;
     const ahead = sent.context === undefined ? "" : `${editorSafe(sent.context, true)}\n\n`;
     const withImages = () => ahead + [sent.message, ...sent.images.map((image) => this.h.attachments.put(image))].join(" ");
     try {
+      // inside the try, so even a throw here leaves no flag set behind: the finally must be the only way the key goes away
+      this.quickRewindingKey = key;
+      // say so at once: a send still in flight makes the take-back wait out (up to SEND_SETTLE_MS) before it acts, and silence
+      // meanwhile reads as a dropped press (ticket 416).
+      this.h.notify("taking the message back...");
       // The send may still be in flight (a sleeping session takes seconds to spawn, and only then delivers): wait for it, so the
       // file read below shows what the delivery changed, and a child that is about to receive the message is not deactivated.
       if (sent.sending) {
@@ -324,7 +327,7 @@ export class SessionActions {
     } catch (err) {
       this.putBack([restore ?? withImages(), ...queued].filter((t) => t.trim()).join("\n\n"), `could not take the message back: ${errText(err)} - the text is in the editor, and the transcript still holds it`, "\n\n");
     } finally {
-      this.quickRewinding = false;
+      this.quickRewindingKey = undefined;
     }
     void this.h.loadLocal();
   }
