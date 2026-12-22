@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { viewFromHistory } from "../src/resync.ts";
-import { type Activity, type ActivityState, activityLines, floorActivity, formatElapsed, reduceActivity } from "../src/activity.ts";
+import { type Activity, type ActivityState, activityLines, floorActivity, formatElapsed, queuedActivity, reduceActivity } from "../src/activity.ts";
 
 const fresh = (): ActivityState => ({ queue: [] });
 
@@ -178,5 +178,58 @@ describe("floorActivity (ticket 352)", () => {
     assert.equal(fresh.activity, undefined, "a reconnect replay starts clean");
     floorActivity(fresh, { streaming: true }, false, 9000);
     assert.deepEqual(fresh.activity, { label: "working", since: 9000 });
+  });
+});
+
+describe("queuedActivity (ticket 436)", () => {
+  const strip = (s: ActivityState, now: number) => activityLines(s, 80, now).join("\n").replace(/\x1b\[[0-9;]*m/g, "");
+  /** A view whose run sits on a foreground toriel_agent call, since 1000. */
+  const waitingOnAgent = (): ActivityState => {
+    const s = fresh();
+    reduceActivity(s, { type: "agent_start" }, 1000);
+    reduceActivity(s, { type: "tool_execution_start", toolName: "toriel_agent" }, 2000);
+    return s;
+  };
+
+  it("says where the spawn is in the line while it waits, keeping the elapsed start", () => {
+    const s = waitingOnAgent();
+    queuedActivity(s, { subagentSlotWait: { place: 2, total: 5 } });
+    assert.equal(s.activity?.label, "waiting for a subagent slot (position 2 of 5)");
+    assert.equal(s.activity?.since, 1000, "the timer still counts the run the call is part of");
+  });
+
+  it("refreshes the numbers as the line moves", () => {
+    const s = waitingOnAgent();
+    queuedActivity(s, { subagentSlotWait: { place: 2, total: 5 } });
+    queuedActivity(s, { subagentSlotWait: { place: 1, total: 3 } });
+    assert.equal(s.activity?.label, "waiting for a subagent slot (position 1 of 3)");
+    assert.equal(s.activity?.since, 1000);
+  });
+
+  it("shows the queued label with the ctrl-b hint", () => {
+    const s = waitingOnAgent();
+    queuedActivity(s, { subagentSlotWait: { place: 1, total: 1 } });
+    assert.match(strip(s, 6000), /waiting for a subagent slot \(position 1 of 1\) 5s\s+ctrl-b: run in background/);
+  });
+
+  it("restores running toriel_agent when the spawn starts or was moved", () => {
+    const s = waitingOnAgent();
+    queuedActivity(s, { subagentSlotWait: { place: 2, total: 5 } });
+    queuedActivity(s, {});
+    assert.equal(s.activity?.label, "running toriel_agent");
+    assert.equal(s.activity?.since, 1000);
+  });
+
+  it("leaves any other label alone", () => {
+    const s = fresh();
+    reduceActivity(s, { type: "message_update", assistantMessageEvent: { type: "thinking_delta" } }, 0);
+    queuedActivity(s, { subagentSlotWait: { place: 1, total: 3 } });
+    assert.equal(s.activity?.label, "thinking");
+  });
+
+  it("leaves a view without activity alone", () => {
+    const s = fresh();
+    queuedActivity(s, { subagentSlotWait: { place: 1, total: 3 } });
+    assert.equal(s.activity, undefined);
   });
 });

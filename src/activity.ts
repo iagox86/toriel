@@ -160,6 +160,29 @@ export function floorActivity(state: ActivityState | undefined, meta: { streamin
   }
 }
 
+/** The label prefix the queued-subagent override writes; the ctrl-b hint keys on it too (ticket 436). */
+export const QUEUED_ACTIVITY_PREFIX = "waiting for a subagent slot";
+
+/**
+ * The queued-subagent wording (ticket 436): while a foreground toriel_agent call waits in the daemon's slot queue, nothing is
+ * running, so when the daemon says the spawn still queues (`meta.subagentSlotWait`), "running toriel_agent" becomes "waiting for
+ * a subagent slot (position N of M)", with the numbers refreshed as the line moves. The field's absence restores "running
+ * toriel_agent" (the spawn started or ctrl-b moved it). Any other label is left alone, and so is a view without activity.
+ * Like floorActivity: never throws, and the elapsed timer's `since` survives the rewrite.
+ */
+export function queuedActivity(state: ActivityState | undefined, meta: { subagentSlotWait?: { place: number; total: number } }): void {
+  if (!state?.activity) {
+    return;
+  }
+  const wait = meta.subagentSlotWait;
+  const queued = state.activity.label.startsWith(QUEUED_ACTIVITY_PREFIX);
+  if (wait && (state.activity.label === "running toriel_agent" || queued)) {
+    state.activity = { ...state.activity, label: `${QUEUED_ACTIVITY_PREFIX} (position ${wait.place} of ${wait.total})` };
+  } else if (!wait && queued) {
+    state.activity = { ...state.activity, label: "running toriel_agent" };
+  }
+}
+
 const MAX_QUEUED_LINES = 3;
 
 /** Lines for the strip under the transcript: queued messages, then the spinner. */
@@ -180,7 +203,8 @@ export function activityLines(state: ActivityState, width: number, now: number):
     const { ms, waiting } = runElapsed(state, state.activity, now);
     const label = waiting ? "waiting on you" : state.activity.label;
     // a shell command or a subagent the agent waits for can be moved to the background: say how
-    let hint = !waiting && (state.activity.label === "running bash" || state.activity.label === "running toriel_agent") ? dim("  ctrl-b: run in background") : "";
+    const moveable = state.activity.label === "running bash" || state.activity.label === "running toriel_agent" || state.activity.label.startsWith(QUEUED_ACTIVITY_PREFIX);
+    let hint = !waiting && moveable ? dim("  ctrl-b: run in background") : "";
     const silent = state.activity.inference ? now - state.activity.inference.last : 0;
     if (!waiting && silent >= SLOW_AFTER_MS) {
       hint = dim(`  slower than usual - ${formatElapsed(silent)}`);

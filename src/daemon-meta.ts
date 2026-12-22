@@ -7,15 +7,15 @@ import type { PublishedStore } from "./published.ts";
 import { type GoalStore, goalStamp, stateOf } from "./goals.ts";
 import { scheduleStripLines } from "./schedule-format.ts";
 import type { Scheduler } from "./scheduler.ts";
-import type { SubagentBook } from "./subagents.ts";
+import type { SubagentManager } from "./daemon-subagents.ts";
 import type { SessionMeta, UsageReport } from "./shared.ts";
 
-function metaFor(s: DaemonSession, socket: net.Socket, presence: Presence, usage: ReadonlyMap<string, UsageReport>, scheduler?: Scheduler, grants?: GrantStore, subagents?: SubagentBook, watchProblem?: (id: number) => string | undefined, published?: PublishedStore, goals?: GoalStore): SessionMeta {
+function metaFor(s: DaemonSession, socket: net.Socket, presence: Presence, usage: ReadonlyMap<string, UsageReport>, scheduler?: Scheduler, grants?: GrantStore, subagents?: SubagentManager, watchProblem?: (id: number) => string | undefined, published?: PublishedStore, goals?: GoalStore): SessionMeta {
   const isPublished = published?.has(s.sessionId) === true;
   const goal = s.sessionId ? goals?.get(s.sessionId) : undefined;
   const granted = s.sessionId && grants ? grants.effective(s.sessionId).length : 0;
   const saved = s.sessionId && grants ? grants.dormantCount(s.sessionId) : 0;
-  const sub = subagents?.bySession(s.id);
+  const sub = subagents?.book.bySession(s.id);
   const active = s.sessionId && scheduler ? scheduler.list(s.sessionId).filter((x) => x.state === "active") : [];
   return {
     id: s.id,
@@ -65,7 +65,8 @@ function metaFor(s: DaemonSession, socket: net.Socket, presence: Presence, usage
     nextGrantExpiry: s.sessionId && grants ? grants.soonestExpiry(s.sessionId) : undefined,
     grantsSaved: saved > 0 ? saved : undefined,
     grantPreset: s.sessionId && grants ? grants.preset(s.sessionId)?.name : undefined,
-    spawnsQueued: s.sessionId ? subagents?.queuedFor(s.sessionId).length || undefined : undefined,
+    spawnsQueued: s.sessionId ? subagents?.book.queuedFor(s.sessionId).length || undefined : undefined,
+    subagentSlotWait: s.sessionId ? subagents?.slotWait(s.sessionId) : undefined,
     starting: s.spawning && !s.child ? true : undefined,
     staged: s.stagedContext !== undefined ? true : undefined,
     meta: s.meta,
@@ -86,7 +87,7 @@ export function sessionMetas(
   socket: net.Socket,
   scheduler?: Scheduler,
   grants?: GrantStore,
-  subagents?: SubagentBook,
+  subagents?: SubagentManager,
   watchProblem?: (id: number) => string | undefined,
   published?: PublishedStore,
   goals?: GoalStore,
