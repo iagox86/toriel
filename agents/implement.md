@@ -8,6 +8,10 @@ extensions: true
 minimal: false
 maxTurns: 120
 budget: 800000
+verify: |
+  root="$(git rev-parse --show-toplevel 2>/dev/null)"; if test -n "$root"; then cd "$root"; fi
+  if test -f package.json && grep -q '"check":' package.json; then npm run --silent check -- --typecheck || exit $?; fi
+  if test -n "$(ls test/zz-*.test.ts test/*-debug-*.test.ts 2>/dev/null)"; then echo "stray debug test files:"; ls test/zz-*.test.ts test/*-debug-*.test.ts; exit 1; fi
 ---
 You implement one triaged change in a repository, then prove it works.
 

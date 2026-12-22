@@ -1,8 +1,12 @@
 // Subagent bookkeeping and limits (docs/design.md item 9). Pure: the daemon
 // side (daemon-subagents.ts) starts and stops the sessions; this decides
-// whether a spawn is allowed and keeps the records the tools read back.
+// whether a spawn is allowed and keeps the records the tools read back. The
+// profile verify gate's runner (runVerify) lives here too, so it stays unit
+// tested without the daemon's imports.
+import { spawn, type ChildProcess } from "node:child_process";
 import type { AgentProfile } from "./agents.ts";
 import { BUDGET_WARNING_TYPE } from "./subagent-budget.ts";
+import { errText } from "./util.ts";
 
 export interface SubagentLimits {
   /** How many subagent links may sit above a session that spawns (1 = only the user's sessions spawn). */
@@ -115,6 +119,10 @@ export interface SubagentRecord {
   /** How the newest assistant message ended ("stop", "toolUse", "error", "aborted") and its error text. */
   lastStop?: string;
   lastError?: string;
+  /** The profile's `verify` shell command, captured at spawn; the daemon runs it after this record settles (ticket 432). Daemon-internal, never on the wire. */
+  verify?: string;
+  /** How the verify gate went, once it has run (see VerifyOutcome). Daemon-internal, never on the wire. */
+  verifyOutcome?: VerifyOutcome;
   /** Token budget of this run (profile or default, capped by what the parent had left). */
   budget: number;
   maxTurns?: number;
@@ -383,19 +391,142 @@ export function describeRecord(r: SubagentRecord, now = Date.now()): string {
   return `#${r.handle} ${r.agent}: ${r.description} [${r.state}${r.background ? ", background" : ""}, ${r.turns}${r.maxTurns !== undefined ? `/${r.maxTurns}` : ""} turn(s), ${r.tokens}/${r.budget} tokens, ${secs}s]${note}`;
 }
 
-/** The result text a parent gets: the subagent's words, with the reason when it was cut short. */
+/** How a profile's `verify` gate went once the daemon has run it (ticket 432). */
+export interface VerifyOutcome {
+  ok: boolean;
+  /** The command's exit code; undefined when it timed out or could not run at all. */
+  exit: number | undefined;
+  /** True when the 5-minute timeout cut it off; that counts as a failure. */
+  timedOut: boolean;
+  /** Wall seconds the command ran. */
+  seconds: number;
+  /** The command's combined stdout and stderr, kept ASCII, capped by verifyReport. */
+  out: string;
+}
+
+/** How much of the verify command's output tail the parent may see. */
+const VERIFY_OUT_CHARS = 3000;
+
+/** The verify block appended to the parent-visible result text (ticket 432): a PASS/FAIL line, and the capped output tail whenever there is any. ASCII only. */
+export function verifyReport(v: VerifyOutcome): string {
+  const how = v.timedOut ? "timed out" : v.exit === undefined ? "did not run" : `exit ${v.exit}`;
+  const head = `verify: ${v.ok ? "PASS" : "FAIL"} (${how}, ${v.seconds}s)`;
+  const out = v.out.slice(-VERIFY_OUT_CHARS).trim();
+  return out ? `${head}:\n${out}` : head;
+}
+
+/** How much of a verify command's output is kept in the daemon while it runs (verifyReport reports the last VERIFY_OUT_CHARS of the end). */
+const VERIFY_TAIL_KEEP = 8192;
+
+/** The profile verify gate's time limit (ticket 432). */
+const VERIFY_TIMEOUT_MS = 5 * 60_000;
+
+/**
+ * Run a profile's `verify` command (with sh, as the schedule checks run theirs) in `cwd` and capture the outcome (ticket 432).
+ * Always resolves, never throws: a plain exit code decides PASS/FAIL, the timeout marks "timed out", and anything else (a signal,
+ * a spawn failure) reports as "did not run". The child gets its own process group, so the timeout cuts its children down with it
+ * (npm holding the pipes would otherwise keep the run going past it), and the output is a rolling tail, so a command that never
+ * stops printing cannot grow the daemon's memory.
+ */
+export function runVerify(cmd: string, cwd: string | undefined, timeoutMs = VERIFY_TIMEOUT_MS): Promise<VerifyOutcome> {
+  const startedAt = Date.now();
+  return new Promise((resolve) => {
+    let settled = false;
+    let timedOut = false;
+    let tail = "";
+    // printable ASCII only (tabs and newlines are kept): the block the parent sees must not carry stray bytes
+    const clean = (text: string): string => text.replace(/[^\t\n\x20-\x7e]/g, "?");
+    const take = (chunk: string): void => {
+      // trimmed in batches, not on every chunk
+      if (tail.length > 2 * VERIFY_TAIL_KEEP) {
+        tail = tail.slice(-VERIFY_TAIL_KEEP);
+      }
+      tail += clean(chunk);
+    };
+    let child: ChildProcess;
+    try {
+      child = spawn("sh", ["-c", cmd], { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+    } catch (err) {
+      // a command the shell layer cannot even accept (a NUL byte, E2BIG, ENOMEM) throws out of spawn itself; the
+      // contract (always resolves, never throws) holds, and the report says the gate did not run
+      resolve({ ok: false, exit: undefined, timedOut: false, seconds: 0, out: clean(errText(err)) });
+      return;
+    }
+    const killGroup = (signal: NodeJS.Signals): void => {
+      const pid = child.pid;
+      if (!pid) {
+        return;
+      }
+      try {
+        // the whole group: sh alone dying would leave the pipes open to its still-running children
+        process.kill(-pid, signal);
+      } catch {
+        // already gone
+      }
+    };
+    const settle = (code: number | undefined): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      clearTimeout(deadline);
+      // best effort, one last cut once the outcome is decided: nothing must be left here holding the pipes
+      killGroup("SIGKILL");
+      resolve({
+        ok: !timedOut && code === 0,
+        exit: timedOut ? undefined : code,
+        timedOut,
+        seconds: Math.round((Date.now() - startedAt) / 1000),
+        out: tail.slice(-VERIFY_TAIL_KEEP),
+      });
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killGroup("SIGTERM");
+      setTimeout(() => killGroup("SIGKILL"), 2_000).unref();
+    }, timeoutMs);
+    // whatever is left holding the pipes must not keep the gate open for ever: this resolves it, as a timeout, no matter
+    // what "close" would still say
+    const deadline = setTimeout(() => {
+      timedOut = true;
+      settle(undefined);
+    }, timeoutMs + 5000);
+    deadline.unref();
+    // setEncoding decodes across chunk boundaries; a per-chunk toString would corrupt a split multi-byte character.
+    // The optional guards are not cosmetic: a spawn failure (ENFILE, EMFILE) leaves no stdio to read, and the sync
+    // throw would escape the "always resolves, never throws" contract this gate lives by
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
+    child.stdout?.on("data", take);
+    child.stderr?.on("data", take);
+    // a spawn failure (sh itself could not run) resolves with no exit code, and never throws
+    child.on("error", () => settle(undefined));
+    child.on("close", (code, signal) => {
+      // a signal (null otherwise means none) cut the child: by the timeout above -> "timed out", else "did not run"
+      settle(signal ? undefined : (code ?? undefined));
+    });
+  });
+}
+
+/** The result text a parent gets: the subagent's words, with the reason when it was cut short and the verify outcome when the gate ran. */
 export function resultText(r: SubagentRecord): string {
   const body = r.result?.trim() ? r.result.trim() : "(the subagent produced no text)";
+  let text: string;
   switch (r.state) {
     case "running":
       return `#${r.handle} is still running.`;
     case "done":
-      return body;
+      text = body;
+      break;
     case "failed":
-      return `Subagent #${r.handle} failed${r.note ? `: ${r.note}` : ""}.${r.result ? `\n\nPartial result:\n${body}` : ""}`;
+      text = `Subagent #${r.handle} failed${r.note ? `: ${r.note}` : ""}.${r.result ? `\n\nPartial result:\n${body}` : ""}`;
+      break;
     default:
-      return `Subagent #${r.handle} ${r.note ?? "was stopped"}.\n\nPartial result:\n${body}`;
+      text = `Subagent #${r.handle} ${r.note ?? "was stopped"}.\n\nPartial result:\n${body}`;
+      break;
   }
+  return r.verifyOutcome ? `${text}\n\n${verifyReport(r.verifyOutcome)}` : text;
 }
 
 /** "#3" or "3" as a handle number. */

@@ -39,6 +39,7 @@ import {
   refuseSpawn,
   slotFree,
   resultText,
+  runVerify,
   SubagentBook,
   type QueuedSpawn,
   type SubagentLimits,
@@ -57,6 +58,8 @@ export class SubagentManager {
   private readonly ctx: () => DaemonContext;
   /** Resolvers of whoever waits for a record to end, by handle. */
   private readonly ending = new Map<number, Array<() => void>>();
+  /** The one settle run per handle (ticket 432): a second finish - a stop racing the gate - joins it instead of running the gate twice. */
+  private readonly finishing = new Map<number, Promise<void>>();
   /** Resolvers of the run a subagent was just given, by daemon session number. */
   private readonly settling = new Map<number, () => void>();
   /** Handles being stopped, so two stops (a limit and a cancel) do not both abort. */
@@ -211,8 +214,12 @@ export class SubagentManager {
     return moved;
   }
 
-  /** Resolves when the record is no longer running. */
+  /** Resolves when the record's settle has run (a record keeps its "running" state until after the verify gate, ticket 432). */
   whenEnded(rec: SubagentRecord): Promise<void> {
+    const inFlight = this.finishing.get(rec.handle);
+    if (inFlight) {
+      return inFlight;
+    }
     if (rec.state !== "running") {
       return Promise.resolve();
     }
@@ -250,6 +257,11 @@ export class SubagentManager {
   checkWatchdog(now = Date.now()): void {
     const ctx = this.ctx();
     for (const rec of this.book.running()) {
+      // a record that is settling (its verify gate among it, ticket 432) is over: only its outcome is still
+      // unwinding, and a stop here would relabel it, and the idle clock would count the gate's quiet time
+      if (this.finishing.has(rec.handle)) {
+        continue;
+      }
       if (ctx.registry.get(rec.session)?.pendingDialog) {
         rec.lastEventAt = now;
         continue;
@@ -335,23 +347,35 @@ export class SubagentManager {
     await this.finish(rec, state, note);
   }
 
-  /** Record the outcome once: take the final text, stop the process (the file stays), wake the waiters. */
-  async finish(rec: SubagentRecord, state: SubagentState, note?: string): Promise<void> {
-    if (rec.state !== "running") {
-      return;
+  /** Record the outcome once: take the final text, stop the process, run the profile's verify gate, then settle (the file stays). */
+  finish(rec: SubagentRecord, state: SubagentState, note?: string): Promise<void> {
+    // one settle per record (ticket 432): a stop racing the settle, or the crash path arriving mid-gate, joins the run instead
+    // of early-returning with the record read unfinished, or running the verify gate twice
+    const inFlight = this.finishing.get(rec.handle);
+    if (inFlight) {
+      return inFlight;
     }
-    // a stop in progress decides the outcome; otherwise a run that settled on an error or an abort is not a "done"
-    const forced = this.forced.get(rec.handle);
-    const abnormal = state === "done" && !forced ? abnormalEnd(rec.lastStop, rec.lastError) : undefined;
-    rec.state = forced?.state ?? abnormal?.state ?? state;
-    rec.note = forced?.note ?? abnormal?.note ?? note ?? rec.note;
-    rec.endedAt = Date.now();
-    this.forced.delete(rec.handle);
-    // the slot is free from here on: hand it to the next waiting spawn now, before the awaits below, so a spawn (or a
-    // depth>0 refusal check) arriving in that gap cannot take it ahead of the queue (first come first served, ticket 341)
-    this.wakeWaiters();
+    if (rec.state !== "running") {
+      return Promise.resolve();
+    }
+    const run = this.finishRecord(rec, state, note);
+    this.finishing.set(rec.handle, run);
+    // the marker goes when the settle is done, so a caller that joins late (even one microtask after the waiters were woken)
+    // still gets the complete result, and the map holds no stale entry once it is over
+    return run.finally(() => this.finishing.delete(rec.handle));
+  }
+
+  /**
+   * The one settle a record gets (ticket 432): the verify gate runs while the record still reads "running", and the final
+   * state, note and endedAt are only assigned after it - so no waiter (or delivery) can resolve on a result without its verify
+   * block, however late it came. The gate runs with the child already deactivated, and the outcome a stop asked for is only
+   * read after it, so a stop that arrived during the gate still wins.
+   */
+  private async finishRecord(rec: SubagentRecord, state: SubagentState, note?: string): Promise<void> {
     const ctx = this.ctx();
     const child = ctx.registry.get(rec.session);
+    // captured before the child goes down: the gate's directory is the record's own, never the daemon's
+    const gateCwd = child?.cwd;
     try {
       if (child?.child) {
         try {
@@ -362,10 +386,28 @@ export class SubagentManager {
       }
       this.settling.delete(rec.session);
       if (child?.child) {
-        await ctx.children.deactivate(child);
+        // the child goes down before the gate, so a slow verify does not keep the subagent's pi process alive
+        try {
+          await ctx.children.deactivate(child);
+        } catch (err) {
+          log(`subagent #${rec.handle}: could not stop its process: ${errText(err)}`);
+        }
+      }
+      // the profile's verify gate runs before the waiters are woken, so the outcome is part of the result text the parent is
+      // handed (ticket 432); runVerify always resolves, so the settle in the finally cannot be skipped by it
+      if (rec.verify) {
+        rec.verifyOutcome = gateCwd ? await runVerify(rec.verify, gateCwd) : { ok: false, exit: undefined, timedOut: false, seconds: 0, out: "no working directory" };
       }
     } finally {
-      // even when the awaited part throws, the waiting spawns and the foreground call must not hang on this record
+      // a stop in progress decides the outcome; otherwise a run that settled on an error or an abort is not a "done". The
+      // assignment sits in the finally so the record also reaches its final state when an await above threw: the waiting spawns
+      // and the foreground call must not hang on this record in any case (first come first served, ticket 341)
+      const forced = this.forced.get(rec.handle);
+      const abnormal = state === "done" && !forced ? abnormalEnd(rec.lastStop, rec.lastError) : undefined;
+      rec.state = forced?.state ?? abnormal?.state ?? state;
+      rec.note = forced?.note ?? abnormal?.note ?? note ?? rec.note;
+      rec.endedAt = Date.now();
+      this.forced.delete(rec.handle);
       log(`subagent #${rec.handle} (${rec.agent}) ${rec.state}${rec.note ? `: ${rec.note}` : ""}`);
       this.wakeWaiters();
       ctx.hub.broadcastSessions();
@@ -560,6 +602,7 @@ export class SubagentManager {
         background: cmd.background === true || (isDetached?.() ?? false),
         budget,
         maxTurns: base.maxTurns,
+        verify: base.verify,
       });
     } finally {
       // the record (if any) now counts as running, so the held slot goes back
@@ -571,10 +614,15 @@ export class SubagentManager {
     try {
       await ctx.children.start(child, { agent: profile, subagent: true, name, parentCwd: parent.cwd, forkPath: cmd.context === "fork" ? parent.sessionFile : undefined });
       ctx.naming.applyInBackground(child);
-      if (rec.state !== "running") {
-        // stopped while it was starting: the process that just came up has no task and no lineage, so it goes
-        // again, and with it the registry entry (pi writes the file on the first prompt, so there is none)
+      // the record may already be settling while the launch was under way (a stop that ran during the start,
+      // or a settle the catch started): the final state is only assigned once the verify gate is over, so the
+      // launch must look at the outcome asked for and the settle in flight, not just at the state
+      if (rec.state !== "running" || this.forced.has(rec.handle) || this.finishing.has(rec.handle)) {
+        // stopped in the launch: the process that just came up has no task and no lineage, so it goes again, and
+        // with it the registry entry (pi writes the file on the first prompt, so there is none) - but only once
+        // the settle is over, which still holds the session (the verify gate among it, ticket 432)
         await ctx.children.deactivate(child);
+        await this.whenEnded(rec);
         ctx.registry.delete(child.id);
         ctx.hub.broadcastSessions();
         return rec;

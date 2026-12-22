@@ -50,10 +50,13 @@ minimal: true                   # default true; skips AGENTS.md/CLAUDE.md, skill
 maxTurns: 25                    # turns a subagent may take before it is cut off (toriel_agent runs)
 budget: 150000                  # fresh tokens (input + output, not cache reads) a subagent may use; default 150000, capped by its parent's remainder
 canSpawn: false                 # may this agent start subagents of its own (also needs depth left; default false)
+verify: npm run check -- --typecheck   # shell command (a `|` block works for several lines) the daemon runs in the subagent's directory after every settle; its PASS/FAIL outcome goes into what the parent sees
 scope: none                     # opt out of scoping: the daemon then never sets TORIEL_SCOPE_ROOT/TORIEL_SCOPE_MODE for this profile's sessions (default: scoped - deny mode in a linked-worktree root [outside-root covered writes are denied], ask mode everywhere else [outside-root covered asks are deferred to the normal dialog/grants flow; the config still decides whether they prompt])
 ---
 The system prompt, appended to pi's own.
 ```
+
+The `verify` gate (ticket 432): a profile that sets `verify` has the daemon run that command with `sh -c` in the subagent's directory after every settle of its subagents - done, failed or stopped - with a 5-minute timeout; the command gets its own process group, so the timeout cuts its children down with it. The outcome is appended to the result text the parent receives as `verify: PASS (exit 0, 12s)` or `verify: FAIL (exit 3, 8s):`, plus the tail of the command's output whenever it printed any (the capped tail also rides a PASS). A subagent with a gate holds its subagent slot until its settle ends, so spawns waiting for a free slot only start once the gate is over (arrival order holds, ticket 341). Omitting `verify` disables the gate, so a project or user profile of the same name that leaves it out switches it off (later folders replace same-name agents wholesale, per the search order above). Only the bundled `implement` profile ships one: at the git toplevel of the repo it runs in, a typecheck via `npm run check -- --typecheck` when package.json has a `check` script, followed by a scan for stray scratch files. The gate runs unsandboxed in the daemon - a subagent that can edit the repo's npm scripts could plant code the gate would execute, so keep a profile's verify command a read-only-ish gate. The `verify` command itself cannot be planted through an agent either: a project profile may not set `verify` (the toriel_agent tool refuses to start it), nor may a supplied profile without a base (the spawn is rejected); a supplied profile that narrows a base keeps that base's `verify`.
 
 What the launch does:
 

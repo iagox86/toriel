@@ -13,7 +13,7 @@ afterEach(async () => {
 
 const isSettled = (m: Msg) => m.type === "event" && m.event?.type === "agent_settled";
 
-/** Project agent profiles for the temp project the sessions run in. */
+/** Project agent profiles for the temp project the sessions run in; the verify ones go to the user's directory, since a project profile may not carry a gate (ticket 432). */
 function writeAgents(h: Harness): void {
   const dir = path.join(h.dir, ".toriel", "agents");
   fs.mkdirSync(dir, { recursive: true });
@@ -26,6 +26,13 @@ function writeAgents(h: Harness): void {
   agent("goodmodel", "model: fake/fake-big\n");
   agent("lister", "tools: read, grep\n");
   agent("tasker", "tools: read, todo_write\n");
+  const user = path.join(h.dir, "config", "toriel", "agents");
+  fs.mkdirSync(user, { recursive: true });
+  const userAgent = (name: string, extra = "") => fs.writeFileSync(path.join(user, `${name}.md`), `---\nname: ${name}\ndescription: test agent ${name}\n${extra}---\nBe brief.\n`);
+  userAgent("echo-verify", "verify: echo verify-ran\n");
+  userAgent("fail-verify", "verify: exit 3\n");
+  userAgent("sleepy-verify", "verify: touch gate-marker; sleep 2\n");
+  userAgent("launch-verify", "verify: sleep 5\n");
 }
 
 /** A session that has answered once, so it has a UUID to spawn from. */
@@ -91,6 +98,77 @@ const toolsLists = (h: Harness): string[] =>
     });
 
 describe("daemon: subagents", () => {
+  it("runs a profile's verify gate after the subagent settles and puts the outcome in the parent's result (ticket 432)", async () => {
+    harness = await startDaemon();
+    const { c, uuid } = await parentSession(harness);
+    const ok = await spawn(c, uuid, { agent: "echo-verify", task: "check" });
+    assert.equal(ok.state, "done");
+    assert.match(ok.text, /echo: check/);
+    assert.match(ok.text, /^verify: PASS \(exit 0, \d+s\)/m);
+    assert.match(ok.text, /verify-ran/);
+    const bad = await spawn(c, uuid, { agent: "fail-verify", task: "check" });
+    assert.equal(bad.state, "done");
+    assert.match(bad.text, /^verify: FAIL \(exit 3, \d+s\)/m);
+    const plain = await spawn(c, uuid, { task: "check" });
+    assert.equal(plain.state, "done");
+    assert.doesNotMatch(plain.text, /verify/, "a profile without verify gets no gate block");
+  });
+
+  it("delivers a background subagent's verify outcome in the parent's result message (ticket 432)", async () => {
+    harness = await startDaemon();
+    const { c, uuid } = await parentSession(harness);
+    const r = await spawn(c, uuid, { agent: "echo-verify", task: "check", background: true });
+    assert.equal(r.state, "running");
+    const got = await c.waitFor((m) => m.type === "event" && m.event?.type === "message_end" && JSON.stringify(m.event.message).includes("Subagent #1 (echo-verify: look) finished"));
+    const text = JSON.stringify(got.event.message);
+    assert.match(text, /verify: PASS \(exit 0, \d+s\)/);
+    assert.match(text, /verify-ran/);
+  });
+
+  it("answers a stop that arrived during the verify gate with the outcome still in the result (ticket 432)", async () => {
+    harness = await startDaemon();
+    const { c, uuid } = await parentSession(harness);
+    // foreground and not awaited: the call stays open until the gate itself (touched marker, sleep 2) has run
+    const pending = spawn(c, uuid, { agent: "sleepy-verify", task: "check" });
+    const marker = path.join(harness.dir, "gate-marker");
+    await until(() => fs.existsSync(marker), 8000);
+    const stopped = await c.request({ type: "agents_op", from: uuid, action: "stop", ref: "#1" });
+    const done = await pending;
+    assert.equal(stopped.state, "stopped");
+    assert.match(done.text, /Subagent #1 stopped by its parent\./);
+    assert.match(done.text, /^verify: PASS \(exit 0, \d+s\)$/m, "the gate outcome rides the answered text whatever the stop did");
+  });
+
+  it("honors a stop that lands while the subagent is still launching, gate and all (ticket 432)", async () => {
+    // the fake pi takes 1.5 s to reach its first answer, so the stop below arrives while children.start is still
+    // waiting; the gate (sleep 5) then keeps the record "running" past the launch, which is exactly the window the
+    // launch's stop check must see - the record may not read as quietly ended there and take the prompt anyway
+    harness = await startDaemon({ FAKE_PI_STARTUP_MS: "1500" });
+    const h = harness;
+    const { c, uuid } = await parentSession(harness);
+    const plain = () => fs.readdirSync(h.sessionsDir).filter((f) => f.endsWith(".jsonl"));
+    const before = plain();
+    const spawning = spawn(c, uuid, { agent: "launch-verify", task: "count the files" });
+    const b = await h.connect();
+    let listed = "";
+    await untilAsync(async () => {
+      listed = ((await b.request({ type: "agents_op", from: uuid, action: "list" })).text as string) ?? "";
+      return listed.includes("#1");
+    }, 4000);
+    const stopped = await b.request({ type: "agents_op", from: uuid, action: "stop", ref: "#1" });
+    assert.equal(stopped.state, "stopped");
+    // the stop's own reply answers only when its gate settles, so the awaited foreground call marks the end
+    const done = await spawning;
+    assert.equal(done.state, "stopped");
+    assert.match(done.text, /\(the subagent produced no text\)/, "the stopped child was never prompted");
+    assert.doesNotMatch(done.text, /echo/);
+    assert.match(done.text, /^verify: PASS \(exit 0, \d+s\)$/m, "the gate ran even for a record stopped in the launch");
+    assert.deepEqual(plain(), before, "the stopped child never wrote a session file");
+    const lineagePath = path.join(h.dir, "data", "toriel", "lineage.json");
+    const subs = fs.existsSync(lineagePath) ? Object.values(JSON.parse(fs.readFileSync(lineagePath, "utf8")) as Record<string, { kind?: string }>).filter((e) => e.kind === "subagent") : [];
+    assert.deepEqual(subs, [], "a record stopped in the launch never gained a lineage entry");
+  });
+
   it("gives a subagent only the tools its profile lists, while a session the user drives on a profile also gets the task list and plan mode (ticket 232)", async () => {
     harness = await startDaemon();
     const { c, uuid } = await parentSession(harness);
