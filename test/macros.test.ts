@@ -96,6 +96,30 @@ describe("macros.yaml loading", () => {
     assert.match(parseMacros(`a:\n  target: [new, '\${p}']\n  params: { p: { default: z, choices: [x, y] } }\n`, BUILTINS).problems.join(), /not one of the choices/);
   });
 
+  it("refuses a macro whose prompt lands together with leftover target free text, and drops it", () => {
+    const { macros, problems } = parseMacros("spill:\n  target: [new, --goal, Complete the work, review it, merge]\n  prompt: Start working\n", BUILTINS);
+    assert.equal(macros.size, 0);
+    assert.match(problems.join("\n"), /\/new reads 2 target item\(s\) as free text while this macro also has a prompt/);
+    assert.match(problems.join("\n"), /write it as one quoted item/);
+  });
+
+  it("keeps leftover free text legal with no prompt and behind a literal --", () => {
+    const noPrompt = parseMacros("a:\n  target: [new, --name, x, run, the, tests]\n", BUILTINS);
+    assert.deepEqual(noPrompt.problems, []);
+    assert.equal(noPrompt.macros.size, 1);
+    const dash = parseMacros("b:\n  target: [new, --, -v]\n", BUILTINS);
+    assert.deepEqual(dash.problems, []);
+    assert.equal(dash.macros.size, 1);
+  });
+
+  it("treats an empty or whitespace-only prompt as no prompt for the leftover check", () => {
+    for (const prompt of ['""', '"   "']) {
+      const { macros, problems } = parseMacros(`a:\n  target: [new, --goal, Complete the work, review it]\n  prompt: ${prompt}\n`, BUILTINS);
+      assert.deepEqual(problems, [], prompt);
+      assert.equal(macros.size, 1, prompt);
+    }
+  });
+
   it("reads the file again only when it changes", () => {
     const { lib, file } = library("a:\n  target: [new]\n");
     assert.deepEqual([...lib.load().macros.keys()], ["a"]);
@@ -150,6 +174,15 @@ describe("running a macro", () => {
 
   it("refuses extra text for a macro that declares no rest", () => {
     assert.equal(run("m:\n  target: [new]\n  prompt: hi\n", "/m and then more").kind, "error");
+  });
+
+  it("keeps a comma value inside its option when the macro writes it as one quoted item", () => {
+    const r = run("spill:\n  target: [new, --goal, \"Complete the work, review it\"]\n  prompt: Start working\n", "/spill");
+    assert.equal(r.kind, "run");
+    if (r.kind === "run") {
+      assert.equal(r.call.opts.goal, "Complete the work, review it");
+      assert.deepEqual(r.call.args, ["Start working"]);
+    }
   });
 
   it("shows what it runs under --help", () => {

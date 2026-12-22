@@ -297,6 +297,17 @@ function checkTargets(macros: Map<string, Macro>, builtins: BuiltinCommands, pro
         problems.push(`macro ${m.name}: /${x.name} would refuse its target: ${r.message}`);
         bad.push(m.name);
       }
+      // a yaml flow list splits at commas, so an unquoted value (`--goal, Complete the work, review it`) leaves target items the
+      // command reads as free text: with a prompt they and the prompt end up in one message, silently. A prompt-less expansion
+      // leaves exactly those items; a declared rest takes the free text on purpose, so it is exempt.
+      if (m.prompt !== undefined && m.prompt.trim() !== "" && m.rest === undefined) {
+        const y = expandCall({ ...m, prompt: undefined }, { args: ["x"], opts });
+        const yr = y.ok ? parseCommandWords(specs, y.name, y.words) : undefined;
+        if (y.ok && yr?.kind === "run" && yr.call.args.length > 0) {
+          problems.push(`macro ${m.name}: /${y.name} reads ${yr.call.args.length} target item(s) as free text while this macro also has a prompt (both end up in one prompt); a value with commas in it? write it as one quoted item, or move the text into the prompt, or declare rest`);
+          bad.push(m.name);
+        }
+      }
     }
   }
   if (bad.length > 0) {
