@@ -841,9 +841,13 @@ NOT yet run against a live account - first run is the real test):
   onBudgetExceeded}]}` (from `crates/agentgateway/src/http/budget/status.rs`;
   documented as the UI/analytics API the `agctl standalone budgets` command
   calls). Every budget of the gateway becomes a window (`usd-24h` -> label
-  `24h`, `window.end` the reset, expired counters report zero use); the USD
-  budget furthest along also carries the $spend figure, token budgets are
-  windows only. The endpoint is served by the UI/admin API on the gateway's
+  `24h`, `window.end` the reset, expired counters report zero use, and one API
+  key's name leads its labels when the gateway holds several keys - budgets of
+  other keys can hit the schedule pause too, so this assumes the one-key
+  setup a home gateway has); the USD budget furthest along also carries the
+  $spend figure, token budgets are windows only (an `onBudgetExceeded: Audit`
+  budget still shows its real usage, and can still pause scheduled runs,
+  although the gateway would not have blocked it). The endpoint is served by the UI/admin API on the gateway's
   own traffic origin (same origin as `/v1`; the loopback admin port 15000 keeps
   another copy, unauthenticated but localhost-only), so a secured gateway shows
   it only to a `ui.policies` that accepts the key as bearer (an apiKey policy

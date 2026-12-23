@@ -939,14 +939,21 @@ z.ai returns for your key by hand (this sends the key to z.ai's own host):
 
 The AgentGateway adapter polls `GET <gateway-origin>/api/budgets/status` (the
 UI/admin API of agentgateway, served on the same origin as the `/v1` traffic
-port) with your virtual key as the bearer and reads every budget of every key:
-the `USD` budget furthest along also carries the $ figure in the bar, token
-budgets render as plain windows. It needs your agentgateway config to let the
-key in on that path: a UI access policy (`ui.policies`) that accepts the
-virtual key, such as an `apiKey` policy holding the same key value alongside a
-login policy. A gateway that answers only a login redirect, a 401 or an older
-agentgateway without this API shows no usage segment. To check what your
-gateway would have answered (this sends the virtual key to your gateway):
+port) with your virtual key as the bearer and reads the budgets the gateway
+reports - every key's budgets, with a key's own name leading its figures when
+there are several, so one key's spend shows apart from another's. The `USD`
+budget furthest along also carries the $ figure in the bar; token budgets
+render as plain windows. It activates when the provider name or the gateway
+host contains `agentgateway` (or `agent-gateway`); anything else, e.g. a
+provider named `gw` on an unrelated host, shows nothing. It needs your
+agentgateway config to let the key in on that path: a UI access policy
+(`ui.policies`) that accepts the virtual key, such as an `apiKey` policy
+holding the same key value alongside a login policy (a recipe marked
+untested in design.md, as the whole adapter is only tried against stand-in
+servers so far). A gateway that answers only a login redirect, a 401 or an
+older agentgateway without this API shows no usage segment. To check what
+your gateway would have answered (this sends the virtual key to your
+gateway):
 
     curl -s -H "Authorization: Bearer <virtual key>" \
       https://agentgateway.example.com/api/budgets/status | jq .

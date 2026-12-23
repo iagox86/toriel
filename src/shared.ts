@@ -86,7 +86,7 @@ export interface UsageWindow {
   /** Credits used and the window's allowance, when the provider says (z.ai plans are credit-based, AgentGateway budgets their unit). */
   used?: number;
   limit?: number;
-  /** The unit of used/limit when they are money or tokens (AgentGateway budgets), or credits when absent (z.ai). */
+  /** The unit of used/limit when they are a dollar budget or a token count (AgentGateway), or absent for credits (z.ai). */
   unit?: "usd" | "tokens";
 }
 

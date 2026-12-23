@@ -86,6 +86,47 @@ describe("usage adapters", () => {
     assert.deepEqual(parsed?.windows.map((w) => [w.label, w.unit]), [["slow", "usd"], ["fast", "usd"]]);
   });
 
+  it("carry the same spend when the furthest-along budget comes first, not last", () => {
+    const parsed = parseAgentgateway({
+      budgets: [
+        { name: "usd-fast", limit: { unit: "USD", amount: "10" }, usage: { used: "2.50" } },
+        { name: "usd-slow", limit: { unit: "USD", amount: "100000" }, usage: { used: "2.50" } },
+      ],
+    });
+    assert.equal(parsed?.spend?.max, 10);
+  });
+
+  it("keep the full budget name when stripped labels would collide", () => {
+    const parsed = parseAgentgateway({
+      budgets: [
+        { name: "usd-24h", limit: { unit: "USD", amount: "100" }, usage: { used: "2.50" } },
+        { name: "tokens-24h", limit: { unit: "Tokens", amount: "400" }, usage: { used: "1" } },
+      ],
+    });
+    assert.deepEqual(parsed?.windows.map((w) => w.label), ["usd-24h", "tokens-24h"]);
+  });
+
+  it("lead each label with the key's name when the gateway holds more than one", () => {
+    const parsed = parseAgentgateway({
+      budgets: [
+        { apiKeyName: "ron", name: "tokens-24h", limit: { unit: "Tokens", amount: "400" }, usage: { used: "1" } },
+        { apiKeyName: "friend", name: "usd-24h", limit: { unit: "USD", amount: "100" }, usage: { used: "2.50" } },
+      ],
+    });
+    assert.deepEqual(parsed?.windows.map((w) => w.label), ["ron/tokens-24h", "friend/usd-24h"]);
+  });
+
+  it("skip a malformed budget beside usable ones, and a blank decimal is not a zero", () => {
+    const parsed = parseAgentgateway({
+      budgets: [
+        { name: "junk", limit: { unit: "USD", amount: "" }, usage: { used: "0" } },
+        { name: "usd-ok", limit: { unit: "USD", amount: "50" }, usage: { used: "12.5" } },
+      ],
+    });
+    assert.deepEqual(parsed?.windows, [{ label: "ok", unit: "usd", pct: 25, used: 12.5, limit: 50, resetsAt: undefined }]);
+    assert.deepEqual(parsed?.spend, { used: 12.5, max: 50, resetsAt: undefined });
+  });
+
   it("leave spend unset for token-only AgentGateway budgets", () => {
     const parsed = parseAgentgateway({ budgets: [{ name: "tokens-24h", limit: { unit: "Tokens", amount: "1000" }, usage: { used: "19" } }] });
     assert.equal(parsed?.spend, undefined);
@@ -218,6 +259,14 @@ describe("reportFromHeaders", () => {
     assert.equal(report?.windows[0]?.pct, 25);
   });
 
+  it("does not carry another gateway's budget forward into a LiteLLM header report", () => {
+    const prev = { v: 1 as const, provider: "agentgateway", source: "agentgateway" as const, windows: [{ label: "24h", pct: 50, unit: "usd" as const, used: 5, limit: 10 }], spend: { used: 5, max: 10 }, at: NOW - 1 };
+    const report = reportFromHeaders("litellm", { "x-litellm-key-spend": "2.5" }, prev, NOW);
+    assert.deepEqual(report?.windows, []);
+    assert.equal(report?.spend?.max, undefined);
+    assert.equal(report?.spend?.resetsAt, undefined);
+  });
+
   it("ignores responses without the header", () => {
     assert.equal(reportFromHeaders("litellm", { "content-type": "json" }, undefined, NOW), undefined);
   });
@@ -232,15 +281,18 @@ describe("fetchReport against a stand-in AgentGateway", () => {
   };
 
   it("asks /api/budgets/status with the key as a bearer, and builds the report", async () => {
-    let seen: string | undefined;
+    let seenPath = "";
+    let seenAuth = "";
     const { server, url } = await standIn((req, res) => {
-      seen = req.headers.authorization;
+      seenPath = req.url ?? "";
+      seenAuth = req.headers.authorization ?? "";
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ budgets: [{ name: "usd-month", limit: { unit: "USD", amount: "100" }, usage: { used: "2.50" }, window: { end: null } }] }));
     });
     try {
       const report = await fetchReport("agentgateway", "agentgateway", `${url}/v1`, "vk-test");
-      assert.equal(seen, "Bearer vk-test");
+      assert.equal(seenPath, "/api/budgets/status");
+      assert.equal(seenAuth, "Bearer vk-test");
       assert.equal(report?.source, "agentgateway");
       assert.equal(report?.provider, "agentgateway");
       assert.equal(report?.spend?.max, 100);
@@ -251,19 +303,32 @@ describe("fetchReport against a stand-in AgentGateway", () => {
   });
 
   it("gives up silently on a login redirect or a refused key", async () => {
-    const toLogin = await standIn((_req, res) => {
+    let loginHits = 0;
+    const toLogin = await standIn((req, res) => {
+      if (req.url === "/ui/login") {
+        loginHits++;
+        res.writeHead(200, { "content-type": "text/html" });
+        res.end("<html>sign in</html>");
+        return;
+      }
       res.writeHead(302, { location: "/ui/login" });
       res.end();
+    });
+    const html = await standIn((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<html></html>");
     });
     const refused = await standIn((_req, res) => {
       res.writeHead(401, { "content-type": "text/plain" });
       res.end("authentication failed");
     });
     try {
-      assert.equal(await fetchReport("agentgateway", "agentgateway", `${toLogin.url}/v1`, "whatever"), undefined, "the redirect is followed to a non-JSON login page, no report");
+      assert.equal(await fetchReport("agentgateway", "agentgateway", `${toLogin.url}/v1`, "whatever"), undefined, "the redirect is not followed, so no report");
+      assert.equal(loginHits, 0, "the login page the redirect names is never fetched");
       assert.equal(await fetchReport("agentgateway", "agentgateway", `${refused.url}/v1`, "vk-wrong"), undefined, "401 for a refused bearer");
+      await assert.rejects(() => fetchReport("agentgateway", "agentgateway", `${html.url}/v1`, "k"), SyntaxError, "a 200 non-JSON reply propagates for the caller's catch");
     } finally {
-      for (const s of [toLogin.server, refused.server]) {
+      for (const s of [toLogin.server, html.server, refused.server]) {
         await new Promise<void>((resolve) => s.close(() => resolve()));
       }
     }

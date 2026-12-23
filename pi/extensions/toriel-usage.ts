@@ -132,33 +132,55 @@ export function parseLitellm(json: unknown): { used: number; max?: number; reset
 /**
  * AgentGateway /api/budgets/status: every budget the gateway tracks, decimals arriving as
  * strings (camelCase). A budget without a window never resets, and an expired one reports
- * zero use. Rows that cannot be parsed are skipped, and no usable budget, no report. The
- * USD budget that is the furthest along carries the $spend figure (the binding one when a
- * key has several); token budgets render as windows only.
+ * zero use. Rows that cannot be parsed - and units the gateway does not name USD or
+ * Tokens - are skipped, and no usable budget, no report. The reply covers every API key's
+ * budgets (labels lead with the key's name when there are several), and the USD budget
+ * that is the furthest along carries the $spend figure; token budgets render as windows
+ * only.
  */
 export function parseAgentgateway(json: unknown): { windows: UsageWindow[]; spend?: { used: number; max: number; resetsAt?: number } } | undefined {
   const rows = (json as { budgets?: unknown } | undefined)?.budgets;
   if (!Array.isArray(rows) || rows.length === 0) {
     return undefined;
   }
-  const budgets: Array<{ name: string; unit: "usd" | "tokens"; amount: number; used: number; resetsAt?: number }> = [];
+  const budgets: Array<{ apiKey: string; name: string; unit: "usd" | "tokens"; amount: number; used: number; resetsAt?: number }> = [];
   for (const row of rows) {
-    const r = row as { name?: unknown; limit?: { unit?: unknown; amount?: unknown }; usage?: { used?: unknown }; window?: { end?: unknown } } | null | undefined;
-    const amount = Number(r?.limit?.amount);
-    const used = Number(r?.usage?.used);
-    const unit = /usd/i.test(String(r?.limit?.unit)) ? "usd" : "tokens";
-    const resetsAt = typeof r?.window?.end === "number" && r.window.end > 0 ? r.window.end : undefined;
-    if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(used) || used < 0) {
+    const r = row as { apiKeyName?: unknown; name?: unknown; limit?: { unit?: unknown; amount?: unknown }; usage?: { used?: unknown }; window?: { end?: unknown } } | null | undefined;
+    // the decimals arrive as strings; a blank or missing one is not a 0
+    if (typeof r?.limit?.amount !== "string" || typeof r?.usage?.used !== "string") {
       continue;
     }
-    // CLI-made budget names lead with the unit ("usd-24h", "tokens-24h"); the label is the window
-    const name = typeof r?.name === "string" && r.name.trim() !== "" ? r.name.trim() : "";
-    budgets.push({ name: name.replace(/^(usd|tokens)[-._\s]+/i, "") || name || "budget", unit, amount, used, resetsAt });
+    const amount = Number(r.limit.amount);
+    const used = Number(r.usage.used);
+    const unitRaw = typeof r.limit.unit === "string" ? r.limit.unit.toUpperCase() : "";
+    const unit = unitRaw === "USD" ? ("usd" as const) : unitRaw === "TOKENS" ? ("tokens" as const) : undefined;
+    if (unit === undefined || !Number.isFinite(amount) || amount <= 0 || !Number.isFinite(used) || used < 0) {
+      continue;
+    }
+    const resetsAt = typeof r.window?.end === "number" && r.window.end > 0 ? r.window.end : undefined;
+    // server text reaches the status bar as-is: keep control characters out and the label short
+    const clean = (s: string) => s.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 32);
+    budgets.push({ apiKey: typeof r.apiKeyName === "string" ? r.apiKeyName : "", name: clean(typeof r.name === "string" && r.name.trim() !== "" ? r.name.trim() : "budget"), unit, amount, used, resetsAt });
   }
   if (budgets.length === 0) {
     return undefined;
   }
-  const windows = budgets.map((b) => ({ label: b.name, unit: b.unit, pct: (b.used / b.amount) * 100, used: b.used, limit: b.amount, resetsAt: b.resetsAt }));
+  // CLI-made budget names lead with the unit ("usd-24h"): the label is the window it covers; a
+  // stripped name that two budgets share falls back to the full name for every one of them, and
+  // when the gateway holds more than one API key every label leads with its key's name
+  const manyKeys = new Set(budgets.map((b) => b.apiKey).filter(Boolean)).size > 1;
+  const shorts = budgets.map((b) => b.name.replace(/^(usd|tokens)[-._\s]+/i, "") || b.name);
+  const reused = (label: string) => shorts.filter((s) => s === label).length > 1;
+  const taken = new Set<string>();
+  const windows = budgets.map((b, i) => {
+    let label = (manyKeys && b.apiKey ? `${b.apiKey}/` : "") + (reused(shorts[i]) ? b.name : shorts[i]);
+    let n = 2;
+    while (taken.has(label)) {
+      label = `${label} ${n++}`;
+    }
+    taken.add(label);
+    return { label, unit: b.unit, pct: (b.used / b.amount) * 100, used: b.used, limit: b.amount, resetsAt: b.resetsAt };
+  });
   const usd = budgets.filter((b) => b.unit === "usd");
   const spend = usd.length === 0 ? undefined : usd.reduce((a, b) => (b.used / b.amount > a.used / a.amount ? b : a));
   return { windows, spend: spend ? { used: spend.used, max: spend.amount, resetsAt: spend.resetsAt } : undefined };
@@ -183,23 +205,14 @@ export function describeUsage(report: UsageReport, now = Date.now()): string {
       lines.push(`- ${w.label} window: ${Math.round(w.pct)}% used${credits}${reset(w.resetsAt)}`);
     }
   } else if (report.source === "agentgateway") {
-    if (report.windows.length > 0) {
-      for (const w of report.windows) {
-        const figure =
-          w.unit === "usd" && w.used !== undefined && w.limit !== undefined
-            ? `$${w.used.toFixed(2)} of $${w.limit.toFixed(2)} used`
-            : w.used !== undefined && w.limit !== undefined
-              ? `${w.used.toLocaleString("en-US")} of ${w.limit.toLocaleString("en-US")} tokens used`
-              : "";
-        lines.push(`- ${w.label}: ${figure}${figure ? " " : ""}(${Math.round(w.pct)}%)${reset(w.resetsAt)}`);
-      }
-    } else if (report.spend) {
-      const { used, max, resetsAt } = report.spend;
-      lines.push(
-        max
-          ? `- budget: $${used.toFixed(2)} of $${max.toFixed(2)} used (${Math.round((used / max) * 100)}%)${reset(resetsAt)}`
-          : `- spend: $${used.toFixed(2)} so far in the current budget period (no budget limit set)${reset(resetsAt)}`,
-      );
+    for (const w of report.windows) {
+      const figure =
+        w.unit === "usd" && w.used !== undefined && w.limit !== undefined
+          ? `$${w.used.toFixed(2)} of $${w.limit.toFixed(2)} used`
+          : w.used !== undefined && w.limit !== undefined
+            ? `${w.used.toLocaleString("en-US")} of ${w.limit.toLocaleString("en-US")} tokens used`
+            : "";
+      lines.push(`- ${w.label}: ${figure}${figure ? " " : ""}(${Math.round(w.pct)}%)${reset(w.resetsAt)}`);
     }
   } else if (report.spend) {
     const { used, max, resetsAt } = report.spend;
@@ -225,8 +238,11 @@ export function reportFromHeaders(provider: string, headers: Record<string, stri
     return undefined;
   }
   const headerMax = Number.parseFloat(get("x-litellm-key-max-budget") ?? "");
-  const max = Number.isFinite(headerMax) ? headerMax : prev?.spend?.max;
-  const resetsAt = prev?.spend?.resetsAt;
+  // the budget an earlier lookup found is only this key's: it must not describe another
+  // gateway's spend that a model switch left behind in this session
+  const own = prev?.source === "litellm" && prev.provider === provider ? prev.spend : undefined;
+  const max = Number.isFinite(headerMax) ? headerMax : own?.max;
+  const resetsAt = own?.resetsAt;
   const windows = max ? [{ label: "budget", pct: (used / max) * 100, resetsAt }] : [];
   return { v: 1, provider, source: "litellm", windows, spend: { used, max, resetsAt }, at: now };
 }
@@ -244,7 +260,8 @@ export async function fetchReport(adapter: AdapterName, provider: string, baseUr
   const now = Date.now();
   if (adapter === "agentgateway") {
     // UI/admin API on the gateway's own origin. It sits behind the UI access policy: a request it
-    // will not take answers a redirect to the login page, so redirects are followed to nothing
+    // will not take answers a redirect to the login page, so redirects are not followed and a
+    // refused key is a plain 401 - both leave the status bar as it was
     const json = await getJson(`${origin}/api/budgets/status`, { Authorization: `Bearer ${key}` }, { redirect: "manual" });
     const parsed = typeof json === "object" && json !== null ? parseAgentgateway(json) : undefined;
     return parsed ? { v: 1, provider, source: "agentgateway", ...parsed, at: now } : undefined;
@@ -340,7 +357,7 @@ export default function (pi: Pi) {
       const provider = ctx.model?.provider ?? "unknown";
       const quota = report
         ? describeUsage(report)
-        : `No quota or budget information is available for provider ${provider} (only z.ai, LiteLLM and AgentGateway are supported; for LiteLLM the figure appears after the first model response, and the key needs no special route; for AgentGateway the gateway's budgets API must accept this key as the bearer and the key must carry budgets).`;
+        : `No quota or budget information is available for provider ${provider} (only z.ai, LiteLLM and AgentGateway are supported; for LiteLLM the figure appears after the first model response, and the key needs no special route; for AgentGateway the gateway's budgets API must accept this key as the bearer, and the figures come from the budgets it reports).`;
       return { content: [{ type: "text", text: `${quota}\n${session}` }], details: { report } };
     },
   });
