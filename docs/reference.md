@@ -925,8 +925,9 @@ compaction and warns that rewinding there also undoes the compaction.
 
 ## Usage in the status bar
 
-Quota windows (z.ai's 5h / weekly) and LiteLLM budget spend show after the
-context figure, e.g. `5h 16% 7d 4%`, colored green to red. They come from a pi
+Quota windows (z.ai's 5h / weekly), LiteLLM budget spend and AgentGateway per-key
+budgets show after the context figure, e.g. `5h 16% 7d 4%` or
+`24h 2% ($2.50/$100.00)`, colored green to red. They come from a pi
 extension, so toriel never handles your API keys: it ships
 with toriel and is loaded into every child by flag. It runs
 only in children toriel starts, asks pi's own model registry for the key, makes
@@ -935,6 +936,29 @@ z.ai returns for your key by hand (this sends the key to z.ai's own host):
 
     curl -s -H "Authorization: Bearer $(jq -r '."zai-coding-cn".key' ~/.pi/agent/auth.json)" \
       https://open.bigmodel.cn/api/monitor/usage/quota/limit | jq .
+
+The AgentGateway adapter polls `GET <gateway-origin>/api/budgets/status` (the
+UI/admin API of agentgateway, served on the same origin as the `/v1` traffic
+port) with your virtual key as the bearer and reads the budgets the gateway
+reports - every key's budgets, with a key's own name leading its figures when
+there are several, so one key's spend shows apart from another's (another
+key's hot budget can pause this setup's scheduled runs the same way one of
+your own would - the home-gateway assumption is one key). The `USD`
+budget furthest along also carries the $ figure in the bar; token budgets
+render as plain windows. It activates when the provider name or the gateway
+host contains `agentgateway` (or `agent-gateway`); anything else, e.g. a
+provider named `gw` on an unrelated host, shows nothing. It needs your
+agentgateway config to let the key in on that path: a UI access policy
+(`ui.policies`) that accepts the virtual key, such as an `apiKey` policy
+holding the same key value alongside a login policy (a recipe marked
+untested in design.md, as the whole adapter is only tried against stand-in
+servers so far). A gateway that answers only a login redirect, a 401 or an
+older agentgateway without this API shows no usage segment. To check what
+your gateway would have answered (this sends the virtual key to your
+gateway):
+
+    curl -s -H "Authorization: Bearer <virtual key>" \
+      https://agentgateway.example.com/api/budgets/status | jq .
 
 Providers without an adapter (ollama, plain OpenAI-compatible hosts) show
 nothing. See design.md (in this folder) for the adapters, their sources and what is unverified.
