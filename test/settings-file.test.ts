@@ -10,6 +10,7 @@ import { DEFAULT_LIMITS } from "../src/scheduler.ts";
 import { DEFAULT_SANDBOX_WRITABLE, DEFAULT_TRASH_RETENTION_DAYS, loadSettings, resolveChildConfig, SETTING_KEYS, type TorielSettings } from "../src/settings.ts";
 import { convertLegacySettings, ensureSettingsFile, renderSettings, SETTINGS_TEMPLATE, templateDefaults, updateSettings } from "../src/settings-file.ts";
 import { DEFAULT_KEEP_MS, DEFAULT_SUBAGENT_LIMITS, HARD_MAX_DEPTH, subagentKeepMs, subagentLimitsFrom } from "../src/subagents.ts";
+import { DEFAULT_DIALOG_GRACE_MS } from "../src/sleep-inhibit.ts";
 import { DEFAULT_THEME_NAME } from "../src/theme-name.ts";
 import { DEFAULT_INTERVAL_MINUTES, DEFAULT_MIN_NEW_MESSAGES, DEFAULT_SUMMARY_MODEL } from "../src/summarize.ts";
 
@@ -61,6 +62,7 @@ describe("the settings template", () => {
       theme: DEFAULT_THEME_NAME,
       pasteTldr: true,
       preventSleep: true,
+      sleepDialogGrace: `${DEFAULT_DIALOG_GRACE_MS / 60_000}m`,
       showExternalSessions: false,
       fileFreshness: true,
       permissionNotifications: true,

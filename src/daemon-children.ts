@@ -842,6 +842,7 @@ export class ChildManager {
       const id = s.lastDialog?.id;
       s.pendingDialog = false;
       s.lastDialog = undefined;
+      s.dialogAt = undefined;
       if (typeof id === "string") {
         this.hub.broadcast({ type: "ui_resolved", session: s.id, id, by });
       }
@@ -890,11 +891,14 @@ export class ChildManager {
         if (auto === "answered") {
           return; // answered by auto mode
         }
+        const at = Date.now();
         // the decision log says who answers this one when somebody does (handleUiResponse, the deny-after timer, clearDialog)
-        s.dialogInfo = isPermissionPrompt(request) ? { at: Date.now(), base: this.decisionBase(s, request, asked, rule, auto.floor) } : undefined;
+        s.dialogInfo = isPermissionPrompt(request) ? { at, base: this.decisionBase(s, request, asked, rule, auto.floor) } : undefined;
         // ticket 220: the dialog says when it will be denied, so the wait is not silent; the same request is kept as lastDialog (a reattach sends it again)
         const denyMs = this.denyAfterMs(s);
         shown = denyMs === undefined ? request : { ...request, toriel: { ...(request.toriel as object | undefined), denyAt: Date.now() + denyMs } };
+        // every dialog carries its own arrival time, so the sleep grace ages any kind of wait for the user (ticket 435)
+        s.dialogAt = at;
         s.pendingDialog = true;
         s.lastDialog = shown;
         this.hub.broadcastSessions();

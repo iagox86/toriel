@@ -828,6 +828,7 @@ export function handleUiResponse(
   s.dialogInfo = undefined;
   s.pendingDialog = false;
   s.lastDialog = undefined;
+  s.dialogAt = undefined;
   clearTimeout(s.denyTimer);
   s.denyTimer = undefined;
   ctx.hub.broadcast({ type: "ui_resolved", session: s.id, id: response.id, by: "user", ...(source ? { source } : {}) });

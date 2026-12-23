@@ -195,4 +195,15 @@ describe("daemon: dialogs seen and answered from any controller (ticket 270)", (
     await b.request({ type: "list" });
     assert.equal(b.messages.some((m) => m.type === "ui_request"), false);
   });
+
+  it("a question an agent asked pends like a permission prompt, then clears with its answer (ticket 435 ages every dialog)", async () => {
+    harness = await startDaemon();
+    const { a, session } = await attachedSession(harness);
+    await a.request({ type: "prompt", session, message: "/ask-question" });
+    // the fixture's "Ship it now?" select is no permission prompt, but it rides the same pending state the sleep grace reads
+    await a.waitFor((m: Msg) => m.type === "sessions" && m.sessions?.some((x: { id: number; pendingDialog: boolean }) => x.id === session && x.pendingDialog));
+    const from = a.messages.length;
+    await a.request({ type: "ui_response", session, response: { type: "extension_ui_response", id: "question-1", cancelled: true } });
+    await a.waitFor((m: Msg) => a.messages.indexOf(m) >= from && m.type === "sessions" && m.sessions?.some((x: { id: number; pendingDialog: boolean }) => x.id === session && !x.pendingDialog));
+  });
 });

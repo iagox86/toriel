@@ -205,6 +205,11 @@ export class SubagentBook {
     return this.queue.length;
   }
 
+  /** Every spawn still waiting for a free slot, in line order; the sleep logic reads them (ticket 435). */
+  waitingSpawns(): readonly QueuedSpawn[] {
+    return [...this.queue];
+  }
+
   add(init: Omit<SubagentRecord, "handle" | "state" | "startedAt" | "lastEventAt" | "turns" | "tokens">, now = Date.now()): SubagentRecord {
     const rec: SubagentRecord = { ...init, handle: this.nextHandle++, state: "running", startedAt: now, lastEventAt: now, turns: 0, tokens: 0 };
     this.records.push(rec);

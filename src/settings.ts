@@ -113,6 +113,8 @@ export interface TorielSettings {
   scheduleDailyLimit?: number;
   /** Keep the machine from sleeping while a session is working or a scheduled run is near (default true; needs systemd-inhibit). */
   preventSleep?: boolean;
+  /** How long a session stuck on an unanswered dialog still keeps the machine awake (a duration such as "30m"; default "30m"; any dialog kind; ticket 435). */
+  sleepDialogGrace?: string;
   /** List sessions toriel has never run (plain pi, other instances) in the switcher (default false; /external toggles it for one run). */
   showExternalSessions?: boolean;
   /** Refuse an edit or write of a file the session has not read or that changed since it did (default true; read when a session starts). */
@@ -206,9 +208,13 @@ const ZERO_OK: readonly string[] = ["summaryIntervalMinutes", "scheduleUsagePaus
 export const minDenyMs = (): number => Number(process.env.TORIEL_DENY_MIN_MS) || 10_000; // the env var is for tests
 export const MAX_DENY_MS = 24 * 3_600_000;
 
+/** The shortest and longest the sleep grace a dialog may hold the machine awake for (ticket 435). */
+const MIN_DIALOG_GRACE_MS = 10_000;
+const MAX_DIALOG_GRACE_MS = 24 * 3_600_000;
+
 const STRING_KEYS = ["provider", "model", "thinking", "piCli", "summaryModel", "archiveGroup", "theme"] as const;
 /** Every key the file may hold; the commented template (settings-file.ts) must cover all of them. */
-export const SETTING_KEYS: readonly string[] = ["steeringMode", "chatto", "permissionGrantDurations", "permissionDenyAfter", "sandbox", "sandboxWritable", "bundledPackagesOff", "scopeGuardAcceptedAllows", "agentLanes", ...BOOLEAN_KEYS, ...STRING_KEYS, ...NUMBER_KEYS];
+export const SETTING_KEYS: readonly string[] = ["steeringMode", "chatto", "permissionGrantDurations", "permissionDenyAfter", "sleepDialogGrace", "sandbox", "sandboxWritable", "bundledPackagesOff", "scopeGuardAcceptedAllows", "agentLanes", ...BOOLEAN_KEYS, ...STRING_KEYS, ...NUMBER_KEYS];
 /** The surfaces a scopeGuardAcceptedAllows entry may name ("*" is the config fallback). */
 const SCOPE_GUARD_SURFACES = ["external_directory_write", "external_directory", "*"] as const;
 
@@ -304,6 +310,13 @@ function parseSettingsFile(file: string): LoadedSettings {
         settings.permissionDenyAfter = value as string;
       } else {
         problems.push(`permissionDenyAfter must be a duration between 10 seconds and 24 hours, such as "10m"`);
+      }
+    } else if (key === "sleepDialogGrace") {
+      const d = typeof value === "string" ? parseDurationText(value) : undefined;
+      if (d?.ok && d.ms >= MIN_DIALOG_GRACE_MS && d.ms <= MAX_DIALOG_GRACE_MS) {
+        settings.sleepDialogGrace = value as string;
+      } else {
+        problems.push(`sleepDialogGrace must be a duration between 10 seconds and 24 hours, such as "30m"`);
       }
     } else if (key === "sandbox") {
       if (value === "off" || value === "bwrap") {

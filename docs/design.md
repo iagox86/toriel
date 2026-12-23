@@ -769,7 +769,18 @@ Near-term (post-budget-reset), rough order = dependency + value:
    permission dialogs). Also built: usage-budget guard (pause at 95% of a
    provider window), per-day global fire cap (200), the strip above the editor,
    sleep inhibition (#21: systemd-inhibit idle:sleep while a turn runs or a
-   run is due within 30 min; setting preventSleep). Left: a /schedules picker
+   run is due within 30 min; setting preventSleep). Ticket 435 (sleep and a
+   dialog): a session whose turn is still streaming but which waits on an
+   unanswered dialog holds the lock only for sleepDialogGrace (default
+   30 min); past it the lock goes while that session is still streaming, a
+   dialog of unknown age keeps holding (the daemon defends against missing
+   timestamps), a session that only streams for foreground subagents holds
+   until their children's dialogs grace out (a queued spawn keeps it
+   holding; a background one counts only through its own turn), and an
+   overdue schedule a graced session holds back stops holding too. Parked: the daemon tracks one dialog per session, so a
+   replaced one's answer can re-enable holding; and a parent streaming for
+   other work beside its graced-out foreground wait releases with it -
+   accepted, the grace bounds the damage. Left: a /schedules picker
    with row actions.
 
    Slices: 1 when.ts parser + tests. 2 scheduler core + persistence (fake

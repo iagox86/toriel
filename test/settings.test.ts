@@ -106,6 +106,20 @@ describe("loadSettings", () => {
     assert.match(loadSettings(tmp('{"permissionGrantDurations":["1h","2h","3h","4h","5h","6h"]}')).problems[0] as string, /at most 5/);
   });
 
+  it("reads sleepDialogGrace as a duration between 10 seconds and 24 hours", () => {
+    const ok = loadSettings(tmp('{"sleepDialogGrace":"10m"}'));
+    assert.deepEqual([ok.settings.sleepDialogGrace, ok.problems], ["10m", []]);
+    const complaint = 'sleepDialogGrace must be a duration between 10 seconds and 24 hours, such as "30m"';
+    for (const bad of ['"9s"', '"48h"', '"soon"', "5", "true"]) {
+      const r = loadSettings(tmp(`{"sleepDialogGrace":${bad}}`));
+      assert.equal(r.settings.sleepDialogGrace, undefined, bad);
+      assert.deepEqual(r.problems, [complaint], bad);
+    }
+    for (const atBound of ["10s", "24h"]) {
+      assert.deepEqual(loadSettings(tmp(`{"sleepDialogGrace":"${atBound}"}`)).problems, [], atBound);
+    }
+  });
+
   it("reads the summary settings, and rejects bad numbers", () => {
     const ok = loadSettings(tmp('{"summaryModel":"a/b","summaryIntervalMinutes":30,"summaryMinNewMessages":4}'));
     assert.deepEqual(ok.settings, { summaryModel: "a/b", summaryIntervalMinutes: 30, summaryMinNewMessages: 4 });
