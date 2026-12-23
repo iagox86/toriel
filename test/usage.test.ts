@@ -113,7 +113,17 @@ describe("usage adapters", () => {
         { apiKeyName: "friend", name: "usd-24h", limit: { unit: "USD", amount: "100" }, usage: { used: "2.50" } },
       ],
     });
-    assert.deepEqual(parsed?.windows.map((w) => w.label), ["ron/tokens-24h", "friend/usd-24h"]);
+    assert.deepEqual(parsed?.windows.map((w) => w.label), ["ron/24h", "friend/24h"]);
+  });
+
+  it("strip control characters out of the server-supplied budget and key names", () => {
+    const parsed = parseAgentgateway({
+      budgets: [
+        { apiKeyName: "ron\u001b-1", name: "tokens-\u001b24h", limit: { unit: "Tokens", amount: "400" }, usage: { used: "1" } },
+        { apiKeyName: "friend", name: "usd-24h", limit: { unit: "USD", amount: "100" }, usage: { used: "2.50" } },
+      ],
+    });
+    assert.deepEqual(parsed?.windows.map((w) => w.label), ["ron-1/24h", "friend/24h"]);
   });
 
   it("skip a malformed budget beside usable ones, and a blank decimal is not a zero", () => {

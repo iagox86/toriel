@@ -941,7 +941,9 @@ The AgentGateway adapter polls `GET <gateway-origin>/api/budgets/status` (the
 UI/admin API of agentgateway, served on the same origin as the `/v1` traffic
 port) with your virtual key as the bearer and reads the budgets the gateway
 reports - every key's budgets, with a key's own name leading its figures when
-there are several, so one key's spend shows apart from another's. The `USD`
+there are several, so one key's spend shows apart from another's (an other
+key's hot budget can pause this setup's scheduled runs the same way one of
+your own would - the home-gateway assumption is one key). The `USD`
 budget furthest along also carries the $ figure in the bar; token budgets
 render as plain windows. It activates when the provider name or the gateway
 host contains `agentgateway` (or `agent-gateway`); anything else, e.g. a

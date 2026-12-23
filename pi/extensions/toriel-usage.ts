@@ -158,9 +158,10 @@ export function parseAgentgateway(json: unknown): { windows: UsageWindow[]; spen
       continue;
     }
     const resetsAt = typeof r.window?.end === "number" && r.window.end > 0 ? r.window.end : undefined;
-    // server text reaches the status bar as-is: keep control characters out and the label short
-    const clean = (s: string) => s.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 32);
-    budgets.push({ apiKey: typeof r.apiKeyName === "string" ? r.apiKeyName : "", name: clean(typeof r.name === "string" && r.name.trim() !== "" ? r.name.trim() : "budget"), unit, amount, used, resetsAt });
+    // server text reaches the status bar as-is: keep ALL control characters (\p{Cc} is C0 and
+    // C1: escape, CSI, OSC) out and the label short
+    const clean = (s: string) => s.replace(/\p{Cc}/gu, "").slice(0, 32);
+    budgets.push({ apiKey: typeof r.apiKeyName === "string" ? clean(r.apiKeyName) : "", name: clean(typeof r.name === "string" && r.name.trim() !== "" ? r.name.trim() : "budget"), unit, amount, used, resetsAt });
   }
   if (budgets.length === 0) {
     return undefined;
@@ -169,14 +170,18 @@ export function parseAgentgateway(json: unknown): { windows: UsageWindow[]; spen
   // stripped name that two budgets share falls back to the full name for every one of them, and
   // when the gateway holds more than one API key every label leads with its key's name
   const manyKeys = new Set(budgets.map((b) => b.apiKey).filter(Boolean)).size > 1;
-  const shorts = budgets.map((b) => b.name.replace(/^(usd|tokens)[-._\s]+/i, "") || b.name);
+  const lead = (b: { apiKey: string }) => (manyKeys && b.apiKey ? `${b.apiKey}/` : "");
+  // the key prefix joins the short name BEFORE collisions are counted, so two keys that each
+  // have a "24h" budget keep their clean labels and only true same-key ties fall back
+  const shorts = budgets.map((b) => lead(b) + (b.name.replace(/^(usd|tokens)[-._\s]+/i, "") || b.name));
   const reused = (label: string) => shorts.filter((s) => s === label).length > 1;
+  const bases = budgets.map((b, i) => (reused(shorts[i]) ? lead(b) + b.name : shorts[i]));
   const taken = new Set<string>();
   const windows = budgets.map((b, i) => {
-    let label = (manyKeys && b.apiKey ? `${b.apiKey}/` : "") + (reused(shorts[i]) ? b.name : shorts[i]);
+    let label = bases[i];
     let n = 2;
     while (taken.has(label)) {
-      label = `${label} ${n++}`;
+      label = `${bases[i]} ${n++}`;
     }
     taken.add(label);
     return { label, unit: b.unit, pct: (b.used / b.amount) * 100, used: b.used, limit: b.amount, resetsAt: b.resetsAt };
