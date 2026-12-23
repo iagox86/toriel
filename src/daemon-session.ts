@@ -56,6 +56,8 @@ export interface DaemonSession {
   compacting: boolean;
   dead: boolean;
   pendingDialog: boolean;
+  /** When the open dialog arrived, whatever kind it is, kept in sync with pendingDialog: the sleep grace timestamps it (ticket 435; memory only). */
+  dialogAt?: number;
   /** When a prompt was last handed to the child, cleared when a run starts or settles: a prompt in flight is busy (ticket 371). */
   promptSentAt?: number;
   /** A spawn is in flight; prompts arriving meanwhile wait on `starting`. */

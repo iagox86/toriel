@@ -46,7 +46,7 @@ import { SubagentManager } from "./daemon-subagents.ts";
 import { pruneSessionState } from "./state-prune.ts";
 import { pruneTrash } from "./trash.ts";
 import { keepMsFrom, subagentKeepMs, subagentLimitsFrom } from "./subagents.ts";
-import { needsAwake, SleepInhibitor } from "./sleep-inhibit.ts";
+import { dialogGraceMs, dialogWaitedPastGrace, needsAwake, SleepInhibitor } from "./sleep-inhibit.ts";
 import { collectFindings } from "./doctor.ts";
 import { DEFAULT_TRASH_RETENTION_DAYS, loadSettings } from "./settings.ts";
 import { ensureSettingsFile } from "./settings-file.ts";
@@ -217,7 +217,29 @@ async function main(): Promise<void> {
 
   const chat = new ChatSupervisor(ctx);
   const inhibitor = new SleepInhibitor({ log });
-  const keepAwake = (): void => inhibitor.update(process.env.TORIEL_NO_INHIBIT !== "1" && loadSettings().settings.preventSleep !== false && needsAwake(ctx.registry.all(), ctx.scheduler.list(), Date.now()));
+  const keepAwake = (): void => {
+    const { settings } = loadSettings();
+    if (process.env.TORIEL_NO_INHIBIT === "1" || settings.preventSleep === false) {
+      inhibitor.update(false);
+      return;
+    }
+    const graceMs = dialogGraceMs(settings.sleepDialogGrace);
+    const sessions = ctx.registry.all();
+    const now = Date.now();
+    // what each session is still waiting on beyond itself: the subagents it parented, started or queued, as the sleep logic reads them (ticket 435)
+    const subagent = ctx.subagents.book;
+    const waits = [
+      ...subagent.running().map((r) => ({ parent: r.parent, session: r.session, background: r.background, state: r.state })),
+      ...subagent.waitingSpawns().map((q) => ({ parent: q.parent, background: false, state: "queued" })),
+    ];
+    const awake = needsAwake(sessions, ctx.scheduler.list(), now, graceMs, waits);
+    if (awake) {
+      inhibitor.update(true);
+      return;
+    }
+    // ticket 435: say so when a dialog that outstayed its grace is what let the machine sleep
+    inhibitor.update(false, inhibitor.held && dialogWaitedPastGrace(sessions, now, graceMs) ? "a dialog has waited past the sleepDialogGrace window" : undefined);
+  };
 
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);

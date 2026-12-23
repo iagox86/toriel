@@ -139,6 +139,17 @@ describe("records", () => {
     assert.equal(book.cancelQueued(b), true);
     assert.deepEqual(cancelled, ["b"]);
   });
+
+  it("waitingSpawns lists the line in order and does not hand out the store itself (ticket 435)", () => {
+    const book = new SubagentBook();
+    assert.deepEqual(book.waitingSpawns(), []);
+    book.enqueue({ parent: "p", agent: "worker", description: "a", since: 0 }, () => undefined);
+    book.enqueue({ parent: "p", agent: "worker", description: "b", since: 0 }, () => undefined);
+    const line = book.waitingSpawns();
+    assert.deepEqual(line.map((q) => q.description), ["a", "b"]);
+    book.dequeue(book.waitingSpawns()[0]);
+    assert.deepEqual(book.waitingSpawns().map((q) => q.description), ["b"], "the snapshot is fresh, not cached");
+  });
 });
 
 describe("subagentDepth", () => {

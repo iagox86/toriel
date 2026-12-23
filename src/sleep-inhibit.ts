@@ -1,21 +1,142 @@
 // Keeps the machine from suspending while toriel has work: a session with a
-// turn running, or a scheduled run coming up soon. It holds a logind inhibitor
+// turn running, a scheduled run coming up soon, or a session waiting on a
+// dialog inside its grace window (sleepDialogGrace). It holds a logind inhibitor
 // lock (systemd-inhibit) in a small child process for as long as that is true
 // and lets go otherwise. The child watches the daemon's pid, so a daemon that
 // dies without cleaning up does not leave the machine awake forever.
 import { type ChildProcess, spawn as nodeSpawn } from "node:child_process";
 import type { Schedule } from "./scheduler.ts";
 import { errText } from "./util.ts";
+import { parseDurationText } from "./when.ts";
 
 /** A scheduled run closer than this keeps the machine awake; a later one does not (a long wait should not hold a laptop open). */
 export const AWAKE_BEFORE_FIRE_MS = 30 * 60_000;
 
-/** Should the machine stay awake: any session working, or an active schedule due within `AWAKE_BEFORE_FIRE_MS`. */
-export function needsAwake(sessions: ReadonlyArray<{ streaming: boolean; compacting: boolean }>, schedules: readonly Schedule[], now: number): boolean {
-  if (sessions.some((s) => s.streaming || s.compacting)) {
+/** Ticket 435: how long a session waiting on a dialog keeps the machine awake (the sleepDialogGrace setting's default). */
+export const DEFAULT_DIALOG_GRACE_MS = 30 * 60_000;
+
+/** The sleep grace to hold for: the sleepDialogGrace setting, or the default when it is unset (a value the settings layer refused is theirs to report). */
+export function dialogGraceMs(text: string | undefined): number {
+  const d = text === undefined ? undefined : parseDurationText(text);
+  return d?.ok ? d.ms : DEFAULT_DIALOG_GRACE_MS;
+}
+
+/** What the sleep logic reads off a session; DaemonSession and the test fixtures satisfy it. */
+export interface DialogWaiter {
+  /** The session's uuid, what a Schedule fires into. */
+  sessionId?: string;
+  id?: number;
+  streaming: boolean;
+  compacting: boolean;
+  pendingDialog?: boolean;
+  /** When the open dialog arrived, whatever kind it is; undefined keeps holding, defensively. */
+  dialogAt?: number;
+}
+
+/** A running or still-queued subagent, narrowed to what the sleep logic reads (SubagentRecord and QueuedSpawn map onto it). */
+export interface SubagentWait {
+  /** The uuid of the session that waits. */
+  parent: string;
+  /** The daemon session of the child; missing while the spawn still waits for a slot. */
+  session?: number;
+  /** A background one no longer holds its parent's call: the parent may be working on something else. */
+  background: boolean;
+  /** "queued", or the SubagentState for a started one. */
+  state: string;
+}
+
+/** A session whose turn is open and which waits on a dialog that has outstayed the grace. */
+function dialogPastGrace(
+  s: { streaming: boolean; pendingDialog?: boolean; dialogAt?: number },
+  now: number,
+  graceMs: number,
+): boolean {
+  return s.streaming && s.pendingDialog === true && s.dialogAt !== undefined && now - s.dialogAt >= graceMs;
+}
+
+/** A session whose turn is open and which waits on a dialog: it holds only while the dialog is young (or of unknown age, defensively). */
+export function dialogHoldsAwake(
+  sessions: ReadonlyArray<Pick<DialogWaiter, "streaming" | "pendingDialog" | "dialogAt">>,
+  now: number,
+  graceMs: number = DEFAULT_DIALOG_GRACE_MS,
+): boolean {
+  return sessions.some((s) => s.streaming && s.pendingDialog === true && !dialogPastGrace(s, now, graceMs));
+}
+
+/** Whether a session's dialog has waited past the grace: then it no longer keeps the machine awake (ticket 435). */
+export function dialogWaitedPastGrace(
+  sessions: ReadonlyArray<Pick<DialogWaiter, "streaming" | "pendingDialog" | "dialogAt">>,
+  now: number,
+  graceMs: number = DEFAULT_DIALOG_GRACE_MS,
+): boolean {
+  return sessions.some((s) => dialogPastGrace(s, now, graceMs));
+}
+
+/**
+ * A parent streaming only because it waits on foreground subagents stops holding when every open foreground wait is a child
+ * stuck past the grace (ticket 435): queued spawns keep it holding, and a background subagent counts only through its own turn.
+ */
+export function parentReleasedByGracedChildren(
+  parent: { sessionId?: string },
+  sessions: ReadonlyArray<DialogWaiter>,
+  waits: ReadonlyArray<SubagentWait>,
+  now: number,
+  graceMs: number = DEFAULT_DIALOG_GRACE_MS,
+): boolean {
+  if (parent.sessionId === undefined) {
+    return false;
+  }
+  const open = waits.filter((w) => w.parent === parent.sessionId && !w.background);
+  if (open.length === 0 || open.some((w) => w.state === "queued")) {
+    return false;
+  }
+  return open.every((w) => {
+    if (w.session === undefined) {
+      return false;
+    }
+    const child = sessions.find((x) => x.id === w.session);
+    return child !== undefined && !child.compacting && dialogPastGrace(child, now, graceMs);
+  });
+}
+
+/** Should the machine stay awake: any session working, an active schedule due within `AWAKE_BEFORE_FIRE_MS`, or a dialog still inside its grace. */
+export function needsAwake(
+  sessions: ReadonlyArray<DialogWaiter>,
+  schedules: readonly Schedule[],
+  now: number,
+  graceMs: number = DEFAULT_DIALOG_GRACE_MS,
+  waits: ReadonlyArray<SubagentWait> = [],
+): boolean {
+  for (const s of sessions) {
+    if (s.compacting) {
+      return true;
+    }
+    if (s.streaming && !s.pendingDialog && !parentReleasedByGracedChildren(s, sessions, waits, now, graceMs)) {
+      return true;
+    }
+  }
+  if (dialogHoldsAwake(sessions, now, graceMs)) {
     return true;
   }
-  return schedules.some((s) => s.state === "active" && s.nextFire !== undefined && s.nextFire - now < AWAKE_BEFORE_FIRE_MS);
+  for (const s of schedules) {
+    if (s.state !== "active" || s.nextFire === undefined) {
+      continue;
+    }
+    const delta = s.nextFire - now;
+    if (delta >= 0 && delta < AWAKE_BEFORE_FIRE_MS) {
+      return true;
+    }
+    if (delta < 0) {
+      // the scheduler holds an overdue fire while its session cannot take it; one past the dialog grace may sleep (the fire goes out
+      // late, flagged, once the dialog is answered) - so does one that only streams for foreground children whose dialogs graced out
+      const held = sessions.find((x) => x.sessionId === s.session);
+      const stuck = held !== undefined && !held.compacting && (dialogPastGrace(held, now, graceMs) || (held.streaming && held.pendingDialog !== true && parentReleasedByGracedChildren(held, sessions, waits, now, graceMs)));
+      if (!stuck) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 type Child = Pick<ChildProcess, "kill" | "once">;
@@ -55,15 +176,15 @@ export class SleepInhibitor {
     return this.child !== undefined;
   }
 
-  /** Hold the lock while `awake`, release it otherwise. Cheap to call often. */
-  update(awake: boolean): void {
+  /** Hold the lock while `awake`, release it otherwise; `why` says in the release line what let go (`dialogWaitedPastGrace`, ticket 435). Cheap to call often. */
+  update(awake: boolean, why?: string): void {
     if (this.disabled) {
       return;
     }
     if (awake && !this.child) {
       this.acquire();
     } else if (!awake && this.child) {
-      this.release("nothing is running or due soon");
+      this.release(why ?? "nothing is running or due soon");
     }
   }
 
